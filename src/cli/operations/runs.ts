@@ -128,7 +128,10 @@ export const runs: Noun = {
     delegate: {
       args: "<task>",
       summary: "launch a child agent; agent callers get the pending row, other callers stream until it finishes",
-      guide: "Outside the Operator, the command streams the child's output and exits 0 only when the run\n"
+      guide: "Write <task> with the lotwell:agent-handoff skill (lotwell-agent-handoff in the Operator's workspace)\n"
+        + "and lint that exact text first, from the skill's folder:\n"
+        + "`python3 scripts/handoff-lint.py <handoff.md> --request <requester-words.md> --json`.\n"
+        + "Outside the Operator, the command streams the child's output and exits 0 only when the run\n"
         + "completed. --no-wait prints the run row at once; `oo runs logs --follow <id>` attaches.\n"
         + `At most ${AGENT_RUN_MAX_CONCURRENT} runs execute daemon-wide; later runs remain queued. `
         + `Delegation can nest to depth ${AGENT_RUN_MAX_DEPTH}. Children should pass their own saved\n`
