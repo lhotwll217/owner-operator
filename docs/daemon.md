@@ -91,4 +91,11 @@ the intended runtime, and that the widget process is running. Confirm widget vis
 visual inspection or owner confirmation. Report activation complete only when all checks pass;
 otherwise name the unverified check.
 
+The installer stops the current user's other `oo-widget` processes, including debug builds.
+It enables and starts the installed widget's LaunchAgent and fails unless that job's PID
+is the only widget PID for the user.
+
+To exercise widget installation in an isolated macOS GUI job, run
+`swift build --package-path apps/widget -c release` and then `python3 scripts/widget-install.smoke.py`.
+
 The widget itself is a pure Gateway client ([widget.md](widget.md)).

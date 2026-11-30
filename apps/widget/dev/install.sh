@@ -10,6 +10,7 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DAEMON_LABEL="com.owner-operator.daemon"
 DAEMON_PLIST="$HOME/Library/LaunchAgents/$DAEMON_LABEL.plist"
 BIN="$DIR/.build/release/oo-widget"
+WIDGET_JOB="gui/$UID/$LABEL"
 OO_HOME="${OO_HOME:-$HOME/.owner-operator}"
 
 echo "building release…"
@@ -32,6 +33,21 @@ cat > "$PLIST" <<EOF
 </dict>
 </plist>
 EOF
+
+# Remove supervision before stopping copies, so KeepAlive cannot respawn the old widget.
+launchctl bootout "$WIDGET_JOB" 2>/dev/null || true
+pkill -u "$UID" -x 'oo-widget' || [[ $? = 1 ]]
+launchctl enable "$WIDGET_JOB"
+launchctl bootstrap "gui/$UID" "$PLIST"
+WIDGET_PID="$(launchctl kickstart -p "$WIDGET_JOB")"
+deadline=$((SECONDS + 5))
+until widget_pids="$(pgrep -u "$UID" -x 'oo-widget')" && [[ "$widget_pids" = "$WIDGET_PID" ]]; do
+  if (( SECONDS >= deadline )); then
+    echo "install: expected widget PID $WIDGET_PID alone, found ${widget_pids:-none}" >&2
+    exit 1
+  fi
+  sleep 0.1
+done
 
 cat > "$DAEMON_PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -58,11 +74,7 @@ cat > "$DAEMON_PLIST" <<EOF
 </plist>
 EOF
 
-# Drop any session-launched copy so launchd owns the single instance.
-pkill -f 'release/oo-widget' 2>/dev/null || true
-launchctl unload "$PLIST" 2>/dev/null || true
 launchctl unload "$DAEMON_PLIST" 2>/dev/null || true
-launchctl load "$PLIST"
 launchctl load "$DAEMON_PLIST"
 launchctl kickstart -k "gui/$UID/$DAEMON_LABEL" 2>/dev/null || true
 echo "loaded $LABEL and $DAEMON_LABEL — widget + daemon now survive logout/reboot."

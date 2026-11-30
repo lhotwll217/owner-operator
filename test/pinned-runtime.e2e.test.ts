@@ -45,6 +45,13 @@ const args = process.argv.slice(2);
 const jobFile = process.env.OO_TEST_JOB_PID;
 const loadedFile = jobFile + ".loaded";
 appendFileSync(process.env.OO_TEST_LAUNCH_LOG, args.join(" ") + "\\n");
+if (args.at(-1)?.includes("com.owner-operator.widget")) {
+  if (args[0] === "kickstart") {
+    writeFileSync(process.env.OO_TEST_WIDGET_PID, String(process.pid));
+    console.log(process.pid);
+  }
+  process.exit(0);
+}
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const job = () => { const pid = existsSync(jobFile) ? Number(readFileSync(jobFile, "utf8")) : 0; return pid && alive(pid) ? pid : 0; };
 const stop = () => {
@@ -75,6 +82,7 @@ closeSync(log);
 writeFileSync(jobFile, String(child.pid));
 `);
 stub("swift", `#!/bin/sh\nmkdir -p .build/release && touch .build/release/oo-widget\n`);
+stub("pgrep", '#!/bin/sh\ncat "$OO_TEST_WIDGET_PID" 2>/dev/null\n');
 stub("pkill", "#!/bin/sh\nexit 1\n");
 // npm stand-in: `ci` links the repo's installed dependencies and stamps the lockfile like postinstall;
 // the global link runs real npm against a temporary prefix, or fails when OO_TEST_GLOBAL_LINK_FAILS is set.
@@ -93,6 +101,7 @@ const env: NodeJS.ProcessEnv = {
   OO_PORT: String(port),
   PATH: `${bin}:${process.env.PATH ?? ""}`,
   OO_TEST_LAUNCH_LOG: launchLog,
+  OO_TEST_WIDGET_PID: join(root, "widget.pid"),
   OO_TEST_JOB_PID: join(root, "launchd-job.pid"),
   OO_TEST_REAL_NPM: execFileSync("which", ["npm"], { encoding: "utf8" }).trim(),
   npm_config_prefix: prefix,
