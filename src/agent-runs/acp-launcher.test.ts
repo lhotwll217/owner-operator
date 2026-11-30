@@ -167,13 +167,13 @@ const run: AgentRun = {
   completionRunIds: [],
   timeoutSeconds: 3_600,
   origin: null,
-  role: "orchestrator",
+  role: "implementor",
 };
 
 const ooHome = mkdtempSync(join(tmpdir(), "oo-acp-launcher-"));
 process.env.OO_HOME = ooHome;
 process.on("exit", () => rmSync(ooHome, { recursive: true, force: true }));
-const instructionsPath = join(ooHome, "workspace", "delegated-child-instructions.md");
+const instructionsPath = join(ooHome, "workspace", "delegated-implementor-instructions.md");
 
 const activity: AgentRunActivityUpdate[] = [];
 const result = await createAcpLauncher({ runtimeFactory: () => runtime })({
@@ -212,13 +212,13 @@ assert.match(turnTexts[0] ?? "", /may delegate through Owner Operator up to dept
 assert.doesNotMatch(turnTexts[0] ?? "", /Do not launch nested or background agents/i);
 assert.match(turnTexts[0] ?? "", /--from-session child-session/);
 assert.match(turnTexts[0] ?? "", /continue this saved conversation automatically/i);
-assert.match(delegatedChildTaskEnvelope("finish", "orchestrator", 5, "child-session"), /do not launch further agents/i);
-assert.doesNotMatch(delegatedChildTaskEnvelope("finish", "orchestrator", 5, "child-session"), /may delegate/i);
-assert.match(delegatedChildTaskEnvelope("finish", "orchestrator", 4), /No child session identity was confirmed/);
+assert.match(delegatedChildTaskEnvelope("finish", "implementor", 5, "child-session"), /do not launch further agents/i);
+assert.doesNotMatch(delegatedChildTaskEnvelope("finish", "implementor", 5, "child-session"), /may delegate/i);
+assert.match(delegatedChildTaskEnvelope("finish", "implementor", 4), /No child session identity was confirmed/);
 
 {
   mkdirSync(join(ooHome, "workspace"), { recursive: true });
-  const launchText = async (role: AgentRun["role"] = "orchestrator"): Promise<string> => {
+  const launchText = async (role: AgentRun["role"] = "implementor"): Promise<string> => {
     const before = turnTexts.length;
     await createAcpLauncher({ runtimeFactory: () => runtime })({
       run: { ...run, role }, turnIntent: { kind: "fresh" }, signal: new AbortController().signal, onActivity: () => {},
@@ -246,20 +246,20 @@ assert.match(delegatedChildTaskEnvelope("finish", "orchestrator", 4), /No child 
   rmSync(instructionsPath, { recursive: true });
 
   assert.equal(
-    delegatedChildTaskEnvelope("finish", "orchestrator", 5, "child-session", "Owner rule."),
+    delegatedChildTaskEnvelope("finish", "implementor", 5, "child-session", "Owner rule."),
     "finish\n\nOwner rule.\n\nThis run is at delegation depth 5, the maximum. Complete the work directly; do not launch further agents.",
     "instructions precede the boundary at max depth too",
   );
 
   const workerPath = join(ooHome, "workspace", "delegated-worker-instructions.md");
-  writeFileSync(instructionsPath, "Orchestrator rule.");
+  writeFileSync(instructionsPath, "Implementor rule.");
   writeFileSync(workerPath, "Worker rule.\n");
   assert.equal(await launchText(null), "produce a report", "a plain run's message is the task alone");
   assert.equal(await launchText("worker"),
     "produce a report\n\nWorker rule.\n\nComplete the work directly; do not launch further agents.",
     "a worker gets the worker instructions and is told to work directly");
-  assert.equal(await launchText("orchestrator"), `produce a report\n\nOrchestrator rule.\n\n${depthOneBoundary}`,
-    "an orchestrator gets the child instructions and may delegate");
+  assert.equal(await launchText("implementor"), `produce a report\n\nImplementor rule.\n\n${depthOneBoundary}`,
+    "an implementor gets the implementor instructions and may delegate");
   rmSync(workerPath);
   assert.equal(await launchText("worker"),
     "produce a report\n\nComplete the work directly; do not launch further agents.",

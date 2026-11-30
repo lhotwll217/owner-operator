@@ -263,3 +263,31 @@ try {
   rmSync(submissionDir, { recursive: true, force: true });
 }
 process.stdout.write("ok - legacy cancelled runs retain identity without invented submission evidence\n");
+
+const roleDir = mkdtempSync(join(tmpdir(), "oo-agent-run-role-rename-migration-"));
+try {
+  const path = join(roleDir, "state.db");
+  new ThreadDb(path).close();
+  // Recreate the table as it stood before the orchestrator role was renamed implementor.
+  const prior = new DatabaseSync(path);
+  const tableSql = (prior.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_runs'").get() as { sql: string }).sql;
+  prior.exec("PRAGMA foreign_keys = OFF");
+  prior.exec("DROP TABLE agent_runs");
+  prior.exec(tableSql.replace("'implementor'", "'orchestrator'"));
+  prior.exec(`INSERT INTO agent_runs (id, harness, task, cwd, depth, status, created_at, timeout_seconds, role)
+    VALUES ('prior-orchestrator', 'codex', 'fan out', '/tmp/repo', 1, 'completed', '2026-11-21T00:00:00.000Z', 3600, 'orchestrator'),
+           ('prior-worker', 'codex', 'work', '/tmp/repo', 1, 'completed', '2026-11-21T00:00:00.000Z', 3600, 'worker')`);
+  prior.close();
+  const after = new ThreadDb(path);
+  assert.equal(after.agentRunById("prior-orchestrator")?.role, "implementor", "a stored orchestrator becomes an implementor");
+  assert.equal(after.agentRunById("prior-worker")?.role, "worker", "a stored worker keeps its role");
+  after.close();
+  const reopened = new DatabaseSync(path);
+  assert.doesNotThrow(() => reopened.exec(`INSERT INTO agent_runs (id, harness, task, cwd, depth, status, created_at, timeout_seconds, role)
+    VALUES ('new-implementor', 'codex', 't', '/tmp/repo', 1, 'pending', '2026-11-30T00:00:00.000Z', 3600, 'implementor')`),
+    "the rebuilt CHECK accepts implementor");
+  reopened.close();
+} finally {
+  rmSync(roleDir, { recursive: true, force: true });
+}
+process.stdout.write("ok - stored orchestrator roles migrate to implementor\n");

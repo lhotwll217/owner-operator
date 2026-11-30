@@ -617,7 +617,21 @@ export class ThreadDb {
     const columns = this.db.prepare("PRAGMA table_info(agent_runs)").all() as Array<{ name: string }>;
     if (!columns.some(({ name }) => name === "role")) {
       this.db.exec(`ALTER TABLE agent_runs ADD COLUMN role TEXT CHECK (role IS NULL OR role IN (${AGENT_RUN_ROLE_SQL}))`);
+      return;
     }
+    const tableSql = (this.db.prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_runs'",
+    ).get() as { sql: string }).sql;
+    const roleCheck = /(?:^|[,\n])\s*role\s+TEXT\s+CHECK\s*\([^\n]*/i.exec(tableSql)?.[0] ?? "";
+    if (AGENT_RUN_ROLES.every((role) => roleCheck.includes(`'${role}'`))) return;
+    // The orchestrator role was renamed implementor; SQLite cannot alter the CHECK, so rebuild.
+    const names = columns.map(({ name }) => `"${name}"`).join(", ");
+    const select = columns.map(({ name }) => name === "role"
+      ? `CASE role WHEN 'orchestrator' THEN 'implementor' ELSE role END`
+      : `"${name}"`).join(", ");
+    this.rebuildAgentRunsTable("agent_runs_prior_role_constraint", (priorTable, currentTable) => {
+      this.db.exec(`INSERT INTO ${currentTable} (${names}) SELECT ${select} FROM ${priorTable}`);
+    });
   }
 
   private migrateScheduleRunCommandPid(): void {
@@ -733,9 +747,9 @@ export class ThreadDb {
     });
   }
 
-  /** Both agent_runs migrations need SQLite's same fail-closed table-rebuild transaction. */
+  /** Every agent_runs rebuild needs SQLite's same fail-closed table-rebuild transaction. */
   private rebuildAgentRunsTable(
-    priorTable: "agent_runs_overloaded_relationship" | "agent_runs_prior_effort_constraint",
+    priorTable: "agent_runs_overloaded_relationship" | "agent_runs_prior_effort_constraint" | "agent_runs_prior_role_constraint",
     copyRows: (priorTable: string, currentTable: string) => void,
   ): void {
     const currentTable = "agent_runs_current";

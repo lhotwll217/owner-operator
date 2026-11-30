@@ -55,7 +55,7 @@ function readOwnerInstructions(path: string): string | undefined {
 }
 
 const ROLE_INSTRUCTIONS = {
-  orchestrator: "delegatedChildInstructions",
+  implementor: "delegatedImplementorInstructions",
   worker: "delegatedWorkerInstructions",
 } as const satisfies Record<AgentRunRole, keyof ReturnType<typeof ownerOperatorPaths>>;
 

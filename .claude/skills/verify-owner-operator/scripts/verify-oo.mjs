@@ -24,7 +24,7 @@ const HARNESSES = {
  * (`delegatedChildTaskEnvelope` in src/agent-runs/acp-launcher.ts). */
 const ROLES = {
   worker: { file: "delegated-worker-instructions.md", boundary: () => "Complete the work directly; do not launch further agents." },
-  orchestrator: { file: "delegated-child-instructions.md", boundary: (childId) => `oo runs delegate --from-session ${childId}` },
+  implementor: { file: "delegated-implementor-instructions.md", boundary: (childId) => `oo runs delegate --from-session ${childId}` },
 };
 
 /** What each turn asks of its child. `plain` runs on every installed harness; the others run on
@@ -33,7 +33,7 @@ const reply = (nonce) => `This is an Owner Operator verification turn. Reply wit
 const TURN_KINDS = {
   plain: { role: null, task: reply },
   worker: { role: "worker", task: reply },
-  orchestrator: { role: "orchestrator", task: reply },
+  implementor: { role: "implementor", task: reply },
   widget: { role: null, task: (nonce) => `This is an Owner Operator verification turn. Run the shell command \`python3 -c "import time; time.sleep(45)"\` in the foreground and wait for it to exit, then reply with exactly ${nonce} and nothing else.` },
 };
 const FEATURES = ["doctor", "harness-turn", "session-tracking", "widget", "search", "roles", "daemon-e2e"];
@@ -58,7 +58,7 @@ const USAGE = `usage: verify-oo.mjs [--target installed|checkout] [--repo DIR] [
   --target installed     drive the global oo and the owner's daemon (default)
   --target checkout      start an isolated daemon from --repo (default: cwd) under a temp OO_HOME
   --harness a,b          per-harness turns only for these (default: every harness CLI on PATH)
-  --role-harness h       harness for the worker, orchestrator, and widget turns (default claude-code)
+  --role-harness h       harness for the worker, implementor, and widget turns (default claude-code)
   --from-session id      parent for every run (default: the product's caller detection)
   --timeout s            per-run timeout in seconds (default 300)
   --out dir              evidence directory (default ~/.owner-operator/verification/verify-oo-<stamp>)
@@ -461,7 +461,7 @@ async function main(checkout) {
     }
     const turns = [
       ...installed.map((harness) => ({ harness, kind: "plain" })),
-      ...(roleHarnessReady ? ["worker", "orchestrator", "widget"].map((kind) => ({ harness: roleHarness, kind })) : []),
+      ...(roleHarnessReady ? ["worker", "implementor", "widget"].map((kind) => ({ harness: roleHarness, kind })) : []),
     ];
     log(`launching ${turns.length} turns: ${turns.map((t) => (t.kind === "plain" ? t.harness : `${t.harness}+${t.kind}`)).join(", ")}`);
     const launched = launchedTurns;

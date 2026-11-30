@@ -23,7 +23,7 @@ export function ownerOperatorPaths(ooHome = defaultHome()) {
     workspaceSkills: join(workspace, "skills"),
     workspaceArtifacts: join(workspace, "artifacts"),
     userHarnessPreferences: join(workspace, "user-harness-preferences.md"),
-    delegatedChildInstructions: join(workspace, "delegated-child-instructions.md"),
+    delegatedImplementorInstructions: join(workspace, "delegated-implementor-instructions.md"),
     delegatedWorkerInstructions: join(workspace, "delegated-worker-instructions.md"),
     delegatedBaselines: join(ooHome, "delegated-baselines"),
     piAgentDir,
