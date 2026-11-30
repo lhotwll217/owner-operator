@@ -123,7 +123,8 @@ export const runs: Noun = {
     + "stopping the run, and `logs --follow` replays from the start when you reattach. Runtime contract:\n"
     + "https://github.com/lhotwll217/owner-operator/blob/main/docs/delegated-runs.md\n"
     + "From the Operator, `delegate` returns the pending row and completion arrives automatically;\n"
-    + "an ACP parent continues automatically in its saved conversation after nested children finish.",
+    + "an ACP parent continues automatically in its saved conversation after nested children finish.\n"
+    + "Any other session learns a run's end only by waiting on `delegate`; `oo runs delegate --help` says how.",
   verbs: {
     delegate: {
       args: "<task>",

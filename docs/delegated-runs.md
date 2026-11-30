@@ -241,7 +241,9 @@ resource retains the run projection. Pi completion delivery uses the shared comp
   implementor and `$OO_HOME/workspace/delegated-worker-instructions.md` for a worker. Each is read
   for each task message, including retry and resume, so edits apply to the next turn; the stored
   task stays unchanged. A missing or whitespace-only file adds nothing; any other read error fails
-  the launch. Owner Operator neither seeds nor interprets them. Every harness receives the same
+  the launch. Owner Operator neither seeds nor interprets them, except that an implementor launch
+  renames a `delegated-child-instructions.md` (the file's name before the role was renamed) to
+  the implementor name when only the old file exists. Every harness receives the same
   text, so a file names each prompt or skill the child must read by absolute path. A symlink to
   pstack's `agents/poteto-agent.md` is not enough: with no path from its parent, that prompt
   searches only `~/.cursor/plugins` for poteto-mode. Name the skill's real path, not a

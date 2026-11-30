@@ -1,4 +1,4 @@
-import { accessSync, constants, readFileSync, realpathSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, renameSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -54,10 +54,23 @@ function readOwnerInstructions(path: string): string | undefined {
   return text.trim() || undefined;
 }
 
+/** The implementor's file was named for the orchestrator role it replaced. Move it once, so an install
+ * that never renamed it keeps its instructions instead of silently launching without them. */
+function adoptLegacyImplementorInstructions(path: string): void {
+  const legacy = join(dirname(path), "delegated-child-instructions.md");
+  if (!existsSync(path) && existsSync(legacy)) renameSync(legacy, path);
+}
+
 const ROLE_INSTRUCTIONS = {
   implementor: "delegatedImplementorInstructions",
   worker: "delegatedWorkerInstructions",
 } as const satisfies Record<AgentRunRole, keyof ReturnType<typeof ownerOperatorPaths>>;
+
+function roleInstructions(role: AgentRunRole): string | undefined {
+  const path = ownerOperatorPaths(ownerOperatorHome())[ROLE_INSTRUCTIONS[role]];
+  if (role === "implementor") adoptLegacyImplementorInstructions(path);
+  return readOwnerInstructions(path);
+}
 
 const WORK_DIRECTLY = "Complete the work directly; do not launch further agents.";
 
@@ -376,7 +389,7 @@ async function runAcpTurn(
     handle,
     text: delegatedChildTaskEnvelope(request.run.task, request.run.role, request.run.depth,
       handle.agentSessionId ?? handle.backendSessionId,
-      request.run.role ? readOwnerInstructions(ownerOperatorPaths(ownerOperatorHome())[ROLE_INSTRUCTIONS[request.run.role]]) : undefined),
+      request.run.role ? roleInstructions(request.run.role) : undefined),
     mode: "prompt",
     requestId: request.run.id,
     signal: request.signal,
