@@ -132,7 +132,10 @@ export const runs: Noun = {
     delegate: {
       args: "<task>",
       summary: "launch a child agent; it exits when the run finishes, except for the Operator and ACP children",
-      guide: "Outside the Operator and ACP children, the command streams the child's output and exits 0 only\n"
+      guide: "Write <task> with the lotwell:agent-handoff skill (lotwell-agent-handoff in the Operator's workspace)\n"
+        + "and lint that exact text first. Run the lint by its path, without cd, so `delegate` keeps this cwd:\n"
+        + "`python3 <skill-folder>/scripts/handoff-lint.py <handoff.md> --request <requester-words.md> --json`.\n"
+        + "Outside the Operator and ACP children, the command streams the child's output and exits 0 only\n"
         + "when the run completed. A coding session the owner drives is not told when a run ends, so it runs\n"
         + "`delegate` as a background shell command and reads the result when that command exits.\n"
         + `At most ${AGENT_RUN_MAX_CONCURRENT} runs execute daemon-wide; later runs remain queued. `
