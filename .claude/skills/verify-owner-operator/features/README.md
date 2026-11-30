@@ -6,7 +6,7 @@ This directory is the maintained source for verifying Owner Operator's user-faci
 
 - `oo doctor` prints `Status: ready`, and `/health` reports `stale: false` with the target's `repoRoot` (see the SKILL's Doctor section).
 - Each harness to verify has its CLI on `PATH` and is logged in: `claude`, `codex`, `cursor-agent`, `opencode`, `agy`.
-- The owner's role files exist: `$OO_HOME/workspace/delegated-worker-instructions.md` and `delegated-child-instructions.md`.
+- The owner's role prompts exist: `$OO_HOME/workspace/roles/worker/prompt.md` and `roles/implementor/prompt.md`.
 - Drive only the owner's installed daemon or a daemon this run started under a temp `OO_HOME`.
 
 ## Driving conventions
@@ -33,6 +33,6 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Session tracking](./session-tracking.md) covers the child session observed, finished, its reply readable, and its summary.
 - [Widget](./widget.md) covers the child row while running and after finish, plus stuck Working rows among the owner's own sessions.
 - [Search](./search.md) covers `oo search` discovery of each harness's reply.
-- [Roles](./roles.md) covers orchestrator and worker instructions reaching the child's task message.
+- [Roles](./roles.md) covers implementor and worker role prompts reaching the child's task message.
 
 The script's `doctor` check is the Baseline's first precondition. Its `daemon-e2e` check (`--e2e`) runs the hermetic `npm run test:e2e` and appears only to track the known gap.

@@ -32,9 +32,9 @@ export function isAgentRunEffort(value: unknown): value is AgentRunEffort {
   return typeof value === "string" && AGENT_RUN_EFFORTS.includes(value as AgentRunEffort);
 }
 
-/** Opt-in role a caller fixes at launch. An orchestrator may fan out and a worker may not; a run
+/** Opt-in role a caller fixes at launch. An implementor may fan out and a worker may not; a run
  * with no role is a plain run whose prompt is the task alone. */
-export const AGENT_RUN_ROLES = ["orchestrator", "worker"] as const;
+export const AGENT_RUN_ROLES = ["implementor", "worker"] as const;
 export type AgentRunRole = (typeof AGENT_RUN_ROLES)[number];
 
 export function isAgentRunRole(value: unknown): value is AgentRunRole {

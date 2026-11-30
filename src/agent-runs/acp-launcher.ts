@@ -43,10 +43,10 @@ import {
  * verbose child while still covering everything that gets persisted. */
 const MAX_BUFFERED_RESULT_BYTES = 64 * 1024;
 
-function readOwnerInstructions(path: string): string | undefined {
+function rolePrompt(role: AgentRunRole): string | undefined {
   let text: string;
   try {
-    text = readFileSync(path, "utf8");
+    text = readFileSync(join(ownerOperatorPaths(ownerOperatorHome()).workspaceRoles, role, "prompt.md"), "utf8");
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return undefined;
     throw error;
@@ -54,15 +54,10 @@ function readOwnerInstructions(path: string): string | undefined {
   return text.trim() || undefined;
 }
 
-const ROLE_INSTRUCTIONS = {
-  orchestrator: "delegatedChildInstructions",
-  worker: "delegatedWorkerInstructions",
-} as const satisfies Record<AgentRunRole, keyof ReturnType<typeof ownerOperatorPaths>>;
-
 const WORK_DIRECTLY = "Complete the work directly; do not launch further agents.";
 
-/** A plain run's message is the owner task verbatim. A role adds the owner's instructions file for
- * that role, then execution-only child policy. */
+/** A plain run's message is the owner task verbatim. A role adds the role's workspace prompt, then
+ * execution-only child policy. */
 export function delegatedChildTaskEnvelope(
   task: string,
   role: AgentRunRole | null,
@@ -376,7 +371,7 @@ async function runAcpTurn(
     handle,
     text: delegatedChildTaskEnvelope(request.run.task, request.run.role, request.run.depth,
       handle.agentSessionId ?? handle.backendSessionId,
-      request.run.role ? readOwnerInstructions(ownerOperatorPaths(ownerOperatorHome())[ROLE_INSTRUCTIONS[request.run.role]]) : undefined),
+      request.run.role ? rolePrompt(request.run.role) : undefined),
     mode: "prompt",
     requestId: request.run.id,
     signal: request.signal,
