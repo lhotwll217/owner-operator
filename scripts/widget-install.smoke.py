@@ -1,4 +1,5 @@
 """macOS GUI-session smoke check. Build apps/widget with swift build -c release first."""
+import fcntl
 import os
 from pathlib import Path
 import re
@@ -14,11 +15,15 @@ source = Path(sys.argv[1]) if len(sys.argv) > 1 else repo / 'apps/widget/dev/ins
 binary = repo / 'apps/widget/.build/release/oo-widget'
 assert binary.is_file(), f'Build the release widget first: {binary}'
 
-with tempfile.TemporaryDirectory(prefix='oo-widget-install-') as name:
+user_tmp = Path(sp.check_output(['getconf', 'DARWIN_USER_TEMP_DIR'], text=True).strip())
+lockfile = user_tmp / 'oo-widget-install-smoke.lock'
+# launchd retains enable/disable overrides after bootout. Concurrent runs share one test label.
+with lockfile.open('a') as lock, tempfile.TemporaryDirectory(prefix='oo-widget-install-') as name:
+    fcntl.flock(lock, fcntl.LOCK_EX)
     root = Path(name).resolve()
     tag = uuid4().hex[:6]
     exe = 'oo-w-' + tag
-    label = 'dev.oo250.' + tag
+    label = 'dev.owner-operator.install-smoke'
     domain = f'gui/{os.getuid()}'
     job = domain + '/' + label + '.widget'
     home = root / 'home'
@@ -32,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix='oo-widget-install-') as name:
         folder.mkdir(parents=True, exist_ok=True)
     installer.write_text(source.read_text().replace('com.owner-operator.', label + '.')
                          .replace('oo-widget', exe))
-    for path in (release, debug, decoy):
+    for path in (debug, decoy):
         shutil.copy2(binary, path)
     for path, body in ((tools / 'swift', 'exit 0'), (root / 'oo', 'exec /bin/sleep 600')):
         path.write_text('#!/bin/sh\n' + body + '\n')
@@ -64,6 +69,16 @@ with tempfile.TemporaryDirectory(prefix='oo-widget-install-') as name:
         return pid
 
     try:
+        ctl('bootout', domain + '/' + label + '.daemon')
+        release.write_text('#!/bin/sh\nexec /bin/sleep 120\n')
+        release.chmod(0o755)
+        result = install()
+        assert result.returncode != 0, 'Installer accepted a job running the wrong executable'
+        assert ctl('print', domain + '/' + label + '.daemon').returncode != 0, 'Started daemon on widget failure'
+        assert not (home / 'Library/LaunchAgents' / (label + '.daemon.plist')).exists(), 'Replaced daemon configuration'
+        shutil.copy2(binary, release)
+        print('PASS wrong running executable fails installation before daemon configuration or restart', flush=True)
+
         stale_debug = spawn(debug)
         stale_release = spawn(release)
         unrelated = spawn(decoy)

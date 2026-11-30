@@ -34,6 +34,21 @@ cat > "$PLIST" <<EOF
 </plist>
 EOF
 
+# Remove supervision before stopping copies, so KeepAlive cannot respawn the old widget.
+launchctl bootout "$WIDGET_JOB" 2>/dev/null || true
+pkill -u "$UID" -x 'oo-widget' || [[ $? = 1 ]]
+launchctl enable "$WIDGET_JOB"
+launchctl bootstrap "gui/$UID" "$PLIST"
+WIDGET_PID="$(launchctl kickstart -p "$WIDGET_JOB")"
+deadline=$((SECONDS + 5))
+until widget_pids="$(pgrep -u "$UID" -x 'oo-widget')" && [[ "$widget_pids" = "$WIDGET_PID" ]]; do
+  if (( SECONDS >= deadline )); then
+    echo "install: expected widget PID $WIDGET_PID alone, found ${widget_pids:-none}" >&2
+    exit 1
+  fi
+  sleep 0.1
+done
+
 cat > "$DAEMON_PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -59,22 +74,8 @@ cat > "$DAEMON_PLIST" <<EOF
 </plist>
 EOF
 
-# Remove supervision before stopping copies, so KeepAlive cannot respawn the old widget.
-launchctl bootout "$WIDGET_JOB" 2>/dev/null || true
-pkill -u "$UID" -x 'oo-widget' || [[ $? = 1 ]]
-launchctl enable "$WIDGET_JOB"
-launchctl bootstrap "gui/$UID" "$PLIST"
-WIDGET_PID="$(launchctl kickstart -p "$WIDGET_JOB")"
 launchctl unload "$DAEMON_PLIST" 2>/dev/null || true
 launchctl load "$DAEMON_PLIST"
 launchctl kickstart -k "gui/$UID/$DAEMON_LABEL" 2>/dev/null || true
-deadline=$((SECONDS + 5))
-until widget_pids="$(pgrep -u "$UID" -x 'oo-widget')" && [[ "$widget_pids" = "$WIDGET_PID" ]]; do
-  if (( SECONDS >= deadline )); then
-    echo "install: expected widget PID $WIDGET_PID alone, found ${widget_pids:-none}" >&2
-    exit 1
-  fi
-  sleep 0.1
-done
 echo "loaded $LABEL and $DAEMON_LABEL — widget + daemon now survive logout/reboot."
 echo "remove it with: dev/uninstall.sh"
