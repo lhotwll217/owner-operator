@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AcpRuntime } from "acpx/runtime";
@@ -173,7 +173,7 @@ const run: AgentRun = {
 const ooHome = mkdtempSync(join(tmpdir(), "oo-acp-launcher-"));
 process.env.OO_HOME = ooHome;
 process.on("exit", () => rmSync(ooHome, { recursive: true, force: true }));
-const instructionsPath = join(ooHome, "workspace", "delegated-implementor-instructions.md");
+const instructionsPath = join(ooHome, "workspace", "roles", "implementor", "prompt.md");
 
 const activity: AgentRunActivityUpdate[] = [];
 const result = await createAcpLauncher({ runtimeFactory: () => runtime })({
@@ -217,7 +217,8 @@ assert.doesNotMatch(delegatedChildTaskEnvelope("finish", "implementor", 5, "chil
 assert.match(delegatedChildTaskEnvelope("finish", "implementor", 4), /No child session identity was confirmed/);
 
 {
-  mkdirSync(join(ooHome, "workspace"), { recursive: true });
+  mkdirSync(join(ooHome, "workspace", "roles", "implementor"), { recursive: true });
+  mkdirSync(join(ooHome, "workspace", "roles", "worker"), { recursive: true });
   const launchText = async (role: AgentRun["role"] = "implementor"): Promise<string> => {
     const before = turnTexts.length;
     await createAcpLauncher({ runtimeFactory: () => runtime })({
@@ -251,7 +252,7 @@ assert.match(delegatedChildTaskEnvelope("finish", "implementor", 4), /No child s
     "instructions precede the boundary at max depth too",
   );
 
-  const workerPath = join(ooHome, "workspace", "delegated-worker-instructions.md");
+  const workerPath = join(ooHome, "workspace", "roles", "worker", "prompt.md");
   writeFileSync(instructionsPath, "Implementor rule.");
   writeFileSync(workerPath, "Worker rule.\n");
   assert.equal(await launchText(null), "produce a report", "a plain run's message is the task alone");
@@ -264,13 +265,6 @@ assert.match(delegatedChildTaskEnvelope("finish", "implementor", 4), /No child s
   assert.equal(await launchText("worker"),
     "produce a report\n\nComplete the work directly; do not launch further agents.",
     "a missing worker file adds nothing");
-  rmSync(instructionsPath);
-
-  const legacyPath = join(ooHome, "workspace", "delegated-child-instructions.md");
-  writeFileSync(legacyPath, "Legacy implementor rule.");
-  assert.equal(await launchText("implementor"), `produce a report\n\nLegacy implementor rule.\n\n${depthOneBoundary}`,
-    "an install with only the pre-rename file keeps its implementor instructions");
-  assert.ok(existsSync(instructionsPath) && !existsSync(legacyPath), "the pre-rename file moves to the implementor name");
   rmSync(instructionsPath);
 }
 

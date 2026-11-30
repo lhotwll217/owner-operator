@@ -124,7 +124,10 @@ export const runs: Noun = {
     + "https://github.com/lhotwll217/owner-operator/blob/main/docs/delegated-runs.md\n"
     + "From the Operator, `delegate` returns the pending row and completion arrives automatically;\n"
     + "an ACP parent continues automatically in its saved conversation after nested children finish.\n"
-    + "Any other session learns a run's end only by waiting on `delegate`; `oo runs delegate --help` says how.",
+    + "Any other session learns a run's end by waiting on `delegate`, or on `logs --follow <id>` after\n"
+    + "`--no-wait`; `oo runs delegate --help` says how. A caller that passed --origin can instead be\n"
+    + "woken by a run-finished schedule:\n"
+    + "https://github.com/lhotwll217/owner-operator/blob/main/docs/scheduler.md#waking-an-outside-caller",
   verbs: {
     delegate: {
       args: "<task>",

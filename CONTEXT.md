@@ -22,7 +22,7 @@ _Avoid_: subprocess, worker
 
 **Role**:
 An optional label a **Delegated run** fixes at launch, `implementor` or `worker`,
-that decides which owner instructions the **Child agent**'s first message carries.
+that decides which workspace role prompt the **Child agent**'s first message carries.
 An implementor may delegate further; a worker works directly. A run without a
 role is a plain run. "Worker" names this role only, never a child agent in general.
 _Avoid_: orchestrator (the former name of implementor)

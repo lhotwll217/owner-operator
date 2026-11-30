@@ -19,8 +19,7 @@ export interface OwnerOperatorPaths {
   workspaceSkills: string;
   workspaceArtifacts: string;
   userHarnessPreferences: string;
-  delegatedImplementorInstructions: string;
-  delegatedWorkerInstructions: string;
+  workspaceRoles: string;
   delegatedBaselines: string;
   piAgentDir: string;
   piAuth: string;

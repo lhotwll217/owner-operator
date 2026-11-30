@@ -20,11 +20,11 @@ const HARNESSES = {
   antigravity: { bin: "agy", source: "antigravity" },
 };
 
-/** The owner instructions file each role appends, and the boundary text that must follow it
+/** The boundary text that must follow each role's `workspace/roles/<role>/prompt.md`
  * (`delegatedChildTaskEnvelope` in src/agent-runs/acp-launcher.ts). */
 const ROLES = {
-  worker: { file: "delegated-worker-instructions.md", boundary: () => "Complete the work directly; do not launch further agents." },
-  implementor: { file: "delegated-implementor-instructions.md", boundary: (childId) => `oo runs delegate --from-session ${childId}` },
+  worker: { boundary: () => "Complete the work directly; do not launch further agents." },
+  implementor: { boundary: (childId) => `oo runs delegate --from-session ${childId}` },
 };
 
 /** What each turn asks of its child. `plain` runs on every installed harness; the others run on
@@ -166,8 +166,8 @@ async function startCheckoutDaemon(repo, checkout) {
   writeFileSync(join(ooHome, "settings.json"), JSON.stringify({ ...settings, activeWindow: "1h" }, null, 2));
   cpSync(join(realHome, "pi"), join(ooHome, "pi"), { recursive: true, filter: (path) => !path.startsWith(join(realHome, "pi", "sessions")) });
   if (existsSync(join(realHome, "delegated-baselines"))) cpSync(join(realHome, "delegated-baselines"), join(ooHome, "delegated-baselines"), { recursive: true });
-  for (const { file } of Object.values(ROLES)) {
-    if (existsSync(join(realHome, "workspace", file))) copyFileSync(join(realHome, "workspace", file), join(ooHome, "workspace", file));
+  if (existsSync(join(realHome, "workspace", "roles"))) {
+    cpSync(join(realHome, "workspace", "roles"), join(ooHome, "workspace", "roles"), { recursive: true, dereference: true });
   }
   env.OO_HOME = ooHome;
   env.OO_PORT = String(await freePort());
@@ -340,7 +340,7 @@ async function verifyTurn({ harness, kind, nonce, run, error, renderedWhileRunni
   }
 
   if (!role) return;
-  const roleFile = join(env.OO_HOME ?? join(homedir(), ".owner-operator"), "workspace", ROLES[role].file);
+  const roleFile = join(env.OO_HOME ?? join(homedir(), ".owner-operator"), "workspace", "roles", role, "prompt.md");
   const instructions = existsSync(roleFile) ? readFileSync(roleFile, "utf8").trim() : "";
   record("roles", "role-file", label, instructions.length > 0, instructions ? `${roleFile}: ${instructions.length} chars` : `${roleFile} is missing or empty`);
   const prompt = await waitFor(async () => {
@@ -349,11 +349,11 @@ async function verifyTurn({ harness, kind, nonce, run, error, renderedWhileRunni
   }, 60_000);
   const boundary = ROLES[role].boundary(childId);
   const collapse = (text) => text.replace(/\s+/g, " ");
-  const hasInstructions = Boolean(prompt) && collapse(prompt).includes(collapse(instructions));
-  const delivered = Boolean(prompt) && prompt.includes(boundary) && hasInstructions;
+  const hasInstructions = Boolean(prompt && instructions) && collapse(prompt).includes(collapse(instructions));
+  const delivered = hasInstructions && prompt.includes(boundary);
   save(`prompt-${label}.txt`, prompt ?? "(no user message found)");
   record("roles", "delivered", label, delivered,
-    prompt ? `child's first user message has full instructions=${instructions ? hasInstructions : "n/a"} boundary=${prompt.includes(boundary)} (${JSON.stringify(boundary)})` : "no user message with the nonce in the child transcript");
+    prompt ? `child's first user message has full instructions=${hasInstructions} boundary=${prompt.includes(boundary)} (${JSON.stringify(boundary)})` : "no user message with the nonce in the child transcript");
 }
 
 async function verifyWidget() {
