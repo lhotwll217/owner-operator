@@ -122,17 +122,22 @@ export const runs: Noun = {
   guide: "The daemon owns every child, so interrupting `delegate` or `logs --follow` detaches without\n"
     + "stopping the run, and `logs --follow` replays from the start when you reattach. Runtime contract:\n"
     + "https://github.com/lhotwll217/owner-operator/blob/main/docs/delegated-runs.md\n"
-    + "From an agent, `delegate` returns the pending row. Operator completion arrives automatically;\n"
-    + "an ACP parent continues automatically in its saved conversation after nested children finish.",
+    + "From the Operator, `delegate` returns the pending row and completion arrives automatically;\n"
+    + "an ACP parent continues automatically in its saved conversation after nested children finish.\n"
+    + "Any other session learns a run's end by waiting on `delegate`, or on `logs --follow <id>` after\n"
+    + "`--no-wait`; `oo runs delegate --help` says how. A caller that passed --origin can instead be\n"
+    + "woken by a run-finished schedule:\n"
+    + "https://github.com/lhotwll217/owner-operator/blob/main/docs/scheduler.md#waking-an-outside-caller",
   verbs: {
     delegate: {
       args: "<task>",
-      summary: "launch a child agent; agent callers get the pending row, other callers stream until it finishes",
+      summary: "launch a child agent; it exits when the run finishes, except for the Operator and ACP children",
       guide: "Write <task> with the lotwell:agent-handoff skill (lotwell-agent-handoff in the Operator's workspace)\n"
-        + "and lint that exact text first, from the skill's folder:\n"
-        + "`python3 scripts/handoff-lint.py <handoff.md> --request <requester-words.md> --json`.\n"
-        + "Outside the Operator, the command streams the child's output and exits 0 only when the run\n"
-        + "completed. --no-wait prints the run row at once; `oo runs logs --follow <id>` attaches.\n"
+        + "and lint that exact text first. Run the lint by its path, without cd, so `delegate` keeps this cwd:\n"
+        + "`python3 <skill-folder>/scripts/handoff-lint.py <handoff.md> --request <requester-words.md> --json`.\n"
+        + "Outside the Operator and ACP children, the command streams the child's output and exits 0 only\n"
+        + "when the run completed. A coding session the owner drives is not told when a run ends, so it runs\n"
+        + "`delegate` as a background shell command and reads the result when that command exits.\n"
         + `At most ${AGENT_RUN_MAX_CONCURRENT} runs execute daemon-wide; later runs remain queued. `
         + `Delegation can nest to depth ${AGENT_RUN_MAX_DEPTH}. Children should pass their own saved\n`
         + "session id with --from-session so depth and parent lineage are recorded. An ACP child\n"
@@ -140,7 +145,7 @@ export const runs: Noun = {
         + "A caller outside this Mac (such as grok-bot) always passes --origin <name>; the run then shows\n"
         + "as its own row with that caller's mark. Without --origin, a parent session that matches no\n"
         + "session on this Mac is rejected.\n"
-        + "Without --role the child receives the task alone. --role orchestrator adds the owner's child\n"
+        + "Without --role the child receives the task alone. --role implementor adds the owner's implementor\n"
         + "instructions and lets it delegate; --role worker adds the owner's worker instructions and tells\n"
         + "it to work directly.",
       minPositionals: 1,
@@ -153,12 +158,12 @@ export const runs: Noun = {
         "from-session": { type: "string", help: "the run's parent session (default: the Operator session running this bash, else the calling session)" },
         origin: { type: "string", help: "required for a caller outside this Mac, such as grok-bot: its name; the run shows as its own row with that caller's mark" },
         role: { type: "string", help: `${AGENT_RUN_ROLES.join(" or ")}; omitted: a plain run whose prompt is the task alone` },
-        "no-wait": { type: "boolean", help: "print the pending row and return; attach later with `logs --follow` (default for agent callers)" },
+        "no-wait": { type: "boolean", help: "print the pending row and return; `logs --follow <id>` waits for the end (default for the Operator and ACP children, which the daemon wakes)" },
       },
       examples: [
         'oo runs delegate --harness codex "Fix the failing lint in src/cli and report what changed"',
-        'oo runs delegate --harness claude-code --effort high --cwd ../other-repo --no-wait --json "Review the open diff against the repo standards"',
-        'oo runs delegate --harness claude-code --role worker --no-wait "Add a test for the parser edge case and report the diff"',
+        'oo runs delegate --harness claude-code --effort high --cwd ../other-repo --json "Review the open diff against the repo standards"',
+        'oo runs delegate --harness claude-code --role worker "Add a test for the parser edge case and report the diff"',
         'oo runs delegate --harness codex --origin grok-bot --no-wait "Triage the new issue and report back"',
       ],
       async run({ values, positionals: [task], json }) {

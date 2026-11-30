@@ -16,7 +16,7 @@ child process; `oo` starts it when needed.
   view is not shaped by this conversation.
 - **Delegation**: a task for another harness (Claude Code, Codex, Cursor, OpenCode) that should
   run as its own tracked session. Write the task with the `lotwell:agent-handoff` skill and run its
-  `scripts/handoff-lint.py` on that exact text before `oo runs delegate`.
+  `scripts/handoff-lint.py` by path, without `cd`, on that exact text before `oo runs delegate`.
 
 ## Find the session first
 

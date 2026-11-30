@@ -620,7 +620,17 @@ export class ThreadDb {
     const columns = this.db.prepare("PRAGMA table_info(agent_runs)").all() as Array<{ name: string }>;
     if (!columns.some(({ name }) => name === "role")) {
       this.db.exec(`ALTER TABLE agent_runs ADD COLUMN role TEXT CHECK (role IS NULL OR role IN (${AGENT_RUN_ROLE_SQL}))`);
+      return;
     }
+    if (this.agentRunCheckAllows("role", AGENT_RUN_ROLES)) return;
+    // The orchestrator role was renamed implementor; SQLite cannot alter the CHECK, so rebuild.
+    const names = columns.map(({ name }) => `"${name}"`).join(", ");
+    const select = columns.map(({ name }) => name === "role"
+      ? `CASE role WHEN 'orchestrator' THEN 'implementor' ELSE role END`
+      : `"${name}"`).join(", ");
+    this.rebuildAgentRunsTable("agent_runs_prior_role_constraint", (priorTable, currentTable) => {
+      this.db.exec(`INSERT INTO ${currentTable} (${names}) SELECT ${select} FROM ${priorTable}`);
+    });
   }
 
   private migrateScheduleRunCommandPid(): void {
@@ -662,13 +672,8 @@ export class ThreadDb {
       (this.db.prepare("PRAGMA table_info(agent_runs)").all() as Array<{ name: string }>)
         .map(({ name }) => name),
     );
-    const tableSql = (this.db.prepare(
-      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_runs'",
-    ).get() as { sql: string }).sql;
-    const currentEffortCheck = (column: "effort" | "harness_effort"): boolean => {
-      const definition = new RegExp(`(?:^|[,\\n])\\s*${column}\\s+TEXT\\s+CHECK\\s*\\([^\\n]*`, "i").exec(tableSql)?.[0] ?? "";
-      return definition.includes("'max'") && definition.includes("'ultra'");
-    };
+    const currentEffortCheck = (column: "effort" | "harness_effort"): boolean =>
+      this.agentRunCheckAllows(column, ["max", "ultra"]);
     if ((currentColumns.has("effort") && !currentEffortCheck("effort"))
       || (currentColumns.has("harness_effort") && !currentEffortCheck("harness_effort"))) {
       this.rebuildAgentRunsForCurrentEfforts();
@@ -725,6 +730,15 @@ export class ThreadDb {
     });
   }
 
+  /** Whether the stored agent_runs definition's CHECK on this TEXT column admits every value. */
+  private agentRunCheckAllows(column: string, values: readonly string[]): boolean {
+    const tableSql = (this.db.prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_runs'",
+    ).get() as { sql: string }).sql;
+    const definition = new RegExp(`(?:^|[,\\n])\\s*${column}\\s+TEXT\\s+CHECK\\s*\\([^\\n]*`, "i").exec(tableSql)?.[0] ?? "";
+    return values.every((value) => definition.includes(`'${value}'`));
+  }
+
   /** SQLite cannot alter a CHECK constraint. Rebuild only this table, copying every column and
    * recreating its documented indexes; rows and self-referential retry/resume relationships are preserved. */
   private rebuildAgentRunsForCurrentEfforts(): void {
@@ -736,9 +750,9 @@ export class ThreadDb {
     });
   }
 
-  /** Both agent_runs migrations need SQLite's same fail-closed table-rebuild transaction. */
+  /** Every agent_runs rebuild needs SQLite's same fail-closed table-rebuild transaction. */
   private rebuildAgentRunsTable(
-    priorTable: "agent_runs_overloaded_relationship" | "agent_runs_prior_effort_constraint",
+    priorTable: "agent_runs_overloaded_relationship" | "agent_runs_prior_effort_constraint" | "agent_runs_prior_role_constraint",
     copyRows: (priorTable: string, currentTable: string) => void,
   ): void {
     const currentTable = "agent_runs_current";

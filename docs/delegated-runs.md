@@ -199,7 +199,11 @@ resource retains the run projection. Pi completion delivery uses the shared comp
   cancellations retain it for explicit resume and never restart automatically. The follow-up waits
   for an active parent turn to end. The [nested planner](../src/agent-runs/nested-planner.ts) decides
   which follow-ups are owed and builds their evidence; the executor creates them. Owner and outside
-  callers stream the child until it finishes unless they pass `--no-wait`.
+  callers stream the child until it finishes unless they pass `--no-wait`. A coding session the
+  owner drives is not woken by the daemon, so it runs `delegate`, or `logs --follow <id>` after
+  `--no-wait`, as a background shell command that exits when the run ends. Whether that exit wakes
+  an idle session is up to its harness: verified for Claude Code only, unverified for Codex,
+  Cursor, OpenCode, and Antigravity.
 - **Retry and resume re-enter the ordinary lifecycle.** The
   [executor](../src/agent-runs/executor.ts) creates the successor row that Continuation's verdict
   describes, and the [ACP launcher](../src/agent-runs/acp-launcher.ts) proves exact available
@@ -222,28 +226,27 @@ resource retains the run projection. Pi completion delivery uses the shared comp
   `OO_AGENT=1 oo runs delegate --from-session <its child session id>` at the next depth; the executor
   rejects depth 6, whatever the run's role. Untracked harness-native and background agents remain
   outside the delegated-run ledger.
-- **Role is opt-in and fixed at launch** (`oo runs delegate --role orchestrator|worker`, stored as
+- **Role is opt-in and fixed at launch** (`oo runs delegate --role implementor|worker`, stored as
   `role` and copied by retry and resume; values in [`AgentRunRole`](../packages/core/src/agent-runs.ts)).
   It decides only the child's task message:
 
   | Role | Task message |
   |---|---|
   | none (plain run) | the task, verbatim, and nothing else |
-  | `worker` | the task, then the worker instructions file, then "Complete the work directly; do not launch further agents." |
-  | `orchestrator` | the task, then the child instructions file, then the delegation boundary: with a confirmed session id below depth 5, the `--from-session` command to delegate with; at depth 5 or without a confirmed id, an order to work directly |
+  | `worker` | the task, then the worker's role prompt, then "Complete the work directly; do not launch further agents." |
+  | `implementor` | the task, then the implementor's role prompt, then the delegation boundary: with a confirmed session id below depth 5, the `--from-session` command to delegate with; at depth 5 or without a confirmed id, an order to work directly |
 
   A role adds no other constraint: the executor neither refuses a worker's delegation nor limits
   its tools.
-- **Owner instructions files** are `$OO_HOME/workspace/delegated-child-instructions.md` for an
-  orchestrator and `$OO_HOME/workspace/delegated-worker-instructions.md` for a worker. Each is read
-  for each task message, including retry and resume, so edits apply to the next turn; the stored
-  task stays unchanged. A missing or whitespace-only file adds nothing; any other read error fails
-  the launch. Owner Operator neither seeds nor interprets them. Every harness receives the same
-  text, so a file names each prompt or skill the child must read by absolute path. A symlink to
-  pstack's `agents/poteto-agent.md` is not enough: with no path from its parent, that prompt
-  searches only `~/.cursor/plugins` for poteto-mode. Name the skill's real path, not a
+- **Role prompts** are workspace settings at `$OO_HOME/workspace/roles/<role>/prompt.md`, such as
+  `roles/worker/prompt.md`. Each is read for each task message, including retry and resume, so
+  edits apply to the next turn; the stored task stays unchanged. A missing or whitespace-only file
+  adds nothing; any other read error fails the launch. Owner Operator neither seeds nor interprets
+  them. Every harness receives the same text, so a prompt names each prompt or skill the child
+  must read by absolute path. A symlink to pstack's `agents/poteto-agent.md` is not enough: with
+  no path from its parent, that prompt searches only `~/.cursor/plugins` for poteto-mode. Name the skill's real path, not a
   `workspace/skills` symlink to it: a harness that resolves `..` without following the link loses
-  the skill's relative links to its siblings and docs. A worker file that works on every harness:
+  the skill's relative links to its siblings and docs. A worker prompt that works on every harness:
 
   ```md
   Before any other work, read pstack's worker prompt at <pstack checkout>/agents/poteto-agent.md
