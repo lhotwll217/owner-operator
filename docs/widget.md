@@ -1,8 +1,9 @@
 ---
 title: "Widget"
-summary: "The always-on macOS panel: what it shows and its pure-client boundary"
+summary: "The always-on macOS panel: what it shows, its one-off ask, and its pure-client boundary"
 read_when:
   - Changing what the widget shows or how it connects
+  - Changing the widget's ask to the Operator
   - Debugging widget install or an empty or setup-required panel
 ---
 
@@ -54,7 +55,23 @@ guarantee; the complete boundary is in
 [Sub-agents and delegated runs](delegated-runs.md#tracking-boundary).
 
 Owner-origin Owner Operator conversations are ordinary root rows in `/session-state`; the widget
-renders them in the same sections as coding-agent roots.
+renders them in the same sections as coding-agent roots. A widget ask is the exception (below).
+
+## Ask
+
+The bar's bubble opens a one-off ask to the Operator in place of the session list. `POST /ask`
+with `{ prompt }` runs one turn in a fresh Operator session inside the daemon
+(`runWidgetAsk` in [`agent.ts`](../src/agent/agent.ts)) and answers `{ text, sessionId }` with the
+turn's final assistant message only. Tool calls and interim narration stay in the transcript.
+A failed turn answers 502 with `{ error }`, and closing the request aborts the turn, so the
+panel's stop button ends it on the daemon too.
+
+The panel holds only the latest ask, and the next replaces it, because each session starts
+fresh and remembers no earlier ask. While the turn runs, the panel shows the working green dot
+and the elapsed time. The answer renders inline Markdown (bold, code, links) with its line breaks
+and is selectable. The transcript is saved under `~/.owner-operator/sessions` with surface
+`widget` and stays out of `/session-state`. The owner already read the answer in the panel, so a
+row would only ask for a second look.
 
 Install, lifecycle, and client auth live with the daemon ([daemon.md](daemon.md)); until
 onboarding completes it displays setup-required ([onboarding.md](onboarding.md)).

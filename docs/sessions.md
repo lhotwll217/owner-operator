@@ -34,8 +34,8 @@ from its legacy and current settings databases because the worktree home is conf
 
 Owner Operator's own Pi-format transcripts are a product-owned store, composed separately from
 the owner-authorized external harness stores. Owner-origin chat and interactive sessions enter the
-ordinary monitor and session-state pipeline as `Owner Operator` roots. Schedule, scheduler-origin,
-and agent-origin sessions remain automated. Their task repository and directory come from the
+ordinary monitor and session-state pipeline as `Owner Operator` roots. Schedule, widget-ask
+([widget.md](widget.md#ask)), scheduler-origin, and agent-origin sessions remain automated. Their task repository and directory come from the
 latest valid `oo-provenance` entry because the Pi header cwd is stable lookup identity, not task
 context. This product store never authorizes or reports access to standalone Pi history, and its
 scan cannot displace external sessions.
