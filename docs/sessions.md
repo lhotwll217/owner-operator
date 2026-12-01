@@ -37,8 +37,9 @@ the owner-authorized external harness stores. Owner-origin chat and interactive 
 ordinary monitor and session-state pipeline as `Owner Operator` roots. Schedule, widget-ask
 ([widget.md](widget.md#ask)), scheduler-origin, and agent-origin sessions remain automated.
 Their task repository and directory come from the latest valid `oo-provenance` entry because
-the Pi header cwd is stable lookup identity, not task context. This product store never authorizes or reports access to standalone Pi history, and its
-scan cannot displace external sessions.
+the Pi header cwd is stable lookup identity, not task context. This product store never
+authorizes or reports access to standalone Pi history, and its scan cannot displace external
+sessions.
 
 The monitor respects the configured active window and updates all candidates in that window
 without the old per-source count cap. A full scan also re-observes, by transcript path, every
