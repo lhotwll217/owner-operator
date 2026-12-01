@@ -235,12 +235,15 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
         const hangUp = new AbortController();
         openAsks.add(hangUp);
         response.on("close", () => { if (!response.writableFinished) hangUp.abort(); });
-        try {
-          return respond(200, await options.ask.run(prompt, hangUp.signal));
-        } catch (error) {
+        const answer = (status: number, body: unknown): void => {
           // server.close() has already swept idle sockets, so a kept-alive one would hold it open.
           if (closing) response.setHeader("connection", "close");
-          return respond(502, { error: error instanceof Error ? error.message : String(error) });
+          respond(status, body);
+        };
+        try {
+          return answer(200, await options.ask.run(prompt, hangUp.signal));
+        } catch (error) {
+          return answer(502, { error: error instanceof Error ? error.message : String(error) });
         } finally {
           openAsks.delete(hangUp);
         }
