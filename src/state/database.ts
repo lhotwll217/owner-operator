@@ -34,10 +34,12 @@ import {
   type ScheduledPromptPayload,
   type ScheduleTrigger,
   type SessionStateRow,
+  type SurfaceFilter,
   type Snooze,
   type ThreadDetails,
   type ThreadEnrichment,
   type ThreadState,
+  type ThreadSurface,
   type EnrichmentCandidate,
   type RegisteredWorktree,
   DEFAULT_AGENT_RUN_EVENT_LOG_MAX_BYTES,
@@ -174,6 +176,7 @@ export interface ThreadObservation {
   diffDeleted?: number;
   /** Deep link into the session's own app. Every observation replaces it; absent clears it. */
   link?: string | null;
+  surface?: ThreadSurface | null;
 }
 
 export interface ThreadResolutionRow {
@@ -235,6 +238,7 @@ CREATE TABLE IF NOT EXISTS threads (
   snoozed_through_message_at TEXT,
   awaiting_through_message_at TEXT,
   link TEXT,
+  surface TEXT,
   enriched_through_message_at TEXT,
   enriched_while_working INTEGER NOT NULL DEFAULT 0,
   enrichment_contract INTEGER NOT NULL DEFAULT 0,
@@ -511,6 +515,7 @@ export class ThreadDb {
     this.migrateRetiredScheduleTools();
     this.migrateOwnerSnooze();
     this.migrateThreadLink();
+    this.migrateThreadSurface();
     this.migrateAwaitingWork();
     // Logs stored before the per-run counter existed continue from their highest stored record.
     this.db.exec(`INSERT OR IGNORE INTO agent_run_event_sequences (run_id, last_seq)
@@ -787,6 +792,11 @@ export class ThreadDb {
     }
   }
 
+  private migrateThreadSurface(): void {
+    const threads = new Set(this.db.prepare("PRAGMA table_info(threads)").all().map((row) => row.name));
+    if (!threads.has("surface")) this.db.exec("ALTER TABLE threads ADD COLUMN surface TEXT");
+  }
+
   private appendDetailsInTx(
     threadId: string,
     patch: DetailsPatch,
@@ -831,8 +841,8 @@ export class ThreadDb {
         `INSERT INTO threads (
            id, repo, project, app, source, transcript_path, created_at,
            first_seen_at, last_seen_at, last_active_at, last_message_at,
-           last_checked_at, diff_added, diff_deleted, raw_topic, link
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           last_checked_at, diff_added, diff_deleted, raw_topic, link, surface
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            repo = COALESCE(excluded.repo, threads.repo),
            project = COALESCE(excluded.project, threads.project),
@@ -849,13 +859,15 @@ export class ThreadDb {
            diff_deleted = CASE WHEN excluded.diff_added = 0 AND excluded.diff_deleted = 0 THEN NULL
              ELSE COALESCE(excluded.diff_deleted, threads.diff_deleted) END,
            raw_topic = COALESCE(excluded.raw_topic, threads.raw_topic),
-           link = excluded.link`,
+           link = excluded.link,
+           surface = COALESCE(excluded.surface, threads.surface)`,
       ).run(
         observation.id, observation.repo ?? null, observation.project ?? null,
         observation.app ?? null, observation.source ?? null, observation.transcriptPath ?? null,
         observation.createdAt ?? null, now, now, observation.lastActiveAt ?? null,
         observation.lastMessageAt ?? null, now, observation.diffAdded ?? null,
         observation.diffDeleted ?? null, observation.rawTopic ?? null, observation.link ?? null,
+        observation.surface ?? null,
       );
       const edge = this.appendDetailsInTx(
         observation.id,
@@ -1025,7 +1037,7 @@ export class ThreadDb {
     return row ? { ...row, enrichedWhileWorking: Boolean(row.enrichedWhileWorking) } : undefined;
   }
 
-  listSessionState(options: { activeSince?: string } = {}): SessionStateRow[] {
+  listSessionState(options: { activeSince?: string; surface?: SurfaceFilter } = {}): SessionStateRow[] {
     // A held snooze stays visible because the Snoozed section is the only place to find or wake
     // it; a snooze that ended by time keeps its row visible for one window after the wake.
     const where = options.activeSince
@@ -1037,7 +1049,7 @@ export class ThreadDb {
       `SELECT t.id, COALESCE(t.source, '') AS source,
               COALESCE(selected_worktree.repository, t.repo, '') AS repo,
               COALESCE(selected_worktree.path, t.project) AS project,
-              COALESCE(t.app, '') AS app,
+              COALESCE(t.app, '') AS app, t.surface AS surface,
               COALESCE(t.owner_title, detail.topic, t.raw_topic, '') AS topic,
               COALESCE(detail.topic, '') AS generatedTopic, t.owner_title AS ownerTitle,
               detail.status_summary AS statusSummary,
@@ -1094,6 +1106,7 @@ export class ThreadDb {
         repo: basename(run.cwd),
         project: run.cwd,
         app: runApp(run),
+        surface: null,
         topic: run.task,
         generatedTopic: "",
         ownerTitle: null,
@@ -1113,7 +1126,7 @@ export class ThreadDb {
         snooze: null,
         link: null,
       })),
-    ]);
+    ], options.surface);
   }
 
   /** Live runs started by an outside caller whose child session has no indexed thread yet. The

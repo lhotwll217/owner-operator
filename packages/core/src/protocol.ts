@@ -4,7 +4,7 @@ import type { ParentAgentStateView } from "./agent-state";
 import type { GatewayEvent } from "./events";
 import type { ScheduleCreateInput, ScheduleDefinition, ScheduleRun } from "./scheduling";
 import type { SessionSection, Snooze } from "./session-state";
-import type { ThreadState } from "./status";
+import type { ThreadState, ThreadSurface } from "./status";
 import type {
   ResolveWorktreeCwdRequest,
   ResolveWorktreeCwdResult,
@@ -52,6 +52,8 @@ export interface SessionStateRow {
   /** Current task cwd; a durable worktree selection overrides transcript provenance. */
   project: string | null;
   app: string;
+  /** The Owner Operator surface the session began on; null for other harnesses. */
+  surface: ThreadSurface | null;
   topic: string;
   generatedTopic: string;
   ownerTitle: string | null;
@@ -143,7 +145,8 @@ export interface SessionSearchResult {
 export interface GatewayApi {
   health(): Promise<DaemonHealth>;
   ready(): Promise<DaemonReady>;
-  sessionState(): Promise<SessionStateRow[]>;
+  /** The main widget's rows, or only the rows that began on `surface`. */
+  sessionState(surface?: ThreadSurface): Promise<SessionStateRow[]>;
   markDone(ids: readonly string[]): Promise<MarkThreadsDoneResult>;
   renameThread(id: string, title: string): Promise<void>;
   poll(options?: { reconcile?: Array<{ id: string; lastMessageAt: string }> }): Promise<{ ok: true; queuedIds: string[] }>;

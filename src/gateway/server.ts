@@ -10,6 +10,7 @@ import {
   approveDelegatedBaseline,
   isAgentRunEffort,
   isTerminalAgentRunStatus,
+  parseSurfaceFilter,
   validateAgentRunResumeTask,
   type AgentRun,
   type AgentRunCreateInput,
@@ -169,7 +170,7 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
         const readiness = options.ready();
         return respond(readiness.ready ? 200 : 503, readiness);
       }
-      if (route === "GET /session-state") return respond(200, options.state.listCurrentSessionState());
+      if (route === "GET /session-state") return respond(200, options.state.listCurrentSessionState(parseSurfaceFilter(url.searchParams)));
       if (route === "POST /poll") {
         const body = await readBody(request) as { reconcile?: unknown } | null;
         if (body === null || typeof body !== "object" || Array.isArray(body)) return respond(400, { error: "poll body must be an object" });

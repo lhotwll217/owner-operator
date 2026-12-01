@@ -33,12 +33,23 @@ Codex or Claude session inside a Superset worktree belongs to Superset. Superset
 from its legacy and current settings databases because the worktree home is configurable.
 
 Owner Operator's own Pi-format transcripts are a product-owned store, composed separately from
-the owner-authorized external harness stores. Owner-origin chat and interactive sessions enter the
-ordinary monitor and session-state pipeline as `Owner Operator` roots. Schedule, scheduler-origin,
-and agent-origin sessions remain automated. Their task repository and directory come from the
-latest valid `oo-provenance` entry because the Pi header cwd is stable lookup identity, not task
-context. This product store never authorizes or reports access to standalone Pi history, and its
-scan cannot displace external sessions.
+the owner-authorized external harness stores. Owner-origin chat, interactive, and widget sessions
+enter the ordinary monitor and session-state pipeline as `Owner Operator` roots. Schedule,
+scheduler-origin, and agent-origin sessions remain automated. Their task repository and directory
+come from the latest valid `oo-provenance` entry because the Pi header cwd is stable lookup
+identity, not task context. This product store never authorizes or reports access to standalone Pi
+history, and its scan cannot displace external sessions.
+
+`threads.surface` records the surface a product session began on, from its first valid
+`oo-provenance` entry. A resumed session is restamped with the resuming surface, so a widget chat
+continued with `oo --session` stays `widget`. Rows from other harnesses read `NULL`. A delegated
+child has its own transcript and so its own surface.
+
+`GET /session-state` without a query is the main widget's view and leaves out `widget` rows, so
+they reach none of its sections or its count. Attention is still assessed and stored for them.
+`?surface=<s>` returns only rows that began on `<s>`; `?exclude-surface=<s>` leaves those out and
+keeps `NULL` rows. Each row is filtered on its own surface, so a child whose parent is filtered out
+becomes a root. `oo session-state list --surface <s>` is the CLI form.
 
 The monitor respects the configured active window and updates all candidates in that window
 without the old per-source count cap. A full scan also re-observes, by transcript path, every

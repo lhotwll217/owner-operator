@@ -186,7 +186,8 @@ export async function connectGateway(onUnavailable: () => void = () => undefined
   return {
     health: () => json<DaemonHealth>("/health"),
     ready: () => json<DaemonReady>("/ready"),
-    sessionState: () => json<SessionStateRow[]>("/session-state"),
+    sessionState: (surface) =>
+      json<SessionStateRow[]>(surface ? `/session-state?surface=${encodeURIComponent(surface)}` : "/session-state"),
     markDone: (ids) => post<MarkThreadsDoneResult>("/done", { ids }),
     renameThread: async (id, title) => { await post("/rename", { id, title }); },
     poll: (options = {}) => post("/poll", options, LONG_OPERATION_MS),

@@ -58,6 +58,12 @@ writePi(productRoot, ownerInteractiveId, 2, {
   surface: "interactive", origin: "owner", callerCwd: "/tasks/interactive", callerRepo: "interactive-task", ppid: 4,
 });
 
+const widgetChatId = "widget-chat-resumed";
+writePi(productRoot, widgetChatId, 2, [
+  { surface: "widget", origin: "owner", callerCwd: "/workspace", callerRepo: "workspace", ppid: 6 },
+  { surface: "chat", origin: "owner", callerCwd: "/tasks/resumed", callerRepo: "resumed-task", ppid: 7 },
+]);
+
 const automated = [
   ["oo-schedule", { surface: "schedule", origin: "owner" }],
   ["oo-scheduler", { surface: "chat", origin: "scheduler" }],
@@ -77,6 +83,7 @@ interface ScanThread {
   repo: string;
   project: string;
   automated: boolean;
+  surface: string | null;
 }
 const run = (...args: string[]): { count: number; threads: ScanThread[] } => JSON.parse(execFileSync(
   process.execPath,
@@ -102,6 +109,16 @@ try {
     "the latest valid OO provenance controls task attribution while the parser format stays Pi",
   );
   assert.ok(visible.threads.some(({ id }) => id === ownerInteractiveId), "owner interactive sessions are roots");
+  assert.equal(chat.surface, "chat", "a product session records the surface it began on");
+
+  const widget = visible.threads.find(({ id }) => id === widgetChatId);
+  assert.ok(widget, "an owner widget chat is admitted as a root");
+  assert.deepEqual(
+    { surface: widget.surface, repo: widget.repo, project: widget.project },
+    { surface: "widget", repo: "resumed-task", project: "/tasks/resumed" },
+    "a widget chat resumed from the terminal keeps surface widget; the latest stamp still attributes the task",
+  );
+  assert.ok(external.every(({ surface }) => surface === null), "other harnesses have no surface");
   for (const [id] of automated) {
     assert.ok(!visible.threads.some((thread) => thread.id === id), `${id} stays out of owner-facing monitoring`);
     const direct = run("--thread", id);

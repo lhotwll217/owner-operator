@@ -5,6 +5,7 @@
     "repo": "owner-operator",
     "project": "/worktrees/owner-operator/ticket-07",
     "app": "Codex",
+    "surface": null,
     "topic": "Daemon foundation",
     "generatedTopic": "Daemon foundation",
     "ownerTitle": null,

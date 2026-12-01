@@ -452,6 +452,7 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
   let project = null, sessionId = null, entrypoint = null, firstTs = 0, lastTs = 0, lastLifecycle = null;
   let originator = null, srcHint = null;   // codex session_meta provenance (→ detectUi)
   let ooProvenance = null;                 // latest valid product-owned invocation stamp
+  let ooSurface = null;                    // surface of the first valid stamp: where the session began
   let cursorTail = null;                   // cursor: {role, lastBlock} of the LAST record
   // posthog-code (ACP): assistant narration arrives as many small agent_message chunks per
   // turn — buffer and flush as ONE assistant turn on the next user prompt. Turn completion is
@@ -585,6 +586,7 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
         if (o.id) sessionId = o.id;
       } else if (namespace === "owner-operator" && o.type === "custom") {
         ooProvenance = ownerOperatorProvenance(o) ?? ooProvenance;
+        ooSurface ??= ooProvenance?.surface ?? null;
       } else if (o.type === "message") {
         const m = o.message || {};
         if (m.role === "user" || m.role === "assistant") {
@@ -688,7 +690,7 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
   if (namespace === "owner-operator" && ooProvenance) {
     if (ooProvenance.surface === "schedule" || ooProvenance.origin === "agent" || ooProvenance.origin === "scheduler") {
       automated = true;
-    } else if (ooProvenance.origin === "owner" && ["chat", "interactive"].includes(ooProvenance.surface)) {
+    } else if (ooProvenance.origin === "owner" && ["chat", "interactive", "widget"].includes(ooProvenance.surface)) {
       automated = false;
     }
   }
@@ -764,6 +766,8 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
     repo,                                              // Repo Name (leaf folder of cwd)
     ui: app ?? detectUi(source, project, entrypoint, { originator, srcHint }), // App the session came from
     entrypoint: entrypoint || (source === "codex" ? "codex" : null),
+    // A resumed session is restamped with the resuming surface, so the first stamp is kept.
+    surface: namespace === "owner-operator" ? ooSurface : null,
     project,
     ...(diff ? { diffAdded: diff.added, diffDeleted: diff.deleted } : {}),
     // PostHog Code runs local or in a PostHog-owned cloud sandbox; a cloud run works while the

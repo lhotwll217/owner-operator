@@ -1,4 +1,4 @@
-import { isActiveState, type ThreadState, type ThreadStatus } from "./status";
+import { isActiveState, THREAD_SURFACES, type ThreadState, type ThreadStatus, type ThreadSurface } from "./status";
 
 /** The model-authored detail fields we cache and join onto a thread by id (the enrichment). */
 export interface ThreadDetails {
@@ -70,7 +70,30 @@ export interface SessionFacts {
   parentThreadId: string | null;
   createdAt: string | null;
   lastMessageAt: string | null;
+  surface: ThreadSurface | null;
 }
+
+/** Which rows a read keeps, by each row's own surface. `except` keeps rows with no surface. */
+export type SurfaceFilter = { only: ThreadSurface } | { except: ThreadSurface };
+
+/** The main widget's view. Widget chats live in the widget's Drawer, not its sections or count. */
+export const MAIN_SURFACE_FILTER: SurfaceFilter = { except: "widget" };
+
+/** `?surface=` or `?exclude-surface=` from a session-state request; neither is the main view. */
+export function parseSurfaceFilter(params: URLSearchParams): SurfaceFilter {
+  const only = params.get("surface");
+  const except = params.get("exclude-surface");
+  if (only !== null && except !== null) throw new Error("pass surface or exclude-surface, not both");
+  const value = only ?? except;
+  if (value === null) return MAIN_SURFACE_FILTER;
+  if (!THREAD_SURFACES.includes(value as ThreadSurface)) {
+    throw new Error(`surface must be one of ${THREAD_SURFACES.join(", ")}`);
+  }
+  return only !== null ? { only: value as ThreadSurface } : { except: value as ThreadSurface };
+}
+
+const keeps = (filter: SurfaceFilter, surface: ThreadSurface | null): boolean =>
+  "only" in filter ? surface === filter.only : surface !== filter.except;
 
 const newestFirst = (a: string | null, b: string | null): number =>
   a === b ? 0 : a === null ? 1 : b === null ? -1 : a > b ? -1 : 1;
@@ -85,11 +108,13 @@ const sectionKey = (section: SessionSection) => byKey(section === "working" ? "c
  * holds, else its state. Sections run needs-you, working, idle, snoozed. Settled rows order by
  * their latest message and working rows by creation, newest first, so a working row never
  * shuffles. A delegated child follows its parent one level deeper, in the parent's section; a
- * child whose parent is not in the input is a root.
+ * child whose parent is not in the input, or not kept by `filter`, is a root.
  */
 export function arrangeSessionState<R extends SessionFacts>(
-  rows: readonly R[],
+  input: readonly R[],
+  filter?: SurfaceFilter,
 ): Array<R & { section: SessionSection; depth: number }> {
+  const rows = filter ? input.filter((row) => keeps(filter, row.surface)) : input;
   const ids = new Set(rows.map((row) => row.id));
   const children = new Map<string, R[]>();
   const roots = new Map<SessionSection, R[]>(SESSION_SECTIONS.map((section) => [section, []]));

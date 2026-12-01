@@ -1,4 +1,4 @@
-import type { ScanRow, TurnEnd } from "@owner-operator/core";
+import type { ScanRow, ThreadSurface, TurnEnd } from "@owner-operator/core";
 import type { Turn } from "../agent/needs-you";
 
 export interface ScannedTranscript extends Omit<ScanRow, "app" | "transcriptPath"> {
@@ -7,6 +7,7 @@ export interface ScannedTranscript extends Omit<ScanRow, "app" | "transcriptPath
   ui: string;
   file: string;
   turnEnd: TurnEnd | null;
+  surface: ThreadSurface | null;
   firstMessages: Array<{ role: string; text: string }>;
   recentMessages: Array<{ role: string; text: string }>;
   omittedMessageCount: number;

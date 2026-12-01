@@ -1,4 +1,11 @@
-import { SESSION_SECTIONS, type MarkThreadsDoneResult, type SessionSection, type SessionStateRow } from "@owner-operator/core";
+import {
+  SESSION_SECTIONS,
+  THREAD_SURFACES,
+  type MarkThreadsDoneResult,
+  type SessionSection,
+  type SessionStateRow,
+  type ThreadSurface,
+} from "@owner-operator/core";
 import { emit, gateway, UsageError, type Noun } from "./operation";
 
 // Row numbers are widget positions, so a filtered list keeps the numbers the owner sees.
@@ -23,10 +30,15 @@ export const sessionState: Noun = {
         + "index sessions: take an id to `oo search` for what changed, why, or proof",
       options: {
         state: { type: "string", help: `only rows in this widget section: ${SESSION_SECTIONS.join(", ")}` },
+        surface: {
+          type: "string",
+          help: `only rows that began on this surface: ${THREAD_SURFACES.join(", ")}. Without it, widget chats are left out`,
+        },
       },
       examples: [
         "oo session-state list",
         "oo session-state list --state needs-you",
+        "oo session-state list --surface widget",
         "oo session-state list --json",
       ],
       async run({ values, json }) {
@@ -34,7 +46,11 @@ export const sessionState: Noun = {
         if (state !== undefined && !SESSION_SECTIONS.includes(state as SessionSection)) {
           throw new UsageError(`--state must be one of ${SESSION_SECTIONS.join(", ")}`);
         }
-        const rows = (await (await gateway()).sessionState())
+        const surface = values.surface as string | undefined;
+        if (surface !== undefined && !THREAD_SURFACES.includes(surface as ThreadSurface)) {
+          throw new UsageError(`--surface must be one of ${THREAD_SURFACES.join(", ")}`);
+        }
+        const rows = (await (await gateway()).sessionState(surface as ThreadSurface | undefined))
           .map((row, index) => ({ row, position: index + 1 }))
           // Attention is the widget section: a snoozed row keeps its state but needs nobody yet.
           .filter(({ row }) => !state || row.section === state);
