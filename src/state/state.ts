@@ -25,6 +25,7 @@ import {
   type MarkThreadsDoneResult,
   type RegisteredWorktree,
   type Snooze,
+  type SurfaceFilter,
 } from "@owner-operator/core";
 import { randomUUID } from "node:crypto";
 import { PartialAgentRunSweepError, ThreadDb, type AgentRunInsert, type AgentRunLogEntry, type SessionStateRow } from "./database";
@@ -94,6 +95,7 @@ export class State {
       diffAdded: row.diffAdded,
       diffDeleted: row.diffDeleted,
       link: row.link ?? null,
+      surface: row.surface ?? null,
     });
 
     if (result.added || result.stateChanged || changedMessage) {
@@ -117,16 +119,18 @@ export class State {
     }
   }
 
-  listSessionState(options: { activeSince?: string } = {}): SessionStateRow[] {
+  listSessionState(options: { activeSince?: string; surface?: SurfaceFilter } = {}): SessionStateRow[] {
     return this.db.listSessionState(options);
   }
 
-  /** Current client projection. SQLite retains history; quiet rows age out of this view. */
-  listCurrentSessionState(): SessionStateRow[] {
+  /** Current client projection. SQLite retains history; quiet rows age out of this view.
+   * Without a surface filter it holds every surface, so widget chats are still assessed. */
+  listCurrentSessionState(surface?: SurfaceFilter): SessionStateRow[] {
     const nowMs = Date.parse(this.now());
     const cutoffMs = parseWindowMs(this.activeWindow, nowMs);
     return this.db.listSessionState({
       activeSince: new Date(cutoffMs ?? nowMs - 24 * 60 * 60 * 1_000).toISOString(),
+      surface,
     });
   }
 

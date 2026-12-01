@@ -24,9 +24,9 @@
 //                    expand just that thread's ends. (--bookends / --last alias --sample.)
 //   --file <path>    parses only that transcript (repeatable) plus files sharing its session id
 
-import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, statSync, existsSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join, basename, dirname } from "node:path";
+import { join, basename, dirname, relative, sep } from "node:path";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { resolveCandidates } from "../../packages/core/src/resolve.mjs";
@@ -127,6 +127,9 @@ const opencodeInfoFile = (root, f) => {
 // Owner-authorized external stores plus the product-owned OO store. Same list the monitor
 // watches; the product descriptor stays outside session_sources.json authorization.
 const roots = loadMonitoredTranscriptStores(ooHome);
+const realPath = (path) => { try { return realpathSync(path); } catch { return path; } };
+// A file inside the product store belongs to it even when an external root also covers it.
+const productRoot = realPath(roots.find(({ namespace }) => namespace === "owner-operator").root) + sep;
 const candidates = [];
 // Current OpenCode keeps sessions in opencode.db beside its legacy storage/ tree. Each session
 // is one candidate whose `file` is `<db>#<id>`: unique per session, and still under the db path
@@ -149,7 +152,9 @@ for (const { root, format: source, app, namespace } of roots) {
   if (!existsSync(root)) continue;
   const files = [];
   walk(root, files);
+  const realRoot = realPath(root);
   for (const f of files) {
+    if (namespace !== "owner-operator" && join(realRoot, relative(root, f)).startsWith(productRoot)) continue;
     // Cursor's projects dir also holds mcps/terminals — only agent transcripts are sessions.
     if (source === "cursor" && !f.includes("/agent-transcripts/")) continue;
     // `.json` files are only sessions for opencode — and only its per-session info file
@@ -452,6 +457,8 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
   let project = null, sessionId = null, entrypoint = null, firstTs = 0, lastTs = 0, lastLifecycle = null;
   let originator = null, srcHint = null;   // codex session_meta provenance (→ detectUi)
   let ooProvenance = null;                 // latest valid product-owned invocation stamp
+  let ooSurface;                           // creation surface: undefined until decided, null when unknown
+  let piForkedAt = 0;                      // header time of a Pi fork; older entries were copied from the parent
   let cursorTail = null;                   // cursor: {role, lastBlock} of the LAST record
   // posthog-code (ACP): assistant narration arrives as many small agent_message chunks per
   // turn — buffer and flush as ONE assistant turn on the next user prompt. Turn completion is
@@ -583,9 +590,14 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
       if (o.type === "session") {
         if (o.cwd) project = o.cwd;
         if (o.id) sessionId = o.id;
+        if (o.parentSession) piForkedAt = ts;
       } else if (namespace === "owner-operator" && o.type === "custom") {
-        ooProvenance = ownerOperatorProvenance(o) ?? ooProvenance;
+        const stamp = ownerOperatorProvenance(o);
+        ooProvenance = stamp ?? ooProvenance;
+        // A stamp copied into a fork, or one written after a turn, is not where this session began.
+        if (stamp && ooSurface === undefined) ooSurface = ts >= piForkedAt ? stamp.surface : null;
       } else if (o.type === "message") {
+        if (ooSurface === undefined) ooSurface = null;
         const m = o.message || {};
         if (m.role === "user" || m.role === "assistant") {
           const text = claudeText(m.content); // same shape: string or [{type:"text",text}] blocks
@@ -688,7 +700,7 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
   if (namespace === "owner-operator" && ooProvenance) {
     if (ooProvenance.surface === "schedule" || ooProvenance.origin === "agent" || ooProvenance.origin === "scheduler") {
       automated = true;
-    } else if (ooProvenance.origin === "owner" && ["chat", "interactive"].includes(ooProvenance.surface)) {
+    } else if (ooProvenance.origin === "owner" && ["chat", "interactive", "widget"].includes(ooProvenance.surface)) {
       automated = false;
     }
   }
@@ -764,6 +776,8 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
     repo,                                              // Repo Name (leaf folder of cwd)
     ui: app ?? detectUi(source, project, entrypoint, { originator, srcHint }), // App the session came from
     entrypoint: entrypoint || (source === "codex" ? "codex" : null),
+    // A resumed session is restamped with the resuming surface, so the first stamp is kept.
+    surface: namespace === "owner-operator" ? ooSurface ?? null : null,
     project,
     ...(diff ? { diffAdded: diff.added, diffDeleted: diff.deleted } : {}),
     // PostHog Code runs local or in a PostHog-owned cloud sandbox; a cloud run works while the

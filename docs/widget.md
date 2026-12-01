@@ -54,7 +54,8 @@ guarantee; the complete boundary is in
 [Sub-agents and delegated runs](delegated-runs.md#tracking-boundary).
 
 Owner-origin Owner Operator conversations are ordinary root rows in `/session-state`; the widget
-renders them in the same sections as coding-agent roots.
+renders them in the same sections as coding-agent roots. Conversations that began in the widget
+are left out of that read ([thread surface](sessions.md)).
 
 Install, lifecycle, and client auth live with the daemon ([daemon.md](daemon.md)); until
 onboarding completes it displays setup-required ([onboarding.md](onboarding.md)).

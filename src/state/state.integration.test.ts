@@ -4,11 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   DomainEventKind,
+  MAIN_SURFACE_FILTER,
   ScheduleKind,
   ScheduledPayloadKind,
   type DomainEvent,
   type ScanRow,
   type ScheduleDefinition,
+  type SurfaceFilter,
 } from "@owner-operator/core";
 import { InMemoryEventBus } from "./event-bus";
 import { State } from "./state";
@@ -61,6 +63,16 @@ try {
     topic: "Monitor the OO root",
     working: true,
   });
+  const widgetPi = { ...row("2026-07-09T09:58:00.000Z"), id: "moved-pi", source: "pi", app: "Owner Operator", surface: "widget" as const };
+  const surfaceState = new State(join(dir, "surface.db"), { bus, now: () => "2026-07-09T10:00:00.000Z", activeWindow: "1d" });
+  surfaceState.recordObservation(widgetPi);
+  surfaceState.recordObservation({ ...widgetPi, app: "Pi", surface: null });
+  const surfaceView = (filter: SurfaceFilter) => surfaceState.listCurrentSessionState(filter).map((item) => item.id);
+  assert.deepEqual(
+    { surface: surfaceState.listSessionState().find((item) => item.id === "moved-pi")?.surface, main: surfaceView(MAIN_SURFACE_FILTER).includes("moved-pi"), widget: surfaceView({ only: "widget" }) },
+    { surface: null, main: true, widget: [] },
+    "an external observation of the same session clears its widget surface",
+  );
   const ooRoot = state.listSessionState().find((item) => item.id === "oo-root");
   assert.deepEqual(
     { source: ooRoot?.source, repo: ooRoot?.repo, app: ooRoot?.app, parentThreadId: ooRoot?.parentThreadId },

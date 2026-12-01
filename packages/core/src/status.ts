@@ -25,6 +25,10 @@ export {
  */
 export type ThreadState = "needs-you" | "working" | "idle" | "done";
 
+/** The Owner Operator surface a product-owned session began on. Other harnesses have none. */
+export type ThreadSurface = "chat" | "interactive" | "schedule" | "widget";
+export const THREAD_SURFACES: readonly ThreadSurface[] = ["chat", "interactive", "schedule", "widget"];
+
 /** The explicit end event a session recorded for its latest turn. */
 export type TurnEnd = "completed" | "interrupted" | "failed";
 
@@ -59,6 +63,7 @@ export interface ScanRow {
   diffDeleted?: number;
   /** No owner turn, or a non-interactive transport such as the Claude or Codex SDK. */
   automated?: boolean;
+  surface?: ThreadSurface | null;
 }
 
 /** One polled thread with continuity across polls — the unit session-state projections use. */
@@ -73,6 +78,7 @@ export interface ThreadStatus {
   /** Owner-set title (widget rename). Preferred over every generated topic at display;
    *  the model keeps generating topics underneath (the audit trail). Absent = generated titles show. */
   ownerTitle?: string;
+  surface?: ThreadSurface | null;
   state: ThreadState;
   /** Relative freshness for display, e.g. "7 minutes ago". */
   lastActive: string;

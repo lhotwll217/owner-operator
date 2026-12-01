@@ -58,6 +58,47 @@ writePi(productRoot, ownerInteractiveId, 2, {
   surface: "interactive", origin: "owner", callerCwd: "/tasks/interactive", callerRepo: "interactive-task", ppid: 4,
 });
 
+const widgetChatId = "widget-chat-resumed";
+writePi(productRoot, widgetChatId, 2, [
+  { surface: "widget", origin: "owner", callerCwd: "/workspace", callerRepo: "workspace", ppid: 6 },
+  { surface: "chat", origin: "owner", callerCwd: "/tasks/resumed", callerRepo: "resumed-task", ppid: 7 },
+]);
+
+// Pi forks copy the parent's entries, original timestamps included, under a newer header.
+const writeLines = (id: string, entries: Record<string, unknown>[]): void =>
+  writeFileSync(join(productRoot, `${id}.jsonl`), entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+const widgetStamp = { surface: "widget", origin: "owner", callerCwd: "/workspace", callerRepo: "workspace", ppid: 8 };
+const chatStamp = { surface: "chat", origin: "owner", callerCwd: "/tasks/fork", callerRepo: "fork-task", ppid: 9 };
+const turn = (minutesAgo: number, text: string) => [
+  { type: "message", timestamp: at(minutesAgo), message: { role: "user", content: text } },
+  { type: "message", timestamp: at(minutesAgo - 0.1), message: {
+    role: "assistant", content: [{ type: "text", text: `re: ${text}` }], stopReason: "stop",
+  } },
+];
+const copiedWidgetTurn = [
+  { type: "custom", customType: "oo-provenance", timestamp: at(9), data: widgetStamp },
+  ...turn(8, "asked in the widget"),
+];
+const populatedForkId = "widget-chat-forked";
+writeLines(populatedForkId, [
+  { type: "session", version: 3, id: populatedForkId, timestamp: at(3), cwd: "(unknown)", parentSession: join(productRoot, `${widgetChatId}.jsonl`) },
+  ...copiedWidgetTurn,
+  ...turn(2, "continued in the terminal fork"),
+]);
+const emptyForkId = "chat-empty-fork";
+writeLines(emptyForkId, [
+  { type: "session", version: 3, id: emptyForkId, timestamp: at(3), cwd: "(unknown)", parentSession: join(productRoot, `${widgetChatId}.jsonl`) },
+  { type: "custom", customType: "oo-provenance", timestamp: at(2.9), data: chatStamp },
+  ...turn(2, "fresh fork"),
+]);
+const unverifiedId = "turn-before-first-stamp";
+writeLines(unverifiedId, [
+  { type: "session", version: 3, id: unverifiedId, timestamp: at(10), cwd: "(unknown)" },
+  ...turn(9, "before any stamp"),
+  { type: "custom", customType: "oo-provenance", timestamp: at(3), data: chatStamp },
+  ...turn(2, "after a terminal resume"),
+]);
+
 const automated = [
   ["oo-schedule", { surface: "schedule", origin: "owner" }],
   ["oo-scheduler", { surface: "chat", origin: "scheduler" }],
@@ -77,6 +118,7 @@ interface ScanThread {
   repo: string;
   project: string;
   automated: boolean;
+  surface: string | null;
 }
 const run = (...args: string[]): { count: number; threads: ScanThread[] } => JSON.parse(execFileSync(
   process.execPath,
@@ -102,6 +144,27 @@ try {
     "the latest valid OO provenance controls task attribution while the parser format stays Pi",
   );
   assert.ok(visible.threads.some(({ id }) => id === ownerInteractiveId), "owner interactive sessions are roots");
+  assert.equal(chat.surface, "chat", "a product session records the surface it began on");
+
+  const widget = visible.threads.find(({ id }) => id === widgetChatId);
+  assert.ok(widget, "an owner widget chat is admitted as a root");
+  assert.deepEqual(
+    { surface: widget.surface, repo: widget.repo, project: widget.project },
+    { surface: "widget", repo: "resumed-task", project: "/tasks/resumed" },
+    "a widget chat resumed from the terminal keeps surface widget; the latest stamp still attributes the task",
+  );
+  assert.ok(external.every(({ surface }) => surface === null), "other harnesses have no surface");
+
+  const surfaceOf = (id: string) => visible.threads.find((thread) => thread.id === id)?.surface;
+  assert.equal(surfaceOf(populatedForkId), null, "a populated fork does not inherit the parent's copied widget stamp");
+  assert.equal(surfaceOf(widgetChatId), "widget", "the forked widget chat keeps its own surface");
+  assert.equal(surfaceOf(emptyForkId), "chat", "an empty fork's own first stamp is its creation surface");
+  const unverified = visible.threads.find(({ id }) => id === unverifiedId)!;
+  assert.deepEqual(
+    { surface: unverified.surface, repo: unverified.repo, project: unverified.project },
+    { surface: null, repo: "fork-task", project: "/tasks/fork" },
+    "a turn before the first valid stamp leaves the creation surface unknown; the resume stamp still attributes the task",
+  );
   for (const [id] of automated) {
     assert.ok(!visible.threads.some((thread) => thread.id === id), `${id} stays out of owner-facing monitoring`);
     const direct = run("--thread", id);

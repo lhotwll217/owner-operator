@@ -3,7 +3,10 @@
 // minus threads whose status is `done` — and the one display order every surface shares.
 
 import assert from "node:assert";
-import { toSessionStateThreads, arrangeSessionState, displayTitle, type SessionFacts, type ThreadDetails } from "./session-state";
+import {
+  toSessionStateThreads, arrangeSessionState, displayTitle, parseSurfaceFilter, MAIN_SURFACE_FILTER,
+  type SessionFacts, type ThreadDetails,
+} from "./session-state";
 import type { ThreadStatus } from "./status";
 
 const NOW = "2026-06-09T12:00:00.000Z";
@@ -55,7 +58,7 @@ const fact = (
   at: { created?: string | null; message?: string | null } = {},
   extra: Partial<SessionFacts> = {},
 ): SessionFacts => ({
-  id, state, snooze: null, parentThreadId: null,
+  id, state, snooze: null, parentThreadId: null, surface: null,
   createdAt: at.created === undefined ? "2026-06-09T09:00:00.000Z" : at.created,
   lastMessageAt: at.message === undefined ? "2026-06-09T09:00:00.000Z" : at.message,
   ...extra,
@@ -116,5 +119,32 @@ assert.deepEqual(
   "every input row is emitted exactly once",
 );
 assert.ok(wellFormed.every((r) => !("section" in r) && !("depth" in r)), "arrangement is pure: inputs untouched");
+
+const surfaces = [
+  fact("widget-chat", "needs-you", {}, { surface: "widget" }),
+  fact("chat-child", "working", {}, { parentThreadId: "widget-chat", surface: "chat" }),
+  fact("terminal-chat", "idle", {}, { surface: "chat" }),
+  fact("codex", "needs-you"),
+];
+const main = arrangeSessionState(surfaces, parseSurfaceFilter(new URLSearchParams()));
+assert.deepEqual(
+  main.map((r) => `${r.section}:${r.id}@${r.depth}`),
+  ["needs-you:codex@0", "working:chat-child@0", "idle:terminal-chat@0"],
+  "the main view leaves a widget chat out of every section; its delegated child is a root",
+);
+assert.equal(main.filter((r) => r.section === "needs-you").length, 1, "a widget chat needing the owner is not in the main count");
+assert.deepEqual(
+  arrangeSessionState(surfaces, parseSurfaceFilter(new URLSearchParams("surface=widget"))).map((r) => r.id),
+  ["widget-chat"],
+  "surface=widget keeps only rows that began in the widget",
+);
+assert.deepEqual(
+  arrangeSessionState(surfaces, parseSurfaceFilter(new URLSearchParams("exclude-surface=chat"))).map((r) => r.id).sort(),
+  ["codex", "widget-chat"],
+  "exclude-surface keeps rows with no surface",
+);
+assert.deepEqual(parseSurfaceFilter(new URLSearchParams()), MAIN_SURFACE_FILTER, "no query is the main widget's view");
+assert.throws(() => parseSurfaceFilter(new URLSearchParams("surface=desk")), /surface must be one of/);
+assert.throws(() => parseSurfaceFilter(new URLSearchParams("surface=widget&exclude-surface=chat")), /not both/);
 
 process.stdout.write("ok — session-state data model passed\n");
