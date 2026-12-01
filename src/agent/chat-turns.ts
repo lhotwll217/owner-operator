@@ -90,7 +90,7 @@ export function createChatTurns(
         chatId,
         activeTurnId: active?.turnId ?? null,
         turns: saved.history.map((turn) => turn.turnId !== null && turn.turnId === active?.turnId
-          ? { ...turn, state: "running" as const }
+          ? { ...turn, replyAt: undefined, state: "running" as const }
           : turn),
       };
     },
@@ -104,6 +104,7 @@ export function createChatTurns(
         type: "end",
         state: recorded.state,
         text: recorded.answer,
+        ...(recorded.replyAt ? { replyAt: recorded.replyAt } : {}),
         ...(recorded.error ? { error: recorded.error } : {}),
       }]);
     },

@@ -31,7 +31,8 @@ struct ChatPanel: View {
     @EnvironmentObject var client: DaemonClient
     @Binding var chatId: String
     @State private var drawerOpen = false
-    @FocusState private var composerFocused: Bool
+    @State private var unavailableChat: String?
+    @State private var composerFocused = false
 
     private var row: ChatRow? { client.chatRow(chatId) }
     private var turns: [ChatTurn] { client.chatTurns[chatId] ?? [] }
@@ -42,12 +43,13 @@ struct ChatPanel: View {
                 VStack(spacing: 0) {
                     nav
                     if !client.online { reconnecting }
-                    ThreadView(chatId: chatId)
+                    ThreadView(chatId: chatId, canMarkSeen: !drawerOpen, loadFailed: unavailableChat == chatId)
                         .id(chatId)
                         .opacity(client.online ? 1 : 0.55)
                     Composer(chatId: chatId, focused: $composerFocused)
                 }
                 .allowsHitTesting(!drawerOpen)
+                .accessibilityHidden(drawerOpen)
                 if drawerOpen {
                     Color.black.opacity(0.4)
                         .contentShape(Rectangle())
@@ -62,13 +64,20 @@ struct ChatPanel: View {
             }
         }
         .onExitCommand { if drawerOpen { setDrawer(false) } }
-        .task(id: chatId) { await client.openChat(chatId) }
+        .task(id: chatId) {
+            let selected = chatId
+            while !Task.isCancelled {
+                if await client.openChat(selected) {
+                    unavailableChat = nil
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                unavailableChat = selected
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
         .onAppear { composerFocused = true }
-        .onChange(of: seenKey, initial: true) { if !drawerOpen { client.markChatSeen(chatId) } }
     }
-
-    /// What decides whether the reply on screen is newly seen.
-    private var seenKey: String { "\(chatId)|\(row?.lastReplyAt ?? "")|\(row?.unread == true)|\(drawerOpen)" }
 
     private var title: String {
         if let title = row?.title, !title.isEmpty { return title }
@@ -113,7 +122,7 @@ struct ChatPanel: View {
 
     private func setDrawer(_ open: Bool) {
         withAnimation(.easeOut(duration: 0.2)) { drawerOpen = open }
-        if !open { composerFocused = true }
+        composerFocused = !open
     }
 }
 
@@ -146,6 +155,8 @@ struct NavButton: View {
 struct ThreadView: View {
     @EnvironmentObject var client: DaemonClient
     let chatId: String
+    let canMarkSeen: Bool
+    let loadFailed: Bool
 
     /// How much of the previous turn stays in view above a new message.
     static let peek: CGFloat = 36
@@ -161,7 +172,12 @@ struct ThreadView: View {
     private var turns: [ChatTurn] { client.chatTurns[chatId] ?? [] }
 
     var body: some View {
-        if turns.isEmpty {
+        if client.chatTurns[chatId] == nil {
+            Text(loadFailed ? "Couldn't load this chat. Retrying…" : "Loading chat…")
+                .font(.system(size: 14))
+                .foregroundStyle(ChatPalette.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if turns.isEmpty {
             hello
         } else {
             ScrollView {
@@ -170,7 +186,7 @@ struct ThreadView: View {
                         .frame(maxWidth: .infinity).padding(.top, 6)
                     ForEach(turns) { turn in
                         VStack(alignment: .leading, spacing: 10) {
-                            TurnView(chatId: chatId, turn: turn, live: !client.runningChats.contains(chatId) && client.online)
+                            TurnView(chatId: chatId, turn: turn, canMarkSeen: canMarkSeen)
                             if turn.id == turns.last?.id { SettledLine(chatId: chatId) }
                         }
                         .frame(minHeight: turn.id == anchored ? max(0, viewport - Self.peek - 18) : nil, alignment: .top)
@@ -189,7 +205,7 @@ struct ThreadView: View {
             .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { old, new in
                 viewport = new.containerSize.height
                 atLiveEdge = ScrollFollow.atLiveEdge(offset: new.visibleRect.minY, viewport: new.visibleRect.height, content: new.contentSize.height)
-                follow.observe(atLiveEdge: atLiveEdge, readerScrolling: readerScrolling)
+                follow.observe(atLiveEdge: atLiveEdge, readerScrolling: readerScrolling && old.visibleRect.minY != new.visibleRect.minY)
                 if new.contentSize.height > old.contentSize.height, follow.following, !readerScrolling {
                     position.scrollTo(edge: .bottom)
                 }
@@ -201,7 +217,7 @@ struct ThreadView: View {
                 position.scrollTo(edge: .bottom)
             }
             .overlay(alignment: .bottom) {
-                if !atLiveEdge {
+                if !atLiveEdge || !follow.following {
                     Button {
                         follow.engage()
                         withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(edge: .bottom) }
@@ -249,7 +265,15 @@ struct TurnView: View {
     let chatId: String
     let turn: ChatTurn
     /// Retry is offered only while the chat is idle and connected.
-    let live: Bool
+    let canMarkSeen: Bool
+    @State private var visibleReplyAt: String?
+
+    private var visibleUnreadReply: String? {
+        guard canMarkSeen, client.online, let replyAt = turn.replyAt, replyAt == visibleReplyAt,
+              let row = client.chatRow(chatId),
+              row.unread, row.lastReplyAt == replyAt else { return nil }
+        return replyAt
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -270,8 +294,22 @@ struct TurnView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, 8)
+                    .overlay(alignment: .bottomLeading) {
+                        if let replyAt = turn.replyAt {
+                            Color.clear.frame(width: 1, height: 1)
+                                .onScrollVisibilityChange(threshold: 1) { visible in
+                                    if visible { visibleReplyAt = replyAt }
+                                    else if visibleReplyAt == replyAt { visibleReplyAt = nil }
+                                }
+                                .id(replyAt)
+                                .allowsHitTesting(false)
+                        }
+                    }
             }
             outcome
+        }
+        .onChange(of: visibleUnreadReply, initial: true) { _, through in
+            if let through { client.markChatSeen(chatId, through: through) }
         }
     }
 
@@ -301,7 +339,7 @@ struct TurnView: View {
     private func failure(_ note: String, color: Color) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(note).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
-            if live {
+            if client.canSend(in: chatId) {
                 Button("Retry") { client.retry(chatId, turn: turn.id) }
                     .buttonStyle(.plain).underline().foregroundStyle(.white.opacity(0.92))
             }
@@ -381,27 +419,37 @@ struct DoneMark: View {
     }
 }
 
-/// The pill composer. Return sends, Option-Return breaks the line; the button is Send, or Stop
+/// The pill composer. Return sends, Shift-Return breaks the line; the button is Send, or Stop
 /// while a turn runs. Without the connection both wait, and typing still works.
 struct Composer: View {
     @EnvironmentObject var client: DaemonClient
     let chatId: String
-    var focused: FocusState<Bool>.Binding
+    var focused: Binding<Bool>
 
     private var running: Bool { client.runningChats.contains(chatId) }
     private var draft: Binding<String> {
         Binding(get: { client.drafts[chatId] ?? "" }, set: { client.drafts[chatId] = $0 })
     }
-    private var canSend: Bool { client.online && !draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var canSend: Bool { client.canSend(in: chatId) && !draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message", text: draft, axis: .vertical)
-                .textFieldStyle(.plain)
+            Text(draft.wrappedValue + "\u{200B}")
                 .font(.system(size: 14))
                 .lineLimit(1...6)
-                .focused(focused)
-                .onSubmit { client.sendDraft(chatId) }
+                .fixedSize(horizontal: false, vertical: true)
+                .hidden()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay {
+                    MessageEditor(text: draft, focused: focused) { client.sendDraft(chatId) }
+                }
+                .overlay(alignment: .topLeading) {
+                    if draft.wrappedValue.isEmpty {
+                        Text("Message").font(.system(size: 14)).foregroundStyle(.placeholder)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .padding(.vertical, 5)
             if running {
                 CircleButton(systemName: "stop.fill", size: 10, enabled: client.online,
@@ -415,6 +463,86 @@ struct Composer: View {
         .frame(minHeight: 40)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(ChatPalette.fill))
         .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 12)
+    }
+}
+
+// SwiftUI submits modified Return from a vertical TextField before its key handlers run.
+private struct MessageEditor: NSViewRepresentable {
+    @Binding var text: String
+    var focused: Binding<Bool>
+    let send: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        let editor = Editor(frame: .zero)
+        editor.delegate = context.coordinator
+        editor.drawsBackground = false
+        editor.isRichText = false
+        editor.allowsUndo = true
+        editor.isVerticallyResizable = true
+        editor.autoresizingMask = [.width]
+        editor.textContainer?.widthTracksTextView = true
+        editor.textContainer?.lineFragmentPadding = 0
+        editor.font = .systemFont(ofSize: 14)
+        editor.textColor = .labelColor
+        editor.setAccessibilityLabel("Message")
+        scroll.documentView = editor
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.view = self
+        guard let editor = scroll.documentView as? Editor else { return }
+        if editor.string != text { editor.string = text }
+        editor.send = send
+        editor.wantsFocus = focused.wrappedValue
+        editor.updateFocus()
+    }
+
+    final class Editor: NSTextView {
+        var send: (() -> Void)?
+        var wantsFocus = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            updateFocus()
+        }
+
+        func updateFocus() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window else { return }
+                if wantsFocus && window.firstResponder !== self { window.makeFirstResponder(self) }
+                if !wantsFocus && window.firstResponder === self { window.makeFirstResponder(nil) }
+            }
+        }
+
+        override func keyDown(with event: NSEvent) {
+            guard (event.keyCode == 36 || event.keyCode == 76), !hasMarkedText() else {
+                super.keyDown(with: event)
+                return
+            }
+            if event.modifierFlags.intersection([.shift, .option, .command, .control]).isEmpty {
+                send?()
+            } else {
+                insertNewline(nil)
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var view: MessageEditor
+        init(_ view: MessageEditor) { self.view = view }
+
+        func textDidChange(_ notification: Notification) {
+            guard let editor = notification.object as? Editor else { return }
+            view.text = editor.string
+        }
+
+        func textDidBeginEditing(_ notification: Notification) { view.focused.wrappedValue = true }
+        func textDidEndEditing(_ notification: Notification) { view.focused.wrappedValue = false }
     }
 }
 
@@ -494,7 +622,7 @@ struct ChatDrawer: View {
 }
 
 /// A chat in the Drawer: its status mark, title (bold while a reply is unread), age, and the
-/// reply's first line. Hovering a chat that can be marked Done swaps the age for that control.
+/// reply's first line. Hovering or focusing a chat that can be marked Done swaps the age for that control.
 struct ChatListRow: View {
     let row: ChatRow
     let running: Bool
@@ -502,19 +630,39 @@ struct ChatListRow: View {
     let onOpen: () -> Void
     let onDone: () -> Void
     @State private var hovering = false
+    @FocusState private var openFocused: Bool
+    @FocusState private var doneFocused: Bool
 
     private var status: ChatStatus { chatStatus(row, running: running) }
     private var canMarkDone: Bool { status == .needsYou || status == .idle }
 
+    private var showsDone: Bool { canMarkDone && (hovering || openFocused || doneFocused) }
+
     var body: some View {
-        Button(action: onOpen) { label }
-            .buttonStyle(.plain)
-            .onHover { hovering = $0 }
-            .overlay(alignment: .topTrailing) {
-                if hovering && canMarkDone {
-                    IconButton(systemName: "checkmark", help: "Mark done", action: onDone).padding(.top, 6).padding(.trailing, 8)
+        ZStack(alignment: .topTrailing) {
+            Button(action: onOpen) { label }
+                .buttonStyle(.plain)
+                .focusable(interactions: .edit)
+                .focused($openFocused)
+                .onKeyPress(.space) { onOpen(); return .handled }
+                .onKeyPress(.return) { onOpen(); return .handled }
+                .onKeyPress(.tab, phases: .down) { key in
+                    guard canMarkDone, !key.modifiers.contains(.shift) else { return .ignored }
+                    doneFocused = true
+                    return .handled
                 }
+            if canMarkDone {
+                IconButton(systemName: "checkmark", help: "Mark done", visible: showsDone, action: onDone)
+                    .accessibilityLabel("Mark done")
+                    .focusable(interactions: .edit)
+                    .focused($doneFocused)
+                    .onKeyPress(.space) { onDone(); return .handled }
+                    .onKeyPress(.return) { onDone(); return .handled }
+                    .allowsHitTesting(showsDone)
+                    .padding(.top, 6).padding(.trailing, 8)
             }
+        }
+        .onHover { hovering = $0 }
     }
 
     private var label: some View {
@@ -528,7 +676,7 @@ struct ChatListRow: View {
                         .lineLimit(1).truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(chatAge(row.lastMessageAt)).font(.system(size: 12)).foregroundStyle(ChatPalette.tertiary)
-                        .opacity(hovering && canMarkDone ? 0 : 1)
+                        .opacity(showsDone ? 0 : 1)
                 }
                 Text(chatPreview(row, running: running))
                     .font(.system(size: 13)).foregroundStyle(ChatPalette.secondary)

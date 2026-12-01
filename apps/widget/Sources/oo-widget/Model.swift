@@ -322,9 +322,9 @@ enum ChatTurnEvent: Decodable, Equatable {
     /// A reply delta, numbered by the assistant message it belongs to.
     case text(message: Int, delta: String)
     /// The turn's outcome; its text is the full final reply and replaces what streamed.
-    case end(TurnEnd, text: String, error: String?)
+    case end(TurnEnd, text: String, error: String?, replyAt: String? = nil)
 
-    enum CodingKeys: String, CodingKey { case type, message, delta, state, text, error }
+    enum CodingKeys: String, CodingKey { case type, message, delta, state, text, error, replyAt }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -333,7 +333,8 @@ enum ChatTurnEvent: Decodable, Equatable {
             self = .text(message: (try? c.decode(Int.self, forKey: .message)) ?? 0, delta: try c.decode(String.self, forKey: .delta))
         case "end":
             let state = TurnEnd(rawValue: (try? c.decode(String.self, forKey: .state)) ?? "") ?? .error
-            self = .end(state, text: (try? c.decode(String.self, forKey: .text)) ?? "", error: try? c.decode(String.self, forKey: .error))
+            self = .end(state, text: (try? c.decode(String.self, forKey: .text)) ?? "", error: try? c.decode(String.self, forKey: .error),
+                        replyAt: try? c.decode(String.self, forKey: .replyAt))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown chat turn event")
         }
@@ -345,7 +346,7 @@ enum ChatTurnEvent: Decodable, Equatable {
 enum TurnPhase: Equatable {
     /// Posted, not yet acknowledged.
     case sending
-    /// The post never reached the daemon; a retry resends the same send id.
+    /// The POST was not acknowledged. A retry resends the same send id.
     case unsent
     case running
     case ended(TurnEnd, error: String?)
@@ -363,6 +364,7 @@ struct ChatTurn: Identifiable, Equatable {
     var streamed: [Int: String] = [:]
     /// The final reply, once the turn ends.
     var answer = ""
+    var replyAt: String?
     /// When this widget saw the turn start; nil for a turn it found already running.
     var startedAt: Date?
 
@@ -379,9 +381,10 @@ struct ChatTurn: Identifiable, Equatable {
             guard isRunning else { return }
             phase = .running
             streamed[message, default: ""] += delta
-        case .end(let state, let text, let error):
+        case .end(let state, let text, let error, let replyAt):
             phase = .ended(state, error: error)
             answer = text
+            self.replyAt = replyAt
             streamed = [:]
         }
     }
@@ -391,6 +394,8 @@ struct ChatTurn: Identifiable, Equatable {
 struct ChatTranscript: Decodable {
     struct Turn: Decodable {
         let turnId: String?
+        let sendId: String?
+        let replyAt: String?
         let question: String
         let answer: String
         let state: String
@@ -401,14 +406,21 @@ struct ChatTranscript: Decodable {
     let activeTurnId: String?
     let turns: [Turn]
 
-    var chatTurns: [ChatTurn] {
-        turns.enumerated().map { index, turn in
+    func merging(_ local: [ChatTurn]) -> [ChatTurn] {
+        let saved = turns.enumerated().map { index, turn in
             let phase: TurnPhase = turn.state == "running"
                 ? .running
                 : .ended(TurnEnd(rawValue: turn.state) ?? .error, error: turn.error)
-            return ChatTurn(id: turn.turnId ?? "\(chatId)#\(index)", turnId: turn.turnId, question: turn.question,
-                            phase: phase, answer: phase == .running ? "" : turn.answer)
+            let previous = local.first {
+                (turn.sendId != nil && $0.sendId == turn.sendId) || (turn.turnId != nil && $0.turnId == turn.turnId)
+            }
+            return ChatTurn(id: previous?.id ?? turn.turnId ?? "\(chatId)#\(index)", turnId: turn.turnId,
+                            sendId: turn.sendId ?? previous?.sendId, question: turn.question,
+                            phase: phase, answer: phase == .running ? "" : turn.answer, replyAt: turn.replyAt,
+                            startedAt: previous?.startedAt)
         }
+        let savedIds = Set(saved.map(\.id))
+        return saved + local.filter { $0.phase == .unsent && !savedIds.contains($0.id) }
     }
 }
 
@@ -508,9 +520,9 @@ struct ScrollFollow: Equatable {
         content - (offset + viewport) <= tolerance
     }
 
-    /// A scroll position the reader or the stream produced. Only the reader's own scroll releases.
+    /// Only the reader's own scroll changes following when geometry updates.
     mutating func observe(atLiveEdge: Bool, readerScrolling: Bool) {
-        if atLiveEdge { following = true } else if readerScrolling { following = false }
+        if readerScrolling { following = atLiveEdge }
     }
 
     /// Selecting text, or any other reading gesture, holds the view still.

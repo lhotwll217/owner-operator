@@ -198,6 +198,12 @@ final class DaemonClient: ObservableObject {
     private var serverChats: [ChatRow] = []
     private var chatTitles: [String: String] = [:]
     private var pendingDone: Set<String> = []
+    private var seenThrough: [String: String] = [:]
+    private struct SeenReply: Hashable {
+        let chatId: String
+        let timestamp: String
+    }
+    private var seenInFlight: Set<SeenReply> = []
     private var reopened: Set<String> = []
     private var stopRequested: Set<String> = []
     private var followers: [String: Task<Void, Never>] = [:]
@@ -215,7 +221,7 @@ final class DaemonClient: ObservableObject {
 
     /// A fresh chat, or the empty one already open, so the bubble never piles up empty chats.
     func newChat() -> String {
-        if let empty = chatTurns.first(where: { $0.value.isEmpty })?.key { return empty }
+        if let empty = chatTurns.first(where: { $0.value.isEmpty && chatRow($0.key) == nil })?.key { return empty }
         let id = UUID().uuidString.lowercased()
         chatTurns[id] = []
         return id
@@ -223,22 +229,35 @@ final class DaemonClient: ObservableObject {
 
     /// Load a chat's turns from its transcript and reattach to a running turn. A chat with a turn
     /// this widget is already following keeps what it has.
-    func openChat(_ id: String) async {
-        if chatTurns[id]?.contains(where: \.isRunning) == true { return }
+    @discardableResult
+    func openChat(_ id: String) async -> Bool {
+        let before = chatTurns[id]
+        if before?.contains(where: \.isRunning) == true || (before?.isEmpty == true && chatRow(id) == nil) {
+            return true
+        }
         guard let discovery = discover(),
-              let transcript = try? decode(ChatTranscript.self, from: await fetchData("/chats/\(id)", discovery)) else { return }
-        if chatTurns[id]?.contains(where: \.isRunning) == true { return }
-        chatTurns[id] = transcript.chatTurns
+              let transcript = try? decode(ChatTranscript.self, from: await fetchData("/chats/\(id)", discovery)),
+              !Task.isCancelled else { return false }
+        let local = chatTurns[id] ?? []
+        if local.contains(where: \.isRunning) { return true }
+        guard chatTurns[id] == before else { return false }
+        chatTurns[id] = transcript.merging(local)
         if let active = transcript.activeTurnId, let turn = chatTurns[id]?.first(where: { $0.turnId == active }) {
             follow(chat: id, turn: turn.id, turnId: active)
         }
         rebuildChats()
+        return true
+    }
+
+    func canSend(in chatId: String) -> Bool {
+        guard online, !setupRequired, let turns = chatTurns[chatId] else { return false }
+        return !turns.contains(where: \.isRunning)
     }
 
     /// Send the chat's draft as a new turn.
     func sendDraft(_ chatId: String) {
         let question = (drafts[chatId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty, online, chatTurns[chatId]?.contains(where: \.isRunning) != true else { return }
+        guard !question.isEmpty, canSend(in: chatId) else { return }
         drafts[chatId] = ""
         if chatTitles[chatId] == nil && chatRow(chatId) == nil {
             chatTitles[chatId] = question.split(separator: "\n").first.map(String.init) ?? question
@@ -246,11 +265,10 @@ final class DaemonClient: ObservableObject {
         startTurn(chatId, question: question)
     }
 
-    /// Ask a stopped or failed turn's question again. A send that never reached the daemon is
-    /// resent under its own send id, so the daemon runs it at most once.
+    /// Ask a stopped or failed turn's question again. An unacknowledged send reuses its send id,
+    /// so the daemon runs it at most once.
     func retry(_ chatId: String, turn localId: String) {
-        guard online, let turn = chatTurns[chatId]?.first(where: { $0.id == localId }),
-              chatTurns[chatId]?.contains(where: \.isRunning) != true else { return }
+        guard canSend(in: chatId), let turn = chatTurns[chatId]?.first(where: { $0.id == localId }) else { return }
         if turn.phase == .unsent, let sendId = turn.sendId {
             updateTurn(chatId, localId) { $0.phase = .sending }
             Task { await post(chatId, localId: localId, question: turn.question, sendId: sendId) }
@@ -361,14 +379,21 @@ final class DaemonClient: ObservableObject {
         }
     }
 
-    /// The owner is looking at the chat: move its seen watermark to the latest reply.
-    func markChatSeen(_ id: String) {
-        guard let row = chatRow(id), row.unread, let through = row.lastReplyAt else { return }
-        if let index = serverChats.firstIndex(where: { $0.id == id }) { serverChats[index].unread = false }
-        rebuildChats()
+    /// Advance only through the reply the view reported visible.
+    func markChatSeen(_ id: String, through: String) {
+        let reply = SeenReply(chatId: id, timestamp: through)
+        guard online, !setupRequired, let row = chatRow(id), row.unread, row.lastReplyAt == through,
+              seenInFlight.insert(reply).inserted else { return }
         Task {
+            defer { seenInFlight.remove(reply) }
             guard let discovery = discover(), let body = try? JSONSerialization.data(withJSONObject: ["through": through]) else { return }
-            try? await postData("/chats/\(id)/seen", body, discovery)
+            do {
+                try await postData("/chats/\(id)/seen", body, discovery)
+                seenThrough[id] = max(seenThrough[id] ?? through, through)
+                rebuildChats()
+            } catch {
+                // A failed write leaves the reply unread.
+            }
         }
     }
 
@@ -382,6 +407,9 @@ final class DaemonClient: ObservableObject {
             return (row.lastMessageAt.flatMap(parseISODate) ?? .distantPast) < sent.addingTimeInterval(-1)
         }
         for index in rows.indices {
+            if let reply = rows[index].lastReplyAt, let seen = seenThrough[rows[index].id], reply <= seen {
+                rows[index].unread = false
+            }
             if pendingDone.contains(rows[index].id) { rows[index].done = true }
             if reopened.contains(rows[index].id) {
                 rows[index].done = false

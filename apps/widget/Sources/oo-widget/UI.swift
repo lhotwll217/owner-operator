@@ -26,13 +26,13 @@ struct WidgetRoot: View {
     var body: some View {
         VStack(spacing: 0) {
             CompactBar(content: $content, onBubble: toggleChat)
-            if content == .chat {
+            if content != .collapsed && client.setupRequired {
+                setupRequired
+            } else if content == .chat {
                 ChatPanel(chatId: $chatId).frame(height: chatHeight)
             } else if content == .sessions {
                 if !client.online {
                     offline
-                } else if client.setupRequired {
-                    setupRequired
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
@@ -621,6 +621,7 @@ struct OriginBadge: ViewModifier {
 struct IconButton: View {
     let systemName: String
     let help: String
+    var visible = true
     let action: () -> Void
     @State private var hovering = false
 
@@ -629,6 +630,7 @@ struct IconButton: View {
             Image(systemName: systemName).font(.system(size: 12, weight: .semibold))
                 .frame(width: 24, height: 24)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(hovering ? 0.18 : 0.08)))
+                .opacity(visible ? 1 : 0)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -62,15 +62,16 @@ are left out of that read ([thread surface](sessions.md)).
 The bar's bubble opens a chat with the Operator in a 440 × 760 panel, shorter on a short screen so
 the composer stays in view ([`ChatView.swift`](../apps/widget/Sources/oo-widget/ChatView.swift)).
 The bubble starts a new chat, reusing an empty one, and a chat's unsent draft survives hiding the
-panel. The chevron collapses whatever is open and always reopens to the session list, so a chat
+panel. Return sends and Shift-Return inserts a newline. During onboarding the bubble opens setup
+instructions. The chevron collapses whatever is open and always reopens to the session list, so a chat
 opens only from the bubble or the Drawer. The chat answers in plain text; tool and skill activity
 stays out of it.
 
 The Drawer, opened from the chat's list button, holds every widget chat from `GET /chats`: Needs
 you, then Working by creation, then Today and Earlier by latest message. Done chats stay listed
-with a Done mark, a filled circle; hovering another chat shows its Mark done button. Bold titles
-are replies the owner has not viewed. Viewing a chat posts its latest reply to
-`POST /chats/:id/seen`. A chat that needs the owner, or holds an unread reply, puts a dot on the
+with a Done mark, a filled circle. Hovering or tabbing to an eligible chat reveals its Mark done
+button. Bold titles are replies the owner has not viewed. The widget posts the seen watermark to
+`POST /chats/:id/seen` when the end of that reply is visible in the open thread. A chat that needs the owner, or holds an unread reply, puts a dot on the
 bubble and on the list button; it never reaches the session list, its counts, or its ticker.
 
 The thread scrolls by the
@@ -83,7 +84,8 @@ rules read scroll phase and geometry, which is why the widget needs macOS 15.
 A turn reads Sending until the daemon acknowledges it, then Working with its elapsed time. Stop
 waits for that acknowledgement if it has none yet. A stopped, failed, or cut-off turn offers
 Retry, which asks the question again as a new turn; a send that never reached the daemon is
-resent under its own send id. When the Gateway drops, a yellow banner shows, the thread dims, a
+resent under its own send id, even after reopening the chat. A saved chat whose transcript cannot
+load shows its status and retries while it stays selected. When the Gateway drops, a yellow banner shows, the thread dims, a
 running turn reads Still running on Owner Operator, and Send and Stop wait. The widget reattaches
 to the turn's events after the last one it received. A daemon restart ends a running turn
 `interrupted`, so after a restart the turn offers Retry rather than completing.
@@ -104,11 +106,13 @@ the connection never stops one.
   an unavailable selection ends the turn in `error`.
 - `GET /chats/:id/turns/:turn/events` streams the turn as SSE: `text` events carry reply deltas
   numbered by assistant message, and one `end` event carries the state (`completed`, `stopped`,
-  `error`, `interrupted`) and the full final text, which replaces what streamed. Reconnecting with
+  `error`, `interrupted`) and the full final text, which replaces what streamed. `replyAt` identifies
+  that text for the seen watermark when a reply was recorded. Reconnecting with
   `Last-Event-ID` resumes after the last event received, so no text repeats.
 - `GET /chats/:id` reopens a chat from its id alone: `{ chatId, activeTurnId, turns }`, the turns
   on the session's active branch, each its `turnId`, `question`, `answer`, and `state` (an end
-  state, or `running`). A client
+  state, or `running`). The turns include `sendId` when the caller supplied one and `replyAt` when
+  the transcript recorded a reply. A client
   reattaches to `activeTurnId` through its events. Questions asked before turns carried ids read
   as completed turns with a null `turnId`.
 - `POST /chats/:id/turns/:turn/stop` stops that turn only while it is the chat's running turn; a

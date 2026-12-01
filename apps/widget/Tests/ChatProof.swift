@@ -11,8 +11,12 @@
 //   ln -sf <widget>/Tests/ChatProof.swift Sources/chat-proof/
 //   a Package.swift with one executableTarget "chat-proof", resources [.process("Resources")], platform macOS 15
 //   swift build -c release
-// Run it with OO_HOME pointing at the daemon:
-//   OO_HOME=<home> chat-proof <out dir> "<shell command that restarts the daemon>"
+// Run against a fresh private temp directory with an onboarded daemon fixture and isolated HOME:
+//   root=$(mktemp -d /tmp/wc4-proof.XXXXXX)
+//   mkdir "$root/home" "$root/oo"
+//   # Prepare "$root/oo" with test onboarding and model settings, then run:
+//   HOME="$root/home" OO_HOME="$root/oo" OO_PORT=47791 chat-proof "$root/media" /absolute/repo/oo
+// Check the home guard with check-chat-proof-home.sh /absolute/path/to/chat-proof.
 
 import AppKit
 import SwiftUI
@@ -21,18 +25,43 @@ import SwiftUI
 struct ChatProof {
     @MainActor static func main() throws {
         let arguments = CommandLine.arguments
-        precondition(arguments.count == 3, "Pass an output directory and the daemon restart command")
+        let environment = ProcessInfo.processInfo.environment
+        guard let home = disposableHome(environment) else {
+            FileHandle.standardError.write(Data("ChatProof requires HOME and OO_HOME inside a fresh private /tmp/wc4-proof.* directory.\n".utf8))
+            exit(2)
+        }
+        if arguments.dropFirst() == ["--check-home"] { return }
+        guard arguments.count == 3 else {
+            FileHandle.standardError.write(Data("Pass a new output directory and the absolute path to the checkout's oo executable.\n".utf8))
+            exit(2)
+        }
         setvbuf(stdout, nil, _IOLBF, 0)
-        let out = URL(fileURLWithPath: arguments[1])
+        let out = URL(fileURLWithPath: arguments[1], isDirectory: true).standardizedFileURL
         let frames = out.appendingPathComponent("frames")
-        try? FileManager.default.removeItem(at: frames)
-        try FileManager.default.createDirectory(at: frames, withIntermediateDirectories: true)
-        let home = DaemonClient.harnessHome()
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: frames, withIntermediateDirectories: false)
+        let discoveryFile = home.appendingPathComponent("daemon.json")
+        let settings = home.appendingPathComponent("pi/settings.json")
+
+        func startDaemon() throws -> Process {
+            let daemon = Process()
+            daemon.executableURL = URL(fileURLWithPath: arguments[2])
+            daemon.arguments = ["daemon"]
+            daemon.environment = environment.filter { !["OO_AGENT", "OO_AGENT_RUN_LEASE_ID"].contains($0.key) }
+            try daemon.run()
+            return daemon
+        }
+        func ownsDiscovery(_ daemon: Process) -> Bool {
+            guard daemon.isRunning, let data = try? Data(contentsOf: discoveryFile),
+                  let discovery = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+            return discovery["pid"] as? Int32 == daemon.processIdentifier
+        }
+        var daemon = try startDaemon()
+        defer { if daemon.isRunning { daemon.terminate() } }
 
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         let client = DaemonClient.shared
-        client.start()
         let panelScreen = PanelScreen()
         panelScreen.visibleHeight = 900
         let host = NSHostingView(rootView: WidgetRoot().environmentObject(client).environmentObject(panelScreen))
@@ -132,7 +161,10 @@ struct ChatProof {
         }
         func send(_ text: String, paced: Bool = false) {
             type(text, paced: paced)
-            composer().doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                         context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
+            window.sendEvent(event)
         }
         func turns(_ chat: String) -> [ChatTurn] { client.chatTurns[chat] ?? [] }
         func thread() -> NSScrollView? {
@@ -154,7 +186,9 @@ struct ChatProof {
             settle(0.4)
         }
 
-        wait("the widget reaches the daemon", 20) { client.online }
+        wait("the proof daemon owns the discovery file", 20) { ownsDiscovery(daemon) }
+        client.start()
+        wait("the widget reaches the daemon", 20) { client.online && !client.setupRequired }
         try shot("00-collapsed")
 
         // Empty, sending, working, answered.
@@ -234,16 +268,15 @@ struct ChatProof {
         client.drafts[chatB] = ""
 
         // An error: the Operator's model does not exist.
-        let settings = URL(fileURLWithPath: home).appendingPathComponent("pi/settings.json")
         let saved = try Data(contentsOf: settings)
         var broken = try JSONSerialization.jsonObject(with: saved) as! [String: Any]
         broken["defaultModel"] = "no-such-model"
-        try JSONSerialization.data(withJSONObject: broken).write(to: settings)
+        try JSONSerialization.data(withJSONObject: broken).write(to: settings, options: .atomic)
         click(440 - 8 - 16, top: 44 + 22)
         let chatC = client.chatTurns.first { $0.value.isEmpty }!.key
         send("Why did the nightly schedule fail?")
         wait("the turn fails", 120) { turns(chatC).last?.isRunning == false }
-        try saved.write(to: settings)
+        try saved.write(to: settings, options: .atomic)
         settle(0.5)
         try shot("08-error")
         guard case .ended(let end, let error) = turns(chatC).last!.phase, end != .completed else { fatalError("the turn errors without a model") }
@@ -294,17 +327,15 @@ struct ChatProof {
         let chatD = client.chatTurns.first { $0.value.isEmpty }!.key
         send("Count from 1 to 60, one number per line.", paced: true)
         wait("the count streams") { turns(chatD).last?.reply.count ?? 0 > 20 }
-        let discovery = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: home).appendingPathComponent("daemon.json"))) as! [String: Any]
-        kill(pid_t(discovery["pid"] as! Int), SIGKILL)
+        precondition(ownsDiscovery(daemon), "only the daemon the proof launched may be killed")
+        kill(daemon.processIdentifier, SIGKILL)
+        daemon.waitUntilExit()
         wait("the widget sees the daemon gone", 20) { !client.online }
         settle(1)
         try shot("12-reconnecting")
         precondition(turns(chatD).last?.isRunning == true, "the turn still reads as running on Owner Operator")
-        let restart = Process()
-        restart.executableURL = URL(fileURLWithPath: "/bin/sh")
-        restart.arguments = ["-c", arguments[2]]
-        try restart.run()
-        wait("the daemon is back", 90) { client.online }
+        daemon = try startDaemon()
+        wait("the daemon is back", 90) { ownsDiscovery(daemon) && client.online }
         wait("the cut-off turn settles", 60) { turns(chatD).last?.isRunning == false }
         settle(1)
         try shot("13-after-restart")
@@ -324,6 +355,28 @@ struct ChatProof {
         print("PASS reopen: the session list shows, no widget chat among \(client.snapshot.rows.count) rows")
         print("FRAMES \(frameCount)")
     }
+
+    private static func disposableHome(_ environment: [String: String]) -> URL? {
+        guard let configured = environment["OO_HOME"], configured.hasPrefix("/"),
+              configured == configured.trimmingCharacters(in: .whitespacesAndNewlines),
+              let userHome = environment["HOME"], userHome.hasPrefix("/") else { return nil }
+        let home = URL(fileURLWithPath: configured, isDirectory: true).resolvingSymlinksInPath()
+        let root = home.deletingLastPathComponent()
+        let temporary = URL(fileURLWithPath: "/tmp", isDirectory: true).resolvingSymlinksInPath()
+        let isolatedUser = URL(fileURLWithPath: userHome, isDirectory: true).resolvingSymlinksInPath()
+        let manager = FileManager.default
+        let settings = home.appendingPathComponent("pi/settings.json")
+        guard settings.resolvingSymlinksInPath() == settings, root.deletingLastPathComponent() == temporary, root.lastPathComponent.hasPrefix("wc4-proof."),
+              home.lastPathComponent == "oo", isolatedUser == root.appendingPathComponent("home", isDirectory: true),
+              let attributes = try? manager.attributesOfItem(atPath: root.path),
+              attributes[.ownerAccountID] as? UInt32 == getuid(),
+              attributes[.posixPermissions] as? Int == 0o700,
+              !manager.fileExists(atPath: home.appendingPathComponent("daemon.json").path),
+              (try? home.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+              (try? isolatedUser.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { return nil }
+        return home
+    }
+
 }
 
 /// A borderless window refuses key status by default, and the composer needs it to take typing.

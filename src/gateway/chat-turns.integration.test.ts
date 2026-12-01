@@ -170,7 +170,13 @@ try {
     const { events } = await follow(chatId, sent.body.turnId);
     assert.equal(replyOf(events), "the first answer", "the reply streams as text events");
     assert.ok(events.filter((event) => event.type === "text").length > 1, "the reply arrives in more than one event");
-    assert.deepEqual(endOf(events), { type: "end", state: "completed", text: "the first answer" }, "the turn ends completed with its reply");
+    const answerEntry = transcript(chatId).find((line) => line.message?.role === "assistant")!;
+    const replyAt = new Date(answerEntry.timestamp).toISOString();
+    assert.deepEqual(endOf(events), { type: "end", state: "completed", text: "the first answer", replyAt }, "the turn ends with the reply timestamp used by the history watermark");
+    assert.deepEqual((await openChat(chatId)).body.turns, [{
+      turnId: sent.body.turnId, sendId: "send-1", question: "remember the word teal",
+      answer: "the first answer", state: "completed", replyAt,
+    }], "the transcript identifies the send and the reply after a lost acknowledgement");
     assert.equal(faux.state.callCount, 1, "the busy and repeated sends ran no model request");
 
     const lines = transcript(chatId);
@@ -297,7 +303,9 @@ try {
     assert.deepEqual([afterRestart.status, afterRestart.body.turnId], [200, a.body.turnId], "a retry after a restart returns the original turn");
     assert.equal(faux.state.callCount, calls, "neither retry ran the model again");
     const { events } = await follow(retried, a.body.turnId);
-    assert.deepEqual(endOf(events), { type: "end", state: "completed", text: "answer A" }, "the retried turn's events are its saved result");
+    const recorded = (await openChat(retried)).body.turns[0]!;
+    assert.ok(recorded.replyAt);
+    assert.deepEqual(endOf(events), { type: "end", state: "completed", text: "answer A", replyAt: recorded.replyAt }, "the retried turn's events are its saved result");
 
     const gone = transcript(retried);
     const path = SessionManager.findById(sessionIdentityCwd(), retried, ooSessionsDir())!;
@@ -478,7 +486,8 @@ try {
     await reboot(createChatTurns({ openSession: openFauxSession }));
     faux.setResponses([fauxAssistantMessage("answered after the failure")]);
     const next = await send(failedFirst, { prompt: "try again" });
-    assert.deepEqual(await ended(failedFirst, next.body.turnId), { type: "end", state: "completed", text: "answered after the failure" }, "the chat continues after a failed first send");
+    const nextEnd = await ended(failedFirst, next.body.turnId);
+    assert.deepEqual([nextEnd?.state, nextEnd?.text], ["completed", "answered after the failure"], "the chat continues after a failed first send");
     faux.setResponses([fauxAssistantMessage("a normal reply")]);
     const normal = await send(stoppedFirst, { prompt: "and now normally" });
     await ended(stoppedFirst, normal.body.turnId);
@@ -524,9 +533,10 @@ try {
       ],
       "an exchange edited from a turn's question reads as its own exchange",
     );
+    const originalReplyAt = new Date(transcript(edited).filter((line) => line.message?.role === "assistant")[1]!.timestamp).toISOString();
     assert.deepEqual(
       await ended(edited, original.body.turnId),
-      { type: "end", state: "completed", text: "original reply" },
+      { type: "end", state: "completed", text: "original reply", replyAt: originalReplyAt },
       "the original turn is still recovered by its id",
     );
   }
