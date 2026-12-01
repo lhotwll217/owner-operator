@@ -121,10 +121,13 @@ export interface ChatView {
 }
 
 export interface GatewayChats {
-  /** The chat's turns in order; undefined when the chat neither runs nor is saved. */
+  /** The chat's turns on its active branch; undefined when no widget chat has the id. */
   chat(chatId: string): Promise<ChatView | undefined>;
-  /** Starts a turn without waiting for it. A repeated sendId returns its turn; a running turn makes the chat busy. */
-  send(chatId: string, prompt: string, sendId?: string): { status: "started" | "repeated" | "busy"; turnId: string };
+  /** Starts a turn once its start is saved, without waiting for the reply. A sendId already used in
+   * the chat returns its turn; a running turn makes the chat busy; a thread begun elsewhere is foreign. */
+  send(chatId: string, prompt: string, sendId?: string): Promise<
+    { status: "started" | "repeated" | "busy"; turnId: string } | { status: "foreign" }
+  >;
   /** The chat's turn, live or as its transcript recorded it; undefined when the chat has no such turn. */
   turn(chatId: string, turnId: string): Promise<ChatTurnFeed | undefined>;
   /** Stops the turn only while it is the chat's running turn. */
@@ -399,7 +402,8 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
           if (body?.sendId !== undefined && (typeof body.sendId !== "string" || !body.sendId)) {
             return respond(400, { error: "sendId must be a non-empty string when given" });
           }
-          const sent = options.chats.send(chatId!, prompt, body?.sendId as string | undefined);
+          const sent = await options.chats.send(chatId!, prompt, body?.sendId as string | undefined);
+          if (sent.status === "foreign") return respond(409, { error: `chat ${chatId} is a thread that did not begin in the widget` });
           if (sent.status === "busy") {
             return respond(409, { error: `chat ${chatId} already has a running turn`, chatId, turnId: sent.turnId });
           }

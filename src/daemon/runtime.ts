@@ -145,7 +145,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
     modules: { ...modules },
   });
 
-  const chats = createChatTurns();
+  const chats = createChatTurns({
+    resolveCwd: async (threadId, fallbackCwd) => (await worktrees.resolveCwd({ threadId, fallbackCwd })).cwd,
+  });
   let gateway: RunningGateway = { port: 0, close: async () => undefined };
   gateway = await startGateway({
     authToken,

@@ -1,7 +1,9 @@
 // Widget chat turns through the Gateway, on real Pi sessions and transcripts over the faux provider.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -12,7 +14,7 @@ import {
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { createChatTurns, type ChatTurns } from "../agent/chat-turns";
-import { ooSessionsDir, sessionIdentityCwd, type WidgetSessionOpener } from "../agent/agent";
+import { ooSessionsDir, sessionIdentityCwd, stampProvenance, type WidgetSessionOpener } from "../agent/agent";
 import { startGateway, type ChatTurnEvent, type ChatView, type RunningGateway } from "./server";
 import { tempOoHome } from "./test/helpers";
 
@@ -135,6 +137,14 @@ function transcript(chatId: string): any[] {
   assert.ok(path, `chat ${chatId} has a transcript`);
   return readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line));
 }
+
+async function reboot(next: ChatTurns): Promise<void> {
+  await chats.close();
+  await gateway.close();
+  chats = next;
+  gateway = await boot(next);
+}
+const ended = async (chatId: string, turnId: string) => endOf((await follow(chatId, turnId)).events);
 
 let release = (): void => undefined;
 try {
@@ -269,6 +279,133 @@ try {
   }
 
   {
+    await reboot(createChatTurns({ openSession: openFauxSession }));
+    const retried = randomUUID();
+    faux.setResponses([fauxAssistantMessage("answer A"), fauxAssistantMessage("answer B")]);
+    const a = await send(retried, { prompt: "question A", sendId: "a" });
+    await ended(retried, a.body.turnId);
+    const b = await send(retried, { prompt: "question B", sendId: "b" });
+    await ended(retried, b.body.turnId);
+    const calls = faux.state.callCount;
+    const late = await send(retried, { prompt: "question A", sendId: "a" });
+    assert.deepEqual([late.status, late.body.turnId], [200, a.body.turnId], "a retry after a later turn returns the original turn");
+    await reboot(createChatTurns({ openSession: openFauxSession }));
+    const afterRestart = await send(retried, { prompt: "question A", sendId: "a" });
+    assert.deepEqual([afterRestart.status, afterRestart.body.turnId], [200, a.body.turnId], "a retry after a restart returns the original turn");
+    assert.equal(faux.state.callCount, calls, "neither retry ran the model again");
+    const { events } = await follow(retried, a.body.turnId);
+    assert.deepEqual(endOf(events), { type: "end", state: "completed", text: "answer A" }, "the retried turn's events are its saved result");
+
+    const gone = transcript(retried);
+    const path = SessionManager.findById(sessionIdentityCwd(), retried, ooSessionsDir())!;
+    rmSync(path);
+    assert.equal((await follow(retried, b.body.turnId)).status, 404, "a finished turn is served from its transcript, not held in memory");
+    writeFileSync(path, gone.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  }
+
+  {
+    const worktree = mkdtempSync(join(tmpdir(), "oo-chat-worktree-"));
+    let openedIn = "";
+    await reboot(createChatTurns({
+      openSession: async (sessionManager, cwd) => { openedIn = cwd; return await openFauxSession(sessionManager, cwd); },
+      resolveCwd: async (threadId, fallbackCwd) => threadId === chatId ? worktree : fallbackCwd,
+    }));
+    faux.setResponses([fauxAssistantMessage("in the worktree")]);
+    const sent = await send(chatId, { prompt: "where are you?" });
+    await ended(chatId, sent.body.turnId);
+    assert.equal(openedIn, worktree, "a turn runs in the chat's selected worktree");
+
+    let opened = false;
+    await reboot(createChatTurns({
+      openSession: async (sessionManager, cwd) => { opened = true; return await openFauxSession(sessionManager, cwd); },
+      resolveCwd: async () => { throw new Error("selected worktree is unavailable"); },
+    }));
+    const refused = await send(chatId, { prompt: "edit the checkout" });
+    assert.deepEqual(
+      await ended(chatId, refused.body.turnId),
+      { type: "end", state: "error", text: "", error: "selected worktree is unavailable" },
+      "an unavailable worktree selection ends the turn in an error",
+    );
+    assert.equal(opened, false, "no session opens when the selected worktree is unavailable");
+    rmSync(worktree, { recursive: true, force: true });
+  }
+
+  {
+    await reboot(createChatTurns({ openSession: (sessionManager, cwd) => fauxSession(sessionManager, cwd, false) }));
+    const fresh = randomUUID();
+    const sent = await send(fresh, { prompt: "first words" });
+    const end = await ended(fresh, sent.body.turnId);
+    assert.ok(end?.type === "end" && end.state === "error", "a new chat's first turn fails before any message");
+    const reopened = await openChat(fresh);
+    assert.equal(reopened.status, 200, "a new chat whose first turn failed still opens");
+    assert.deepEqual(
+      reopened.body.turns.map(({ turnId, question, state }) => ({ turnId, question, state })),
+      [{ turnId: sent.body.turnId, question: "first words", state: "error" }],
+      "the failed first turn keeps its question and state",
+    );
+
+    let openGate!: () => void;
+    const opening = new Promise<void>((resolve) => { openGate = resolve; });
+    await reboot(createChatTurns({ openSession: async (sessionManager, cwd) => { await opening; return await openFauxSession(sessionManager, cwd); } }));
+    const early = randomUUID();
+    const pending = await send(early, { prompt: "never mind" });
+    assert.equal(await stop(early, pending.body.turnId), 200);
+    openGate();
+    assert.equal((await ended(early, pending.body.turnId))?.type === "end" && (await openChat(early)).body.turns[0]?.state, "stopped");
+    assert.deepEqual(
+      (await openChat(early)).body.turns.map(({ question, state }) => [question, state]),
+      [["never mind", "stopped"]],
+      "a new chat stopped while its session opened keeps its question and the stop",
+    );
+
+    await reboot(createChatTurns({ openSession: async () => { throw new Error("opener failed"); } }));
+    const failed = await send(chatId, { prompt: "this one fails to open" });
+    await ended(chatId, failed.body.turnId);
+    assert.deepEqual(
+      (await openChat(chatId)).body.turns.at(-1),
+      { turnId: failed.body.turnId, question: "this one fails to open", answer: "", state: "error", error: "opener failed" },
+      "an existing chat's failed turn keeps its question",
+    );
+  }
+
+  {
+    const elsewhere = SessionManager.create(sessionIdentityCwd(), ooSessionsDir());
+    stampProvenance(elsewhere, { surface: "chat", origin: "owner", callerCwd: dir, callerRepo: "repo", ppid: 1 });
+    elsewhere.appendMessage({ role: "user", content: "a terminal question", timestamp: Date.now() });
+    const foreign = elsewhere.getSessionId();
+    const refused = await send(foreign, { prompt: "take over this thread" });
+    assert.equal(refused.status, 409, "a send to a thread begun elsewhere is refused");
+    assert.equal((await openChat(foreign)).status, 404, "a thread begun elsewhere does not open as a chat");
+    assert.equal(transcript(foreign).filter((line) => line.customType === "oo-chat-turn").length, 0, "nothing was appended to it");
+
+    const resumed = SessionManager.open(SessionManager.findById(sessionIdentityCwd(), chatId, ooSessionsDir())!, ooSessionsDir());
+    stampProvenance(resumed, { surface: "chat", origin: "owner", callerCwd: dir, callerRepo: "repo", ppid: 1 });
+    assert.equal((await openChat(chatId)).status, 200, "a widget chat resumed from the terminal still opens");
+  }
+
+  {
+    await reboot(createChatTurns({ openSession: openFauxSession }));
+    const branched = randomUUID();
+    faux.setResponses([fauxAssistantMessage("first reply"), fauxAssistantMessage("abandoned reply")]);
+    const first = await send(branched, { prompt: "first question" });
+    await ended(branched, first.body.turnId);
+    const abandoned = await send(branched, { prompt: "abandoned question" });
+    await ended(branched, abandoned.body.turnId);
+    const session = SessionManager.open(SessionManager.findById(sessionIdentityCwd(), branched, ooSessionsDir())!, ooSessionsDir());
+    const firstEnd = session.getEntries().find((entry) =>
+      entry.type === "custom" && entry.customType === "oo-chat-turn-end" && (entry.data as { turnId?: string }).turnId === first.body.turnId)!;
+    session.branch(firstEnd.id);
+    session.appendMessage({ role: "user", content: "a different follow-up", timestamp: Date.now() });
+    session.appendMessage(fauxAssistantMessage("the follow-up reply"));
+    assert.deepEqual(
+      (await openChat(branched)).body.turns.map(({ question, answer }) => [question, answer]),
+      [["first question", "first reply"], ["a different follow-up", "the follow-up reply"]],
+      "a reopened chat shows the active branch only",
+    );
+    assert.equal((await ended(branched, abandoned.body.turnId))?.type === "end" && (await ended(branched, abandoned.body.turnId) as any).text, "abandoned reply", "a turn on an abandoned branch is still found by its id");
+  }
+
+  {
     const modelless = createChatTurns({ openSession: (sessionManager, cwd) => fauxSession(sessionManager, cwd, false) });
     await chats.close();
     await gateway.close();
@@ -302,7 +439,7 @@ try {
     assert.equal(response.status, 400, `rejects ${why}`);
   }
 
-  process.stdout.write("ok — chat turns: ids on send, streaming, continuation, reconnect, stop, stale stop, repeated and busy sends, restart, reopen, error\n");
+  process.stdout.write("ok — chat turns: ids on send, streaming, continuation, reconnect, stop, stale stop, repeated and busy sends, restart, reopen, delayed retry, worktree, durable start, foreign thread, active branch, release, error\n");
 } finally {
   release();
   await chats.close();

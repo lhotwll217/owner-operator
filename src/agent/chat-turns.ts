@@ -1,13 +1,12 @@
 // The daemon's widget chat turns: at most one running turn per chat, held in memory so a client
-// can disconnect, reattach, and stop it. The transcript keeps each turn after the daemon forgets it.
-// Pi loads on the first turn, not when the daemon starts.
+// can disconnect, reattach, and stop it. A finished turn is released; its transcript serves it after.
+// Pi loads on the first send, not when the daemon starts.
 import { randomUUID } from "node:crypto";
 import type { ChatTurnEvent, ChatTurnFeed, GatewayChats } from "../gateway/server";
-import type { WidgetSessionOpener } from "./agent";
+import type { WidgetCwdResolver, WidgetSessionOpener } from "./agent";
 
 interface Turn {
   turnId: string;
-  prompt: string;
   sendId?: string;
   events: ChatTurnEvent[];
   listeners: Set<() => void>;
@@ -19,8 +18,6 @@ export interface ChatTurns extends GatewayChats {
   /** Interrupts every running turn and waits for each to record how it ended. */
   close(): Promise<void>;
 }
-
-const isRunning = (turn: Turn): boolean => turn.events.at(-1)?.type !== "end";
 
 function feedOf(events: readonly ChatTurnEvent[], listeners?: Set<() => void>): ChatTurnFeed {
   return {
@@ -36,17 +33,26 @@ function feedOf(events: readonly ChatTurnEvent[], listeners?: Set<() => void>): 
   };
 }
 
-export function createChatTurns(options: { openSession?: WidgetSessionOpener } = {}): ChatTurns {
-  const latest = new Map<string, Turn>();
+export function createChatTurns(
+  options: { openSession?: WidgetSessionOpener; resolveCwd?: WidgetCwdResolver } = {},
+): ChatTurns {
+  const running = new Map<string, Turn>();
 
   return {
-    send(chatId, prompt, sendId) {
-      const current = latest.get(chatId);
+    async send(chatId, prompt, sendId) {
+      const agent = await import("./agent");
+      const saved = agent.readWidgetChat(chatId);
+      if (saved === "foreign") return { status: "foreign" };
+      const current = running.get(chatId);
       if (current && sendId !== undefined && current.sendId === sendId) return { status: "repeated", turnId: current.turnId };
-      if (current && isRunning(current)) return { status: "busy", turnId: current.turnId };
+      const prior = sendId === undefined ? undefined : saved?.turns.find((turn) => turn.sendId === sendId);
+      if (prior?.turnId) return { status: "repeated", turnId: prior.turnId };
+      if (current) return { status: "busy", turnId: current.turnId };
+
+      const turnId = randomUUID();
+      const sessionManager = agent.beginWidgetChatTurn(chatId, saved?.path, { turnId, sendId, question: prompt });
       const turn: Turn = {
-        turnId: randomUUID(),
-        prompt,
+        turnId,
         sendId,
         events: [],
         listeners: new Set(),
@@ -55,46 +61,45 @@ export function createChatTurns(options: { openSession?: WidgetSessionOpener } =
       };
       const emit = (event: ChatTurnEvent): void => {
         turn.events.push(event);
+        if (event.type === "end") running.delete(chatId);
         for (const listener of turn.listeners) listener();
       };
-      latest.set(chatId, turn);
-      turn.settled = import("./agent")
-        .then(({ runWidgetChatTurn }) => runWidgetChatTurn({
-          chatId,
-          turnId: turn.turnId,
-          sendId,
-          prompt,
-          signal: turn.stop.signal,
-          onText: (message, delta) => emit({ type: "text", message, delta }),
-        }, options.openSession))
+      running.set(chatId, turn);
+      turn.settled = agent.runWidgetChatTurn(sessionManager, {
+        chatId,
+        turnId,
+        sendId,
+        prompt,
+        signal: turn.stop.signal,
+        onText: (message, delta) => emit({ type: "text", message, delta }),
+      }, options)
         .catch((error: unknown) => ({
           state: "error" as const,
           text: "",
           error: error instanceof Error ? error.message : String(error),
         }))
         .then((outcome) => emit({ type: "end", ...outcome }));
-      return { status: "started", turnId: turn.turnId };
+      return { status: "started", turnId };
     },
 
     async chat(chatId) {
-      const recorded = (await import("./agent")).recordedWidgetChat(chatId);
-      const live = latest.get(chatId);
-      const running = live && isRunning(live) ? live : undefined;
-      if (!recorded && !running) return undefined;
-      const turns: NonNullable<Awaited<ReturnType<GatewayChats["chat"]>>>["turns"] = recorded ?? [];
-      if (running) {
-        // A new chat's transcript reaches disk only with its first message, so the turn may not be there yet.
-        const saved = turns.find((turn) => turn.turnId === running.turnId);
-        if (saved) saved.state = "running";
-        else turns.push({ turnId: running.turnId, question: running.prompt, answer: "", state: "running" });
-      }
-      return { chatId, activeTurnId: running?.turnId ?? null, turns };
+      const saved = (await import("./agent")).readWidgetChat(chatId);
+      if (!saved || saved === "foreign") return undefined;
+      const active = running.get(chatId);
+      return {
+        chatId,
+        activeTurnId: active?.turnId ?? null,
+        turns: saved.history.map((turn) => turn.turnId !== null && turn.turnId === active?.turnId
+          ? { ...turn, state: "running" as const }
+          : turn),
+      };
     },
 
     async turn(chatId, turnId) {
-      const live = latest.get(chatId);
+      const live = running.get(chatId);
       if (live?.turnId === turnId) return feedOf(live.events, live.listeners);
-      const recorded = (await import("./agent")).recordedWidgetChat(chatId)?.find((turn) => turn.turnId === turnId);
+      const saved = (await import("./agent")).readWidgetChat(chatId);
+      const recorded = saved && saved !== "foreign" ? saved.turns.find((turn) => turn.turnId === turnId) : undefined;
       return recorded && feedOf([{
         type: "end",
         state: recorded.state,
@@ -104,16 +109,16 @@ export function createChatTurns(options: { openSession?: WidgetSessionOpener } =
     },
 
     stop(chatId, turnId) {
-      const live = latest.get(chatId);
-      if (live?.turnId !== turnId || !isRunning(live)) return false;
+      const live = running.get(chatId);
+      if (live?.turnId !== turnId) return false;
       live.stop.abort("stopped");
       return true;
     },
 
     async close() {
-      const running = [...latest.values()].filter(isRunning);
-      for (const turn of running) turn.stop.abort("interrupted");
-      await Promise.all(running.map((turn) => turn.settled));
+      const turns = [...running.values()];
+      for (const turn of turns) turn.stop.abort("interrupted");
+      await Promise.all(turns.map((turn) => turn.settled));
     },
   };
 }

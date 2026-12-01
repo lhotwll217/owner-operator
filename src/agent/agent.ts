@@ -2,7 +2,7 @@
 // prompt, skills, settings-driven model); frontends (CLI + pi interactive) run it.
 // pi is the engine.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -369,8 +369,10 @@ export function lastAssistantError(session: OwnerOperatorSession["session"]): st
     : "model turn stopped with an error";
 }
 
-// A widget chat turn is bracketed in its transcript by these entries, so a turn the daemon no
-// longer holds (it restarted) still reports how it ended, and one with no end was interrupted.
+// A widget chat turn is bracketed in its transcript by these entries. The start is on disk before
+// the send is acknowledged and carries the question, so a turn the daemon no longer holds (it
+// restarted, or the turn failed before Pi wrote a message) still reads back; one with no end entry
+// was cut off and reads as interrupted.
 const CHAT_TURN_START = "oo-chat-turn";
 const CHAT_TURN_END = "oo-chat-turn-end";
 
@@ -388,16 +390,94 @@ export interface WidgetChatTurnRequest {
 /** Builds the Operator session for a chat's session manager; tests swap in a faux model. */
 export type WidgetSessionOpener = (sessionManager: SessionManager, cwd: string) => Promise<OwnerOperatorSession["session"]>;
 
+/** The chat's task directory: its selected worktree, or `fallbackCwd`; throws when the selection is unavailable. */
+export type WidgetCwdResolver = (chatId: string, fallbackCwd: string) => Promise<string>;
+
 const openWidgetSession: WidgetSessionOpener = async (sessionManager, cwd) => {
   if (!isOnboarded()) throw new Error("Owner Operator setup required; run `oo` interactively.");
   return (await createOwnerOperatorSession("widget", { cwd, sessionManager })).session;
 };
 
-/** One turn of a widget chat: the session whose id is `chatId`, created when the id is new. */
-export async function runWidgetChatTurn(
-  request: WidgetChatTurnRequest,
-  openSession: WidgetSessionOpener = openWidgetSession,
-): Promise<ChatTurnOutcome> {
+interface SavedChatTurn extends RecordedChatTurn {
+  sendId?: string;
+}
+
+export interface SavedWidgetChat {
+  path: string;
+  /** The conversation the next turn continues: the session's active branch. */
+  history: RecordedChatTurn[];
+  /** Every bracketed turn on any branch, for lookups by turn or send id. */
+  turns: SavedChatTurn[];
+}
+
+/** A saved widget chat, "foreign" when the session id belongs to a thread begun elsewhere, or
+ * undefined when no session has the id. */
+export function readWidgetChat(chatId: string): SavedWidgetChat | "foreign" | undefined {
+  const path = SessionManager.findById(sessionIdentityCwd(), chatId, ooSessionsDir());
+  if (!path) return undefined;
+  const sessionManager = SessionManager.open(path, ooSessionsDir());
+  const entries = sessionManager.getEntries();
+  const firstStamp = entries.find((entry) => entry.type === "custom" && entry.customType === "oo-provenance");
+  if ((firstStamp as { data?: { surface?: unknown } } | undefined)?.data?.surface !== "widget") return "foreign";
+  return {
+    path,
+    history: chatTurns(sessionManager.getBranch()).map(({ turnId, question, answer, state, error }) =>
+      ({ turnId, question, answer, state, ...(error ? { error } : {}) })),
+    turns: chatTurns(entries).filter((turn) => turn.turnId !== null),
+  };
+}
+
+/** Questions asked before turns were bracketed read as completed turns with no id. */
+function chatTurns(entries: SessionEntry[]): SavedChatTurn[] {
+  type Data = { turnId?: string; sendId?: string; question?: string; state?: ChatTurnOutcome["state"]; error?: string };
+  const data = (entry: SessionEntry, type: string): Data | undefined =>
+    entry.type === "custom" && entry.customType === type ? (entry.data ?? {}) as Data : undefined;
+  const turns: SavedChatTurn[] = [];
+  let open: SavedChatTurn | undefined;
+  let asked = false;
+  for (const entry of entries) {
+    const start = data(entry, CHAT_TURN_START);
+    const end = data(entry, CHAT_TURN_END);
+    if (start?.turnId) {
+      open = {
+        turnId: start.turnId,
+        ...(start.sendId ? { sendId: start.sendId } : {}),
+        question: start.question ?? "",
+        answer: "",
+        state: "interrupted",
+      };
+      asked = false;
+      turns.push(open);
+    } else if (end?.state) {
+      const turn = [...turns].reverse().find((candidate) => candidate.turnId === end.turnId);
+      if (turn) {
+        turn.state = end.state;
+        if (end.error) turn.error = end.error;
+      }
+      if (open === turn) open = undefined;
+    } else if (entry.type === "message" && entry.message.role === "user") {
+      if (open && !asked) {
+        asked = true;
+        open.question ||= messageText(entry.message);
+      } else {
+        open = undefined;
+        turns.push({ turnId: null, question: messageText(entry.message), answer: "", state: "completed" });
+      }
+    } else if (entry.type === "message" && entry.message.role === "assistant" && turns.length) {
+      turns.at(-1)!.answer = messageText(entry.message);
+    }
+  }
+  return turns;
+}
+
+/** Writes a turn's start to the chat's transcript, creating the chat when `path` is undefined, and
+ * returns the session manager the turn runs on. Pi writes a new session file only with its first
+ * message, so a new chat is written here first and reopened. */
+export function beginWidgetChatTurn(
+  chatId: string,
+  path: string | undefined,
+  turn: { turnId: string; sendId?: string; question: string },
+): SessionManager {
   const { workspace } = ensureOwnerOperatorWorkspace();
   const provenance: OoProvenance = {
     surface: "widget",
@@ -406,13 +486,32 @@ export async function runWidgetChatTurn(
     callerRepo: basename(workspace),
     ppid: process.ppid,
   };
-  const existing = SessionManager.findById(sessionIdentityCwd(), request.chatId, ooSessionsDir());
-  const sessionManager = existing
-    ? openOoSession(existing, provenance)
-    : SessionManager.create(sessionIdentityCwd(), ooSessionsDir(), { id: request.chatId });
-  if (!existing) stampProvenance(sessionManager, provenance);
-  sessionManager.appendCustomEntry(CHAT_TURN_START, { turnId: request.turnId, sendId: request.sendId });
-  const outcome = await promptWidgetTurn(request, () => openSession(sessionManager, workspace));
+  const start = { turnId: turn.turnId, ...(turn.sendId ? { sendId: turn.sendId } : {}), question: turn.question };
+  if (path) {
+    const sessionManager = openOoSession(path, provenance);
+    sessionManager.appendCustomEntry(CHAT_TURN_START, start);
+    return sessionManager;
+  }
+  const created = SessionManager.create(sessionIdentityCwd(), ooSessionsDir(), { id: chatId });
+  stampProvenance(created, provenance);
+  created.appendCustomEntry(CHAT_TURN_START, start);
+  const file = created.getSessionFile()!;
+  writeFileSync(file, [created.getHeader(), ...created.getEntries()].map((entry) => `${JSON.stringify(entry)}\n`).join(""), { flag: "wx" });
+  return SessionManager.open(file, ooSessionsDir());
+}
+
+/** Runs a begun turn in the chat's task directory and records how it ended. */
+export async function runWidgetChatTurn(
+  sessionManager: SessionManager,
+  request: WidgetChatTurnRequest,
+  options: { openSession?: WidgetSessionOpener; resolveCwd?: WidgetCwdResolver } = {},
+): Promise<ChatTurnOutcome> {
+  const { workspace } = ensureOwnerOperatorWorkspace();
+  const openSession = options.openSession ?? openWidgetSession;
+  const outcome = await promptWidgetTurn(request, async () => {
+    const cwd = options.resolveCwd ? await options.resolveCwd(request.chatId, workspace) : workspace;
+    return await openSession(sessionManager, cwd);
+  });
   sessionManager.appendCustomEntry(CHAT_TURN_END, {
     turnId: request.turnId,
     state: outcome.state,
@@ -464,35 +563,6 @@ async function promptWidgetTurn(
     await shutdownSessionExtensions(session);
     session.dispose();
   }
-}
-
-/** A widget chat's turns as its transcript recorded them; undefined when no such chat is saved.
- * A turn with no end entry was cut off and reads as interrupted. Questions asked before turns
- * were bracketed read as completed turns with no id. */
-export function recordedWidgetChat(chatId: string): RecordedChatTurn[] | undefined {
-  const path = SessionManager.findById(sessionIdentityCwd(), chatId, ooSessionsDir());
-  if (!path) return undefined;
-  const turnEntry = (entry: SessionEntry, type: string): Partial<ChatTurnOutcome & { turnId: string }> | undefined =>
-    entry.type === "custom" && entry.customType === type ? (entry.data ?? {}) : undefined;
-  const turns: RecordedChatTurn[] = [];
-  for (const entry of SessionManager.open(path, ooSessionsDir()).getEntries()) {
-    const current = turns.at(-1);
-    const start = turnEntry(entry, CHAT_TURN_START);
-    const end = turnEntry(entry, CHAT_TURN_END);
-    if (start?.turnId) {
-      turns.push({ turnId: start.turnId, question: "", answer: "", state: "interrupted" });
-    } else if (end?.state && current && end.turnId === current.turnId) {
-      current.state = end.state;
-      if (end.error) current.error = end.error;
-    } else if (entry.type === "message" && entry.message.role === "user") {
-      const question = messageText(entry.message);
-      if (current?.turnId && !current.question) current.question = question;
-      else turns.push({ turnId: null, question, answer: "", state: "completed" });
-    } else if (entry.type === "message" && entry.message.role === "assistant" && current) {
-      current.answer = messageText(entry.message);
-    }
-  }
-  return turns;
 }
 
 /** Fresh persisted session per scheduled run; never attaches to an active Pi conversation. */
