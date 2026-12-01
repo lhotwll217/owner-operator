@@ -67,6 +67,7 @@ async function scanTranscripts(since: string, limit: number, files: readonly str
     ...(typeof thread.diffDeleted === "number" ? { diffDeleted: thread.diffDeleted } : {}),
     automated: Boolean(thread.automated),
     surface: thread.surface ?? null,
+    ...(thread.lastReplyAt ? { lastReplyAt: thread.lastReplyAt, lastReplyText: thread.lastReplyText } : {}),
   }));
 }
 

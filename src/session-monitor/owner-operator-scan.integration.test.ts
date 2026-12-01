@@ -91,6 +91,14 @@ writeLines(emptyForkId, [
   { type: "custom", customType: "oo-provenance", timestamp: at(2.9), data: chatStamp },
   ...turn(2, "fresh fork"),
 ]);
+const followUpId = "widget-chat-follow-up";
+const followUpTurn = turn(6, "first ask");
+writeLines(followUpId, [
+  { type: "session", version: 3, id: followUpId, timestamp: at(7), cwd: "(unknown)" },
+  { type: "custom", customType: "oo-provenance", timestamp: at(6.5), data: widgetStamp },
+  ...followUpTurn,
+  { type: "message", timestamp: at(5), message: { role: "user", content: "a follow-up" } },
+]);
 const unverifiedId = "turn-before-first-stamp";
 writeLines(unverifiedId, [
   { type: "session", version: 3, id: unverifiedId, timestamp: at(10), cwd: "(unknown)" },
@@ -119,6 +127,9 @@ interface ScanThread {
   project: string;
   automated: boolean;
   surface: string | null;
+  lastMessageAt: string;
+  lastReplyAt?: string;
+  lastReplyText?: string;
 }
 const run = (...args: string[]): { count: number; threads: ScanThread[] } => JSON.parse(execFileSync(
   process.execPath,
@@ -154,6 +165,15 @@ try {
     "a widget chat resumed from the terminal keeps surface widget; the latest stamp still attributes the task",
   );
   assert.ok(external.every(({ surface }) => surface === null), "other harnesses have no surface");
+
+  const followUp = visible.threads.find(({ id }) => id === followUpId)!;
+  assert.deepEqual(
+    { lastReplyAt: followUp.lastReplyAt, lastReplyText: followUp.lastReplyText, lastMessageAfterReply: followUp.lastMessageAt > followUp.lastReplyAt! },
+    { lastReplyAt: followUpTurn[1]!.timestamp, lastReplyText: "re: first ask", lastMessageAfterReply: true },
+    "a widget chat's owner follow-up moves its last message but not its latest reply",
+  );
+  assert.ok(visible.threads.filter(({ surface }) => surface !== "widget").every(({ lastReplyAt }) => lastReplyAt === undefined),
+    "only widget chats carry their latest reply");
 
   const surfaceOf = (id: string) => visible.threads.find((thread) => thread.id === id)?.surface;
   assert.equal(surfaceOf(populatedForkId), null, "a populated fork does not inherit the parent's copied widget stamp");

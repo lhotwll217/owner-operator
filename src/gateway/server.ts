@@ -277,11 +277,11 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
       if (seenChatId && request.method === "POST" && url.pathname === `/chats/${seenChatId}/seen`) {
         const body = await readBody(request) as { through?: unknown } | null;
         if (typeof body?.through !== "string" || !Number.isFinite(Date.parse(body.through))) {
-          return respond(400, { error: "through must be the lastMessageAt the owner viewed" });
+          return respond(400, { error: "through must be the lastReplyAt the owner viewed" });
         }
-        return options.state.markChatSeen(seenChatId, body.through)
-          ? respond(200, { ok: true })
-          : respond(404, { error: "no such chat" });
+        return options.state.markChatSeen(seenChatId, body.through) === "missing"
+          ? respond(404, { error: "no such chat" })
+          : respond(200, { ok: true });
       }
 
       if (route === "GET /events") {

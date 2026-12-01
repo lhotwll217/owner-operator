@@ -64,6 +64,9 @@ export interface ScanRow {
   /** No owner turn, or a non-interactive transport such as the Claude or Codex SDK. */
   automated?: boolean;
   surface?: ThreadSurface | null;
+  /** A widget chat's latest assistant reply. */
+  lastReplyAt?: string;
+  lastReplyText?: string;
 }
 
 /** One polled thread with continuity across polls — the unit session-state projections use. */

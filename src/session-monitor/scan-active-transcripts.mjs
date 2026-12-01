@@ -715,6 +715,7 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
   // last record ends on a tool_use block (no yield); Claude/pi → the last assistant message is
   // a tool-use step, not an end of turn.
   const lastAsst = [...convo].reverse().find((m) => m.role === "assistant");
+  const surface = namespace === "owner-operator" ? ooSurface ?? null : null;
   let working;
   switch (source) {
     case "codex": working = lastLifecycle === "task_started"; break;
@@ -777,7 +778,10 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
     ui: app ?? detectUi(source, project, entrypoint, { originator, srcHint }), // App the session came from
     entrypoint: entrypoint || (source === "codex" ? "codex" : null),
     // A resumed session is restamped with the resuming surface, so the first stamp is kept.
-    surface: namespace === "owner-operator" ? ooSurface ?? null : null,
+    surface,
+    // The Drawer's preview and unread mark read the latest reply, which an owner follow-up
+    // does not move. Only widget chats carry it, so other sessions' text stays in their transcripts.
+    ...(surface === "widget" && lastAsst ? { lastReplyAt: iso(lastAsst.ts || lastMsgTs), lastReplyText: lastAsst.text } : {}),
     project,
     ...(diff ? { diffAdded: diff.added, diffDeleted: diff.deleted } : {}),
     // PostHog Code runs local or in a PostHog-owned cloud sandbox; a cloud run works while the

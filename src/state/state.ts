@@ -30,6 +30,7 @@ import {
 import { randomUUID } from "node:crypto";
 import {
   PartialAgentRunSweepError, ThreadDb, type AgentRunInsert, type AgentRunLogEntry, type SessionStateRow, type WidgetChatRow,
+  type ChatSeenOutcome,
 } from "./database";
 import { InMemoryEventBus } from "./event-bus";
 import { ownerOperatorHome } from "../shared/paths";
@@ -98,6 +99,8 @@ export class State {
       diffDeleted: row.diffDeleted,
       link: row.link ?? null,
       surface: row.surface ?? null,
+      lastReplyAt: row.lastReplyAt ?? null,
+      lastReplyText: row.lastReplyText ?? null,
     });
 
     if (result.added || result.stateChanged || changedMessage) {
@@ -241,9 +244,11 @@ export class State {
     return this.db.listWidgetChats();
   }
 
-  /** The owner viewed a widget chat through `through`, its latest message at the time. */
-  markChatSeen(chatId: string, through: string): boolean {
-    if (!this.db.markChatSeen(chatId, through)) return false;
+  /** The owner viewed a widget chat through `through`, its latest reply at the time. Clients
+   * refetch only when the watermark advanced. */
+  markChatSeen(chatId: string, through: string): ChatSeenOutcome {
+    const outcome = this.db.markChatSeen(chatId, new Date(through).toISOString());
+    if (outcome !== "advanced") return outcome;
     const current = this.db.resolutionRow(chatId);
     if (current) {
       this.publish({
@@ -254,7 +259,7 @@ export class State {
         needsEnrichment: false,
       });
     }
-    return true;
+    return outcome;
   }
 
   /** Set or clear (`null`) the owner snooze. A timed snooze must end after the current instant;

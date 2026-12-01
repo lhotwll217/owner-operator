@@ -179,6 +179,9 @@ export interface ThreadObservation {
   /** Creation surface of a product session. Every observation replaces it, so a session that
    * moves to an external store reads NULL. */
   surface?: ThreadSurface | null;
+  /** A widget chat's latest assistant reply. Every observation replaces it. */
+  lastReplyAt?: string | null;
+  lastReplyText?: string | null;
 }
 
 export interface ThreadResolutionRow {
@@ -213,18 +216,24 @@ export interface DetailsRow {
   bookmarkMessageAt: string | null;
 }
 
-/** One widget chat in the Drawer's history. A Done chat reports attention `idle`. */
+/** One widget chat in the Drawer's history. Attention is the chat's own assessment: delegated
+ * work below it does not turn a chat waiting on the owner into Working. */
 export interface WidgetChatRow {
   id: string;
   title: string;
-  statusSummary: string | null;
-  attention: Exclude<ThreadState, "done">;
+  /** The latest reply's text; null before the first reply. */
+  preview: string | null;
+  attention: "needs-you" | "idle";
   done: boolean;
-  /** A message landed after the latest one the owner viewed in the widget. */
+  /** A reply landed after the latest one the owner viewed in the widget. */
   unread: boolean;
   createdAt: string | null;
   lastMessageAt: string | null;
+  /** The `through` a seen mark sends once the owner has viewed this reply. */
+  lastReplyAt: string | null;
 }
+
+export type ChatSeenOutcome = "advanced" | "unchanged" | "missing";
 
 export interface RecordScanResult {
   added: boolean;
@@ -254,7 +263,9 @@ CREATE TABLE IF NOT EXISTS threads (
   awaiting_through_message_at TEXT,
   link TEXT,
   surface TEXT,
-  seen_through_message_at TEXT,
+  last_reply_at TEXT,
+  last_reply_text TEXT,
+  seen_through_reply_at TEXT,
   enriched_through_message_at TEXT,
   enriched_while_working INTEGER NOT NULL DEFAULT 0,
   enrichment_contract INTEGER NOT NULL DEFAULT 0,
@@ -532,7 +543,7 @@ export class ThreadDb {
     this.migrateOwnerSnooze();
     this.migrateThreadLink();
     this.migrateThreadSurface();
-    this.migrateChatSeen();
+    this.migrateWidgetChats();
     this.migrateAwaitingWork();
     // Logs stored before the per-run counter existed continue from their highest stored record.
     this.db.exec(`INSERT OR IGNORE INTO agent_run_event_sequences (run_id, last_seq)
@@ -814,9 +825,11 @@ export class ThreadDb {
     if (!threads.has("surface")) this.db.exec("ALTER TABLE threads ADD COLUMN surface TEXT");
   }
 
-  private migrateChatSeen(): void {
+  private migrateWidgetChats(): void {
     const threads = new Set(this.db.prepare("PRAGMA table_info(threads)").all().map((row) => row.name));
-    if (!threads.has("seen_through_message_at")) this.db.exec("ALTER TABLE threads ADD COLUMN seen_through_message_at TEXT");
+    for (const column of ["last_reply_at", "last_reply_text", "seen_through_reply_at"]) {
+      if (!threads.has(column)) this.db.exec(`ALTER TABLE threads ADD COLUMN ${column} TEXT`);
+    }
   }
 
   private appendDetailsInTx(
@@ -863,8 +876,8 @@ export class ThreadDb {
         `INSERT INTO threads (
            id, repo, project, app, source, transcript_path, created_at,
            first_seen_at, last_seen_at, last_active_at, last_message_at,
-           last_checked_at, diff_added, diff_deleted, raw_topic, link, surface
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           last_checked_at, diff_added, diff_deleted, raw_topic, link, surface, last_reply_at, last_reply_text
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            repo = COALESCE(excluded.repo, threads.repo),
            project = COALESCE(excluded.project, threads.project),
@@ -882,14 +895,16 @@ export class ThreadDb {
              ELSE COALESCE(excluded.diff_deleted, threads.diff_deleted) END,
            raw_topic = COALESCE(excluded.raw_topic, threads.raw_topic),
            link = excluded.link,
-           surface = excluded.surface`,
+           surface = excluded.surface,
+           last_reply_at = excluded.last_reply_at,
+           last_reply_text = excluded.last_reply_text`,
       ).run(
         observation.id, observation.repo ?? null, observation.project ?? null,
         observation.app ?? null, observation.source ?? null, observation.transcriptPath ?? null,
         observation.createdAt ?? null, now, now, observation.lastActiveAt ?? null,
         observation.lastMessageAt ?? null, now, observation.diffAdded ?? null,
         observation.diffDeleted ?? null, observation.rawTopic ?? null, observation.link ?? null,
-        observation.surface ?? null,
+        observation.surface ?? null, observation.lastReplyAt ?? null, observation.lastReplyText ?? null,
       );
       const edge = this.appendDetailsInTx(
         observation.id,
@@ -1155,10 +1170,9 @@ export class ThreadDb {
   listWidgetChats(): WidgetChatRow[] {
     const rows = this.db.prepare(
       `SELECT t.id, COALESCE(t.owner_title, detail.topic, t.raw_topic, '') AS title,
-              detail.status_summary AS statusSummary,
-              ${OWNER_VISIBLE_THREAD_STATE_SQL} AS state,
-              COALESCE(t.last_message_at > COALESCE(t.seen_through_message_at, ''), 0) AS unread,
-              t.created_at AS createdAt, t.last_message_at AS lastMessageAt
+              t.last_reply_text AS preview, detail.state AS state,
+              COALESCE(t.last_reply_at > COALESCE(t.seen_through_reply_at, ''), 0) AS unread,
+              t.created_at AS createdAt, t.last_message_at AS lastMessageAt, t.last_reply_at AS lastReplyAt
        FROM threads t JOIN thread_details detail ON detail.thread_id = t.id
         AND detail.version = (SELECT MAX(version) FROM thread_details WHERE thread_id = t.id)
        WHERE t.surface = 'widget'
@@ -1166,20 +1180,22 @@ export class ThreadDb {
     ).all() as unknown as Array<Omit<WidgetChatRow, "attention" | "done" | "unread"> & { state: ThreadState; unread: number }>;
     return rows.map(({ state, unread, ...row }) => ({
       ...row,
-      attention: state === "done" ? "idle" : state,
+      attention: state === "needs-you" ? "needs-you" : "idle",
       done: state === "done",
       unread: Boolean(unread),
     }));
   }
 
-  /** Move a widget chat's seen watermark forward to `through`, capped at its latest message so a
-   * reply that lands later still reads unread. False when no such widget chat. */
-  markChatSeen(chatId: string, through: string): boolean {
-    return Number(this.db.prepare(
-      `UPDATE threads SET seen_through_message_at =
-         MAX(COALESCE(seen_through_message_at, ''), MIN(?, COALESCE(last_message_at, '')))
-       WHERE id = ? AND surface = 'widget'`,
-    ).run(through, chatId).changes) > 0;
+  /** Move a widget chat's seen watermark forward to `through`, a canonical UTC instant, capped at
+   * its latest reply so a reply that lands later still reads unread. */
+  markChatSeen(chatId: string, through: string): ChatSeenOutcome {
+    const target = `MIN(?, COALESCE(last_reply_at, ''))`;
+    const advanced = Number(this.db.prepare(
+      `UPDATE threads SET seen_through_reply_at = ${target}
+       WHERE id = ? AND surface = 'widget' AND ${target} > COALESCE(seen_through_reply_at, '')`,
+    ).run(through, chatId, through).changes) > 0;
+    if (advanced) return "advanced";
+    return this.db.prepare("SELECT 1 FROM threads WHERE id = ? AND surface = 'widget'").get(chatId) ? "unchanged" : "missing";
   }
 
   /** Live runs started by an outside caller whose child session has no indexed thread yet. The
