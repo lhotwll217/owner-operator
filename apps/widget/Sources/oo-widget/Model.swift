@@ -346,8 +346,8 @@ enum ChatTurnEvent: Decodable, Equatable {
 enum TurnPhase: Equatable {
     /// Posted, not yet acknowledged.
     case sending
-    /// The POST was not acknowledged. A retry resends the same send id.
-    case unsent
+    /// The POST did not return a turn acknowledgement. Retry keeps its send id.
+    case unsent(error: String? = nil)
     case running
     case ended(TurnEnd, error: String?)
 }
@@ -420,7 +420,10 @@ struct ChatTranscript: Decodable {
                             startedAt: previous?.startedAt)
         }
         let savedIds = Set(saved.map(\.id))
-        return saved + local.filter { $0.phase == .unsent && !savedIds.contains($0.id) }
+        return saved + local.filter { turn in
+            guard case .unsent = turn.phase else { return false }
+            return !savedIds.contains(turn.id)
+        }
     }
 }
 

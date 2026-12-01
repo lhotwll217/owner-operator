@@ -71,10 +71,11 @@ The Drawer, opened from the chat's list button, holds every widget chat from `GE
 you, then Working by creation, then Today and Earlier by latest message. Done chats stay listed
 with a Done mark, a filled circle. Hovering or tabbing to an eligible chat reveals its Mark done
 button. Bold titles are replies the owner has not viewed. The widget posts the seen watermark to
-`POST /chats/:id/seen` when the end of that reply is visible in the open thread. The bar's bubble
-counts chats that need the owner or have an unread reply, with no badge at zero. The list button
-shows a dot when another chat needs attention. Widget chats stay out of the session list, its
-counts, and its ticker.
+`POST /chats/:id/seen` when the end of that reply is visible in the open thread. The widget keeps
+that timestamp after the panel closes and retries the write on a history refresh if needed. The
+bar's bubble counts chats that need the owner or have an unread reply, with no badge at zero. The
+list button shows a dot when another chat needs attention. Widget chats stay out of the session
+list, its counts, and its ticker.
 
 The thread scrolls by the
 [Message Scroller](https://ui.shadcn.com/docs/components/base/message-scroller) rules. A sent
@@ -85,10 +86,11 @@ rules read scroll phase and geometry, which is why the widget needs macOS 15.
 
 A turn reads Sending until the daemon acknowledges it, then Working with its elapsed time. Stop
 waits for that acknowledgement if it has none yet. A stopped, failed, or cut-off turn offers
-Retry, which asks the question again as a new turn; a send that never reached the daemon is
-resent under its own send id, even after reopening the chat. A saved chat whose transcript cannot
-load shows its status and retries while it stays selected. When the Gateway drops, a yellow banner shows, the thread dims, a
-running turn reads Still running on Owner Operator, and Send and Stop wait. The widget reattaches
+Retry, which asks the question again as a new turn. A send without an acknowledgement, including
+a rejection while another turn is running, keeps its question and send id for Retry after reopening.
+A saved chat whose transcript cannot load shows its status and retries while it stays selected.
+When the Gateway drops, a yellow banner shows, the thread dims, a running turn reads Still
+running on Owner Operator, and Send and Stop wait. The widget reattaches
 to the turn's events after the last one it received. A daemon restart ends a running turn
 `interrupted`, so after a restart the turn offers Retry rather than completing.
 

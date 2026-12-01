@@ -15,8 +15,9 @@ private actor StubChatGateway {
     private(set) var posts: [(path: String, body: [String: Any])] = []
     private(set) var streamAfters: [Int] = []
     var setupRequired = false
-    var sendStatus = 202
+    var busyTurnId: String?
     var sendUnreachable = false
+    var seenFailures = 0
     /// Each stream request plays the next script; a script ending without `end` drops the stream.
     var scripts: [[(Int, ChatTurnEvent)]] = []
 
@@ -31,15 +32,22 @@ private actor StubChatGateway {
         }
     }
 
-    func post(_ path: String, _ body: Data) {
+    func post(_ path: String, _ body: Data) throws {
         posts.append((path, (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]))
+        if path.hasSuffix("/seen"), seenFailures > 0 {
+            seenFailures -= 1
+            throw URLError(.badServerResponse)
+        }
     }
 
     func exchange(_ path: String, _ body: Data) throws -> (status: Int, body: Data) {
         if path.hasSuffix("/stop") { posts.append((path, [:])); return (200, Data(#"{"ok":true}"#.utf8)) }
         if sendUnreachable { throw URLError(.cannotConnectToHost) }
         sends.append((try JSONSerialization.jsonObject(with: body) as? [String: String]) ?? [:])
-        return (sendStatus, Data(#"{"chatId":"c1","turnId":"t1"}"#.utf8))
+        if let busyTurnId {
+            return (409, Data(#"{"chatId":"c9","turnId":"\#(busyTurnId)","error":"chat c9 already has a running turn"}"#.utf8))
+        }
+        return (202, Data(#"{"chatId":"c1","turnId":"t1"}"#.utf8))
     }
 
     func nextScript(after: Int) -> [(Int, ChatTurnEvent)] {
@@ -52,6 +60,8 @@ private actor StubChatGateway {
     func set(transcript: String) { self.transcript = Data(transcript.utf8) }
     func set(scripts: [[(Int, ChatTurnEvent)]]) { self.scripts = scripts }
     func set(sendUnreachable: Bool) { self.sendUnreachable = sendUnreachable }
+    func set(busyTurnId: String?) { self.busyTurnId = busyTurnId }
+    func failNextSeenWrite() { seenFailures += 1 }
 }
 
 @Suite("widget chats")
@@ -60,7 +70,7 @@ struct ChatTests {
         DaemonClient(
             discover: { DaemonClient.Discovery(port: 1, authToken: "t") },
             fetchData: { path, _ in try await stub.fetch(path) },
-            postData: { path, body, _ in await stub.post(path, body) },
+            postData: { path, body, _ in try await stub.post(path, body) },
             exchange: { path, body, _ in try await stub.exchange(path, body) },
             turnEvents: { _, after, _ in
                 AsyncThrowingStream { continuation in
@@ -73,8 +83,11 @@ struct ChatTests {
         )
     }
 
-    @MainActor fileprivate func until(_ condition: () -> Bool) async {
-        for _ in 0..<300 where !condition() { try? await Task.sleep(nanoseconds: 10_000_000) }
+    @MainActor fileprivate func until(_ condition: () async -> Bool) async {
+        for _ in 0..<300 {
+            if await condition() { return }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     private func iso(_ offset: TimeInterval, from now: Date = Date()) -> String { isoString(now.addingTimeInterval(offset)) }
@@ -265,8 +278,8 @@ struct ChatTests {
         let chat = client.newChat()
         client.drafts[chat] = "Why did the nightly schedule fail?"
         client.sendDraft(chat)
-        await until { client.chatTurns[chat]?.first?.phase == .unsent }
-        #expect(client.chatTurns[chat]?.first?.phase == .unsent)
+        await until { client.chatTurns[chat]?.first?.phase == .unsent() }
+        #expect(client.chatTurns[chat]?.first?.phase == .unsent())
         await stub.set(sendUnreachable: false)
         await stub.set(scripts: [[(1, .end(.error, text: "", error: "model timed out"))]])
         let first = try #require(client.chatTurns[chat]?.first)
@@ -296,7 +309,7 @@ struct ChatTests {
         await stub.set(sendUnreachable: true)
         client.drafts["c9"] = "Follow-up"
         client.sendDraft("c9")
-        await until { client.chatTurns["c9"]?.last?.phase == .unsent }
+        await until { client.chatTurns["c9"]?.last?.phase == .unsent() }
         let pending = try #require(client.chatTurns["c9"]?.last)
         let sendId = try #require(pending.sendId)
 
@@ -315,7 +328,7 @@ struct ChatTests {
         await stub.set(sendUnreachable: true)
         client.drafts["c9"] = "Lost acknowledgement"
         client.sendDraft("c9")
-        await until { client.chatTurns["c9"]?.last?.phase == .unsent }
+        await until { client.chatTurns["c9"]?.last?.phase == .unsent() }
         let lost = try #require(client.chatTurns["c9"]?.last)
         let lostId = try #require(lost.sendId)
         await stub.set(transcript: """
@@ -342,6 +355,48 @@ struct ChatTests {
         #expect(client.chatTurns[chat]?.first?.phase == .ended(.stopped, error: nil))
     }
 
+    @Test @MainActor func aBusyFollowUpSurvivesReopeningAndRetriesWithItsOriginalSendId() async throws {
+        let stub = StubChatGateway()
+        let original = #"{"turnId":"t0","question":"First question","answer":"First answer","state":"completed"}"#
+        await stub.set(transcript: """
+        {"chatId":"c9","activeTurnId":null,"turns":[\(original)]}
+        """)
+        let client = client(stub)
+        await client.refresh()
+        await client.openChat("c9")
+
+        await stub.set(busyTurnId: "other")
+        client.drafts["c9"] = "Follow-up"
+        client.sendDraft("c9")
+        await until { client.canSend(in: "c9") }
+        let rejected = try #require(client.chatTurns["c9"]?.last)
+        let sendId = try #require(rejected.sendId)
+        #expect(rejected.turnId == nil)
+
+        await stub.set(transcript: """
+        {"chatId":"c9","activeTurnId":"other","turns":[\(original),
+          {"turnId":"other","question":"Other client's question","answer":"","state":"running"}]}
+        """)
+        await stub.set(scripts: [[], [(1, .end(.completed, text: "Other client's answer", error: nil))]])
+        await client.openChat("c9")
+        #expect(client.chatTurns["c9"]?.map(\.question) == ["First question", "Other client's question", "Follow-up"])
+        #expect(client.chatTurns["c9"]?.last == rejected)
+        #expect(!client.canSend(in: "c9"))
+        await until { client.canSend(in: "c9") }
+        #expect(client.chatTurns["c9"]?.first { $0.turnId == "other" }?.reply == "Other client's answer")
+
+        await stub.set(busyTurnId: nil)
+        await stub.set(scripts: [[(1, .end(.completed, text: "Follow-up answer", error: nil))]])
+        client.retry("c9", turn: rejected.id)
+        await until { client.chatTurns["c9"]?.last?.reply == "Follow-up answer" }
+        #expect(client.chatTurns["c9"]?.count == 3)
+        #expect(client.chatTurns["c9"]?.last?.id == rejected.id)
+        #expect(await stub.sends == [
+            ["prompt": "Follow-up", "sendId": sendId],
+            ["prompt": "Follow-up", "sendId": sendId],
+        ])
+    }
+
     @Test @MainActor func openingAChatReattachesToItsRunningTurn() async throws {
         let stub = StubChatGateway()
         await stub.set(transcript: #"{"chatId":"c9","activeTurnId":"t1","turns":[{"turnId":"t1","question":"Draft the release notes","answer":"","state":"running"}]}"#)
@@ -359,8 +414,6 @@ struct ChatTests {
         await client.refresh()
         #expect(client.chatAttentionCount() == 1)
         #expect(client.chatAttentionCount(except: "c1") == 0)
-        client.markChatSeen("c1", through: "2026-12-01T10:01:00.000Z")
-        #expect(client.chatRow("c1")?.unread == true)
         client.markChatSeen("c1", through: "2026-12-01T10:02:00.000Z")
         client.markChatDone("c1")
         #expect(client.chatRow("c1")?.done == true, "Done shows before the daemon confirms it")
@@ -373,6 +426,32 @@ struct ChatTests {
         #expect(posts.filter { $0.path == "/chats/c1/seen" }.count == 1)
         #expect(posts.contains { $0.path == "/chats/c1/seen" && $0.body["through"] as? String == "2026-12-01T10:02:00.000Z" })
         #expect(posts.contains { $0.path == "/done" && ($0.body["ids"] as? [String]) == ["c1"] })
+    }
+
+    @Test(arguments: [false, true])
+    @MainActor func aFailedSeenWriteRetriesOnlyThroughTheReplyThatWasVisible(newerReplyIndexed: Bool) async throws {
+        let stub = StubChatGateway()
+        let visible = "2026-12-01T10:02:00.000Z"
+        let newer = "2026-12-01T10:03:00.000Z"
+        let unread = #"[{"id":"c1","unread":true,"lastReplyAt":"\#(visible)"}]"#
+        await stub.set(chats: unread)
+        await stub.failNextSeenWrite()
+        let client = client(stub)
+        await client.refresh()
+        client.markChatSeen("c1", through: visible)
+        await until { await stub.posts.count == 1 }
+        #expect(client.chatAttentionCount() == 1)
+
+        if newerReplyIndexed {
+            await stub.set(chats: unread.replacingOccurrences(of: visible, with: newer))
+        }
+        for _ in 0..<3 {
+            await client.refresh()
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(await stub.posts.map { $0.body["through"] as? String } == [visible, visible])
+        #expect(client.chatRow("c1")?.lastReplyAt == (newerReplyIndexed ? newer : visible))
+        #expect(client.chatAttentionCount() == (newerReplyIndexed ? 1 : 0))
     }
 
     @Test @MainActor func theBubbleCountsEachChatNeedingAttentionOnce() async {
@@ -450,6 +529,29 @@ struct NativeChatTests {
         panel.click(x: 220, y: 78)
         await ChatTests().until { client.chatRow(chat)?.unread == false }
         #expect(await stub.posts.map(\.path) == ["/chats/\(chat)/seen"])
+    }
+
+    @Test func readingAReplyBeforeItIsIndexedClearsItsBadgeAfterThePanelCloses() async throws {
+        let stub = StubChatGateway()
+        await stub.set(scripts: [[(1, .end(.completed, text: "A short answer.", error: nil, replyAt: replyAt))]])
+        let client = ChatTests().client(stub)
+        await client.refresh()
+        let chat = client.newChat()
+        let panel = NativeChatWindow(ChatPanel(chatId: .constant(chat)).environmentObject(client))
+        client.drafts[chat] = "A quick question"
+        client.sendDraft(chat)
+        await ChatTests().until { client.chatTurns[chat]?.last?.replyAt == replyAt }
+        try await Task.sleep(for: .milliseconds(250))
+        panel.close()
+        panel.contentView = nil
+        #expect(await stub.posts.isEmpty)
+
+        await stub.set(chats: unread.replacingOccurrences(of: "c9", with: chat))
+        await client.refresh()
+        await ChatTests().until { client.chatRow(chat)?.unread == false }
+        #expect(await stub.posts.map(\.path) == ["/chats/\(chat)/seen"])
+        #expect(await stub.posts.first?.body["through"] as? String == replyAt)
+        #expect(client.chatAttentionCount() == 0)
     }
 
     @Test func shiftReturnInsertsANewlineAndPlainReturnSendsBothLines() async throws {

@@ -266,14 +266,11 @@ struct TurnView: View {
     @EnvironmentObject var client: DaemonClient
     let chatId: String
     let turn: ChatTurn
-    /// Retry is offered only while the chat is idle and connected.
     let canMarkSeen: Bool
     @State private var visibleReplyAt: String?
 
-    private var visibleUnreadReply: String? {
-        guard canMarkSeen, client.online, let replyAt = turn.replyAt, replyAt == visibleReplyAt,
-              let row = client.chatRow(chatId),
-              row.unread, row.lastReplyAt == replyAt else { return nil }
+    private var visibleReply: String? {
+        guard canMarkSeen, let replyAt = turn.replyAt, replyAt == visibleReplyAt else { return nil }
         return replyAt
     }
 
@@ -310,7 +307,7 @@ struct TurnView: View {
             }
             outcome
         }
-        .onChange(of: visibleUnreadReply, initial: true) { _, through in
+        .onChange(of: visibleReply, initial: true) { _, through in
             if let through { client.markChatSeen(chatId, through: through) }
         }
     }
@@ -325,8 +322,8 @@ struct TurnView: View {
             } else {
                 StatusLine(dot: ChatPalette.tertiary, text: "Still running on Owner Operator")
             }
-        case .unsent:
-            failure("Couldn't reach Owner Operator.", color: ChatPalette.yellow)
+        case .unsent(let error):
+            failure(error.map { "Couldn't send. \(briefError($0))." } ?? "Couldn't reach Owner Operator.", color: ChatPalette.yellow)
         case .ended(.completed, _):
             EmptyView()
         case .ended(.stopped, _):

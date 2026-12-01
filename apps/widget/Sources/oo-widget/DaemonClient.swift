@@ -167,6 +167,7 @@ final class DaemonClient: ObservableObject {
             if let chats = try? decode([ChatRow].self, from: await fetchData("/chats", discovery)) {
                 serverChats = chats
                 rebuildChats()
+                for id in pendingSeen.keys { flushSeen(id) }
             }
         } catch {
             clearDisconnectedState()
@@ -199,11 +200,8 @@ final class DaemonClient: ObservableObject {
     private var chatTitles: [String: String] = [:]
     private var pendingDone: Set<String> = []
     private var seenThrough: [String: String] = [:]
-    private struct SeenReply: Hashable {
-        let chatId: String
-        let timestamp: String
-    }
-    private var seenInFlight: Set<SeenReply> = []
+    private var pendingSeen: [String: String] = [:]
+    private var seenInFlight: Set<String> = []
     private var reopened: Set<String> = []
     private var stopRequested: Set<String> = []
     private var followers: [String: Task<Void, Never>] = [:]
@@ -269,7 +267,7 @@ final class DaemonClient: ObservableObject {
     /// so the daemon runs it at most once.
     func retry(_ chatId: String, turn localId: String) {
         guard canSend(in: chatId), let turn = chatTurns[chatId]?.first(where: { $0.id == localId }) else { return }
-        if turn.phase == .unsent, let sendId = turn.sendId {
+        if case .unsent = turn.phase, let sendId = turn.sendId {
             updateTurn(chatId, localId) { $0.phase = .sending }
             Task { await post(chatId, localId: localId, question: turn.question, sendId: sendId) }
         } else {
@@ -287,18 +285,23 @@ final class DaemonClient: ObservableObject {
     }
 
     private func post(_ chatId: String, localId: String, question: String, sendId: String) async {
-        struct Ack: Decodable { let turnId: String? }
+        struct SendResponse: Decodable {
+            let turnId: String?
+            let error: String?
+        }
         guard let discovery = discover(),
               let body = try? JSONSerialization.data(withJSONObject: ["prompt": question, "sendId": sendId]) else {
-            updateTurn(chatId, localId) { $0.phase = .unsent }
+            updateTurn(chatId, localId) { $0.phase = .unsent() }
             return
         }
         do {
             let (status, data) = try await exchange("/chats/\(chatId)/turns", body, discovery)
-            let turnId = (try? decode(Ack.self, from: data))?.turnId
-            guard status == 202 || status == 200, let turnId else {
-                let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-                updateTurn(chatId, localId) { $0.phase = .ended(.error, error: message ?? "the daemon answered \(status)") }
+            let response = try? decode(SendResponse.self, from: data)
+            guard status == 202 || status == 200, let turnId = response?.turnId else {
+                let message = status == 409 && response?.turnId != nil
+                    ? "Another turn is already running"
+                    : response?.error ?? "Owner Operator returned HTTP \(status)"
+                updateTurn(chatId, localId) { $0.phase = .unsent(error: message) }
                 return
             }
             updateTurn(chatId, localId) {
@@ -308,7 +311,7 @@ final class DaemonClient: ObservableObject {
             if stopRequested.remove(localId) != nil { stop(chatId) }
             follow(chat: chatId, turn: localId, turnId: turnId)
         } catch {
-            updateTurn(chatId, localId) { $0.phase = .unsent }
+            updateTurn(chatId, localId) { $0.phase = .unsent() }
         }
     }
 
@@ -379,21 +382,33 @@ final class DaemonClient: ObservableObject {
         }
     }
 
-    /// Advance only through the reply the view reported visible.
+    /// Keep the latest visible reply even if the view closes before history catches up.
     func markChatSeen(_ id: String, through: String) {
-        let reply = SeenReply(chatId: id, timestamp: through)
-        guard online, !setupRequired, let row = chatRow(id), row.unread, row.lastReplyAt == through,
-              seenInFlight.insert(reply).inserted else { return }
+        guard through > (seenThrough[id] ?? "") else { return }
+        pendingSeen[id] = max(pendingSeen[id] ?? through, through)
+        flushSeen(id)
+    }
+
+    private func flushSeen(_ id: String) {
+        // The Gateway caps the watermark at its indexed reply. Wait until it can record this one.
+        guard online, !setupRequired, !seenInFlight.contains(id), let through = pendingSeen[id],
+              let row = chatRow(id), let indexedReply = row.lastReplyAt, indexedReply >= through else { return }
+        guard row.unread else {
+            pendingSeen.removeValue(forKey: id)
+            return
+        }
+        guard let discovery = discover(),
+              let body = try? JSONSerialization.data(withJSONObject: ["through": through]) else { return }
+        seenInFlight.insert(id)
         Task {
-            defer { seenInFlight.remove(reply) }
-            guard let discovery = discover(), let body = try? JSONSerialization.data(withJSONObject: ["through": through]) else { return }
-            do {
-                try await postData("/chats/\(id)/seen", body, discovery)
-                seenThrough[id] = max(seenThrough[id] ?? through, through)
-                rebuildChats()
-            } catch {
-                // A failed write leaves the reply unread.
-            }
+            let written = (try? await postData("/chats/\(id)/seen", body, discovery)) != nil
+            seenInFlight.remove(id)
+            // A failed write stays pending for the next history refresh.
+            guard written else { return }
+            seenThrough[id] = through
+            if pendingSeen[id] == through { pendingSeen.removeValue(forKey: id) }
+            rebuildChats()
+            flushSeen(id)
         }
     }
 
