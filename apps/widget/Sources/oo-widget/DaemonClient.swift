@@ -44,6 +44,8 @@ final class DaemonClient: ObservableObject {
     @Published var setupRequired = false
     @Published var port = defaultPort
     @Published var ask: Ask?
+    /// The composer's unsent text. It lives here, not in the view, so hiding the panel keeps it.
+    @Published var askDraft = ""
 
     nonisolated static let defaultPort = 47711
 
@@ -256,24 +258,24 @@ final class DaemonClient: ObservableObject {
         }
     }
 
-    /// Ask the Operator one question; it replaces the last ask. Only its final answer comes back.
-    func send(_ prompt: String) {
-        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Ask the Operator the composer's question; it replaces the last ask. Only its final answer
+    /// comes back. A blank draft, or one sent while an ask runs, stays in the composer.
+    func sendDraft() {
+        let text = askDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, ask?.isPending != true else { return }
+        askDraft = ""
         let current = Ask(prompt: text, sent: Date())
         ask = current
         askTask = Task { await answer(current) }
     }
 
-    /// Hanging up ends the Operator's turn on the daemon too. Returns the stopped question, so the
-    /// owner can edit and resend it.
-    @discardableResult
-    func stopAsk() -> String? {
-        let prompt = ask?.prompt
+    /// Hanging up ends the Operator's turn on the daemon too. The stopped question returns to an
+    /// empty composer for editing; text the owner typed meanwhile stays.
+    func stopAsk() {
+        if let prompt = ask?.prompt, askDraft.isEmpty { askDraft = prompt }
         askTask?.cancel()
         askTask = nil
         ask = nil
-        return prompt
     }
 
     private func answer(_ current: Ask) async {

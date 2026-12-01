@@ -1,8 +1,9 @@
 // Live proof of the panel's one-off ask against a running daemon: click the bar's ask button,
 // type a question, press Return, and capture the panel while the Operator works and once it has
-// answered. Then send a second question and click the stop button. The question returns to the
-// composer, and the daemon's transcript for that ask should end aborted. Build with the widget's sources minus main.swift, then run with
-// OO_HOME pointing at the daemon to ask:
+// answered. The first question is typed, then the panel is collapsed and reopened before it is
+// sent. Then send a second question and click the stop button. The question returns to the
+// composer, and the daemon's transcript for that ask should end aborted. Build with the widget's
+// sources minus main.swift, then run with OO_HOME pointing at the daemon to ask:
 //   ask-proof "<question>" <screenshot prefix> "<question to stop>"
 
 import AppKit
@@ -41,8 +42,18 @@ struct AskProof {
         window.setContentSize(host.fittingSize)
         settle(0.3)
         try capture("-empty")
-        guard let field = window.firstResponder as? NSTextView else { fatalError("the ask opens with the composer focused") }
-        field.insertText(arguments[1], replacementRange: NSRange(location: NSNotFound, length: 0))
+        guard let draftField = window.firstResponder as? NSTextView else { fatalError("the ask opens with the composer focused") }
+        draftField.insertText(arguments[1], replacementRange: NSRange(location: NSNotFound, length: 0))
+        for _ in 0..<2 {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 388, y: host.bounds.height - 22), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+            }
+            settle(0.5)
+            window.setContentSize(host.fittingSize)
+            settle(0.3)
+        }
+        guard let field = window.firstResponder as? NSTextView else { fatalError("the reopened ask focuses the composer") }
+        precondition(field.string == arguments[1], "collapsing and reopening the panel keeps the unsent question")
         field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         settle(0.5)
         precondition(client.ask?.prompt == arguments[1] && client.ask?.isPending == true, "Return sends the question and the panel shows it working")

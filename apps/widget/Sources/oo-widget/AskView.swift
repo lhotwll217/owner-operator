@@ -7,11 +7,10 @@ import SwiftUI
 struct AskView: View {
     @EnvironmentObject var client: DaemonClient
     @EnvironmentObject var panelScreen: PanelScreen
-    @State private var draft = ""
     @FocusState private var focused: Bool
 
     private var pending: Bool { client.ask?.isPending == true }
-    private var canSend: Bool { !pending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var canSend: Bool { !pending && !client.askDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -31,7 +30,7 @@ struct AskView: View {
     /// Option-Return breaks the line.
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField("Ask Owner Operator", text: $draft, axis: .vertical)
+            TextField("Ask Owner Operator", text: $client.askDraft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .lineLimit(1...6)
@@ -39,9 +38,7 @@ struct AskView: View {
                 .onSubmit(send)
                 .padding(.vertical, 4)
             if pending {
-                IconButton(systemName: "stop.fill", help: "Stop the Operator") {
-                    if let prompt = client.stopAsk() { draft = prompt }
-                }
+                IconButton(systemName: "stop.fill", help: "Stop the Operator") { client.stopAsk() }
             } else {
                 IconButton(systemName: "arrow.up", help: "Send", action: send)
                     .disabled(!canSend)
@@ -52,9 +49,7 @@ struct AskView: View {
     }
 
     private func send() {
-        guard canSend else { return }
-        client.send(draft)
-        draft = ""
+        client.sendDraft()
     }
 }
 

@@ -40,6 +40,11 @@ struct AskTests {
         )
     }
 
+    private func ask(_ client: DaemonClient, _ text: String) {
+        client.askDraft = text
+        client.sendDraft()
+    }
+
     private func settled(_ client: DaemonClient) async {
         for _ in 0..<200 where client.ask?.isPending == true { try? await Task.sleep(nanoseconds: 5_000_000) }
     }
@@ -47,8 +52,9 @@ struct AskTests {
     @Test func anAskShowsOnlyTheFinalAnswer() async {
         let stub = StubOperator()
         let client = client(stub)
-        client.send("  what needs me?\n")
+        ask(client, "  what needs me?\n")
         #expect(client.ask?.prompt == "what needs me?")
+        #expect(client.askDraft.isEmpty, "a sent question leaves the composer")
         #expect(client.ask?.reply == .pending, "the question shows at once, working")
         await settled(client)
         #expect(client.ask?.reply == .answered("answer to what needs me?"))
@@ -58,7 +64,7 @@ struct AskTests {
     @Test func aBlankAskSendsNothing() async {
         let stub = StubOperator()
         let client = client(stub)
-        client.send(" \n ")
+        ask(client, " \n ")
         #expect(client.ask == nil)
         #expect(await stub.prompts.isEmpty)
     }
@@ -72,12 +78,12 @@ struct AskTests {
             ("empty", "The Operator ended without an answer"),
             ("slow", "The Operator ran a full day without answering"),
         ] {
-            client.send(prompt)
+            ask(client, prompt)
             await settled(client)
             #expect(client.ask?.reply == .failed(reason), "\(prompt) reports \(reason)")
         }
         let offline = self.client(stub, online: false)
-        offline.send("anything")
+        ask(offline, "anything")
         await settled(offline)
         #expect(offline.ask?.reply == .failed("Daemon offline"))
     }
@@ -85,16 +91,28 @@ struct AskTests {
     @Test func oneAskAtATimeAndStopClearsIt() async throws {
         let stub = StubOperator()
         let client = client(stub)
-        client.send("hold")
+        ask(client, "hold")
         for _ in 0..<200 where !(await stub.isHolding()) { try await Task.sleep(nanoseconds: 5_000_000) }
-        client.send("second")
+        ask(client, "second")
         #expect(client.ask?.prompt == "hold", "a second ask waits for the first")
-        #expect(client.stopAsk() == "hold", "stop hands the question back for editing")
+        #expect(client.askDraft == "second", "a question typed while one runs stays in the composer")
+        client.stopAsk()
+        #expect(client.askDraft == "second", "stop keeps what the owner typed meanwhile")
         #expect(client.ask == nil, "stop clears the exchange")
         await stub.release("late answer")
         try await Task.sleep(nanoseconds: 50_000_000)
         #expect(client.ask == nil, "a stopped ask's late answer never shows")
         #expect(await stub.prompts == ["hold"])
+    }
+
+    @Test func stopHandsTheQuestionBackToAnEmptyComposer() async throws {
+        let stub = StubOperator()
+        let client = client(stub)
+        ask(client, "hold")
+        for _ in 0..<200 where !(await stub.isHolding()) { try await Task.sleep(nanoseconds: 5_000_000) }
+        client.stopAsk()
+        #expect(client.askDraft == "hold", "stop puts the question back for editing")
+        await stub.release("late answer")
     }
 
     @Test func markdownKeepsInlineStyleAndLineBreaks() {
