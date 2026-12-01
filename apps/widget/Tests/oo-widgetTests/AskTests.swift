@@ -14,6 +14,7 @@ private actor StubOperator {
         switch prompt {
         case "fail": throw DaemonClient.AskFailure(message: "model turn stopped with an error")
         case "drop": throw URLError(.networkConnectionLost)
+        case "slow": throw URLError(.timedOut)
         case "empty": return ""
         case "hold": return try await withCheckedThrowingContinuation { held = $0 }
         default: return "answer to \(prompt)"
@@ -69,6 +70,7 @@ struct AskTests {
             ("fail", "model turn stopped with an error"),
             ("drop", "Lost the daemon before it answered"),
             ("empty", "The Operator ended without an answer"),
+            ("slow", "The Operator ran a full day without answering"),
         ] {
             client.send(prompt)
             await settled(client)

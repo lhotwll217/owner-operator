@@ -280,6 +280,8 @@ final class DaemonClient: ObservableObject {
                 reply = text.isEmpty ? .failed("The Operator ended without an answer") : .answered(text)
             } catch let failure as AskFailure {
                 reply = .failed(failure.message)
+            } catch URLError.timedOut {
+                reply = .failed("The Operator ran a full day without answering")
             } catch {
                 reply = .failed("Lost the daemon before it answered")
             }
@@ -301,8 +303,9 @@ final class DaemonClient: ObservableObject {
         let url = URL(string: "http://127.0.0.1:\(discovery.port)/ask")!
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        // No byte arrives until the turn ends, and a turn that searches transcripts runs for minutes.
-        req.timeoutInterval = 900
+        // No byte arrives until the turn ends, and owner turns past 15 minutes are common, so the
+        // wait matches the longest run the daemon allows (`oo runs delegate --timeout`); Stop ends it sooner.
+        req.timeoutInterval = 86_400
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(discovery.authToken)", forHTTPHeaderField: "Authorization")
         req.httpBody = try JSONSerialization.data(withJSONObject: ["prompt": prompt])
