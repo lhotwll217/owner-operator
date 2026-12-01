@@ -38,8 +38,8 @@ so a snoozed row is never counted, ticked, or listed as needing the owner. A tim
 nothing: the widget's 5-second poll shows it. Done, snooze, and wake hide the row while the
 request runs, then the refetch places it.
 
-The widget is a pure Gateway client. It renders `/session-state` and never spawns
-a process or reads the `agent_runs` ledger directly.
+The widget is a pure Gateway client. It renders `/session-state`, the chat history at `/chats`,
+and the chat turns below, and never spawns a process or reads the `agent_runs` ledger directly.
 
 SSE frames remain invalidations rather than state. An agent-run invalidation refetches the complete
 session projection with an in-flight/dirty rule, and each replacement SSE connection refetches
@@ -56,6 +56,37 @@ guarantee; the complete boundary is in
 Owner-origin Owner Operator conversations are ordinary root rows in `/session-state`; the widget
 renders them in the same sections as coding-agent roots. Conversations that began in the widget
 are left out of that read ([thread surface](sessions.md)).
+
+## The Drawer chat
+
+The bar's bubble opens a chat with the Operator in a 440 × 760 panel, shorter on a short screen so
+the composer stays in view ([`ChatView.swift`](../apps/widget/Sources/oo-widget/ChatView.swift)).
+The bubble starts a new chat, reusing an empty one, and a chat's unsent draft survives hiding the
+panel. The chevron collapses whatever is open and always reopens to the session list, so a chat
+opens only from the bubble or the Drawer. The chat answers in plain text; tool and skill activity
+stays out of it.
+
+The Drawer, opened from the chat's list button, holds every widget chat from `GET /chats`: Needs
+you, then Working by creation, then Today and Earlier by latest message. Done chats stay listed
+with a Done mark, a filled circle; hovering another chat shows its Mark done button. Bold titles
+are replies the owner has not viewed. Viewing a chat posts its latest reply to
+`POST /chats/:id/seen`. A chat that needs the owner, or holds an unread reply, puts a dot on the
+bubble and on the list button; it never reaches the session list, its counts, or its ticker.
+
+The thread scrolls by the
+[Message Scroller](https://ui.shadcn.com/docs/components/base/message-scroller) rules. A sent
+message settles near the top with a sliver of the previous turn above it, and the reply streams
+into the room below. The view follows the reply only while the owner is at the live edge;
+scrolling away or dragging to select releases it, and Jump to latest returns to the edge. These
+rules read scroll phase and geometry, which is why the widget needs macOS 15.
+
+A turn reads Sending until the daemon acknowledges it, then Working with its elapsed time. Stop
+waits for that acknowledgement if it has none yet. A stopped, failed, or cut-off turn offers
+Retry, which asks the question again as a new turn; a send that never reached the daemon is
+resent under its own send id. When the Gateway drops, a yellow banner shows, the thread dims, a
+running turn reads Still running on Owner Operator, and Send and Stop wait. The widget reattaches
+to the turn's events after the last one it received. A daemon restart ends a running turn
+`interrupted`, so after a restart the turn offers Retry rather than completing.
 
 ## Chat turns
 
