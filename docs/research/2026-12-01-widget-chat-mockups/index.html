@@ -287,7 +287,7 @@ const VARIANTS = {
 const SHARED_NOTES = `
   <h3>Same in every variant</h3>
   <ul>
-    <li>A fixed 440 × 760 panel whenever it is open, for the chat and the session list alike. 440pt is the widget's width today and an iPhone Pro Max's width; 760pt is about a phone's screen inside its safe areas (<a href="https://developerguidelines.com/human-interface-guidelines/version/18/layout/">HIG device sizes</a>). A shorter screen caps the height so the composer stays in view; the build would use the smaller of 760pt and the screen's visible height less a margin, as <code>UI.swift</code> already caps the list.</li>
+    <li>A fixed 440 × 760 panel whenever it is open, for the chat and the session list alike. 440pt is the widget's width today and an iPhone Pro Max's width; 760pt is about a phone's screen inside its safe areas (<a href="https://developerguidelines.com/human-interface-guidelines/version/18/layout/">HIG device sizes</a>). A shorter screen caps the height so the composer stays in view; the build would use the smaller of 760pt and the screen's visible height less a margin, much as <code>UI.swift</code> already caps the list at 0.7 of the visible height.</li>
     <li>The chat follows the phone layout every messaging app shares (<a href="https://www.floow.design/blog/chat-screen-design">anatomy</a>): a nav bar with the list button on the left, the title centered, and new chat on the right; messages anchored to the bottom, newest closest to the composer; a pill composer pinned to the bottom with a round send button.</li>
     <li>Your messages are right-aligned bubbles up to 80% wide; answers are plain text at full width, as in ChatGPT.</li>
     <li>The thread list is a phone list: a search field, Today and Earlier labels, rows with a title, a one-line preview, and the time, and no rules between rows.</li>
@@ -317,7 +317,7 @@ const SHARED_NOTES = `
   </ul>
   <h3>Open decisions for the owner</h3>
   <ul>
-    <li>From a chat, the chevron collapses the panel, as it does from the ask today (left open on PR #260). It could open the session list instead, since the bubble already closes the chat.</li>
+    <li>From a chat, the chevron collapses the panel, as it does from the ask today (left open on PR #260). It could open the session list instead, since the bubble already closes the chat. Phone chat apps push a conversation from its list and return to it with a back control (<a href="https://developer.apple.com/videos/play/wwdc2022/10001/">Apple, Explore navigation design for iOS</a>), which argues for returning to the list when a chat was opened from it.</li>
     <li>Read chats stay in Idle until marked Done, like any root row. They could instead leave the session list once read and live only in the thread list.</li>
     <li>An unread answer puts its chat in Needs you and the bar number. Many quick asks can then push coding sessions below the fold, since Needs you sorts by latest message. An answered chat could instead signal only through the ticker and the thread list's dot.</li>
     <li>A run delegated during an ask never reports back to it today (<code>docs/widget.md#ask</code>). A thread that persists could take that report.</li>
@@ -463,17 +463,22 @@ function land(v, t, turn) {
     turn.state = 'answered';
   }
   t.updated = Date.now();
+  t.done = false;
   const prev = variant; variant = v;
   if (!viewing(t.id)) t.unread = true;
   variant = prev;
   if (v === variant) render();
 }
+// Stop acts on whichever turn is pending: a stopped retry goes back to failed, a stopped new question goes back to the composer.
 function stop() {
-  const s = S(), t = thread(s.threadId), turn = lastTurn(t);
+  const s = S(), t = thread(s.threadId), i = t.turns.findIndex(x => x.state === 'pending'), turn = t.turns[i];
   clearTimeout(turn.timer);
-  t.turns.pop();
-  if (!(s.drafts[t.id] || '').trim()) s.drafts[t.id] = turn.q;
-  if (!t.turns.length) t.title = '';
+  if (turn.retried) turn.state = 'failed';
+  else {
+    t.turns.splice(i, 1);
+    if (!(s.drafts[t.id] || '').trim()) s.drafts[t.id] = turn.q;
+    if (!t.turns.length) t.title = '';
+  }
   render({ focus: 'composer' });
 }
 function toggleSidebar() { const s = S(); s.sidebar = !s.sidebar; render({ focus: s.sidebar ? 'search' : 'composer' }); }
