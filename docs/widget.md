@@ -63,8 +63,10 @@ The bar's bubble opens a one-off ask to the Operator in place of the session lis
 with `{ prompt }` runs one turn in a fresh Operator session inside the daemon
 (`runWidgetAsk` in [`agent.ts`](../src/agent/agent.ts)) and answers `{ text, sessionId }` with the
 turn's final assistant message only. Tool calls and interim narration stay in the transcript.
-A failed turn answers 502 with `{ error }`, and closing the request aborts the turn, so the
-panel's stop button ends it on the daemon too.
+A failed turn answers 502 with `{ error }`. Closing the request aborts the turn, so the panel's
+stop button ends it on the daemon too, even while the session is still opening. Closing the
+Gateway aborts every open ask. The ask ends with its turn, so a run the Operator delegates during
+an ask never reports back to the panel.
 
 The panel holds only the latest ask, and the next replaces it, because each session starts
 fresh and remembers no earlier ask. While the turn runs, the panel shows the working green dot

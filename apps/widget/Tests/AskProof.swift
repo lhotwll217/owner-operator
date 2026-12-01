@@ -1,8 +1,9 @@
 // Live proof of the panel's one-off ask against a running daemon: click the bar's ask button,
 // type a question, press Return, and capture the panel while the Operator works and once it has
-// answered. Build with the widget's sources minus main.swift, then run with OO_HOME pointing at
-// the daemon to ask:
-//   ask-proof "<question>" <screenshot prefix>
+// answered. Then send a second question and click the stop button; the daemon's transcript for
+// that ask should end aborted. Build with the widget's sources minus main.swift, then run with
+// OO_HOME pointing at the daemon to ask:
+//   ask-proof "<question>" <screenshot prefix> "<question to stop>"
 
 import AppKit
 import SwiftUI
@@ -11,7 +12,7 @@ import SwiftUI
 struct AskProof {
     @MainActor static func main() throws {
         let arguments = CommandLine.arguments
-        precondition(arguments.count == 3, "Pass the question and a screenshot prefix")
+        precondition(arguments.count == 4, "Pass the question, a screenshot prefix, and a question to stop")
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         let client = DaemonClient.shared
@@ -54,6 +55,20 @@ struct AskProof {
         guard case .answered(let text) = client.ask?.reply else { fatalError("no answer: \(String(describing: client.ask?.reply))") }
         print("ANSWER \(text)")
         print("PASS ask from the bar's button to the Operator's final answer, panel \(Int(host.bounds.width))×\(Int(host.bounds.height))")
+
+        field.insertText(arguments[3], replacementRange: NSRange(location: NSNotFound, length: 0))
+        field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        settle(4)
+        precondition(client.ask?.prompt == arguments[3] && client.ask?.isPending == true, "the second ask is working")
+        window.setContentSize(host.fittingSize)
+        settle(0.3)
+        try capture("-stopping")
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 414, y: 22), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+        }
+        settle(1)
+        precondition(client.ask == nil, "the stop button clears the exchange")
+        print("STOPPED at \(isoString(Date()))")
     }
 }
 
