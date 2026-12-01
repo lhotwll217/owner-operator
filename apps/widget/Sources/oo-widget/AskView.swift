@@ -39,7 +39,9 @@ struct AskView: View {
                 .onSubmit(send)
                 .padding(.vertical, 4)
             if pending {
-                IconButton(systemName: "stop.fill", help: "Stop the Operator") { client.stopAsk() }
+                IconButton(systemName: "stop.fill", help: "Stop the Operator") {
+                    if let prompt = client.stopAsk() { draft = prompt }
+                }
             } else {
                 IconButton(systemName: "arrow.up", help: "Send", action: send)
                     .disabled(!canSend)

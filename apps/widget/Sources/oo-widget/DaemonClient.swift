@@ -265,11 +265,15 @@ final class DaemonClient: ObservableObject {
         askTask = Task { await answer(current) }
     }
 
-    /// Hanging up ends the Operator's turn on the daemon too.
-    func stopAsk() {
+    /// Hanging up ends the Operator's turn on the daemon too. Returns the stopped question, so the
+    /// owner can edit and resend it.
+    @discardableResult
+    func stopAsk() -> String? {
+        let prompt = ask?.prompt
         askTask?.cancel()
         askTask = nil
         ask = nil
+        return prompt
     }
 
     private func answer(_ current: Ask) async {
@@ -304,7 +308,7 @@ final class DaemonClient: ObservableObject {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         // No byte arrives until the turn ends, and owner turns past 15 minutes are common, so the
-        // wait matches the longest run the daemon allows (`oo runs delegate --timeout`); Stop ends it sooner.
+        // wait is a day, the cap on a delegated run (`oo runs delegate --timeout`); Stop ends it sooner.
         req.timeoutInterval = 86_400
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(discovery.authToken)", forHTTPHeaderField: "Authorization")

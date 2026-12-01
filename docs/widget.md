@@ -64,10 +64,12 @@ with `{ prompt }` runs one turn in a fresh Operator session inside the daemon
 (`runWidgetAsk` in [`agent.ts`](../src/agent/agent.ts)) and answers `{ text, sessionId }` with the
 turn's final assistant message only. Tool calls and interim narration stay in the transcript.
 A failed turn answers 502 with `{ error }`. Closing the request aborts the turn, so the panel's
-stop button ends it on the daemon too. A stop at any point, even while the session is still
-opening, rejects the turn and sends no further model request. Closing the Gateway aborts every
-open ask. The widget waits up to a day for an answer, the longest run the daemon allows. The ask
-ends with its turn, so a run the Operator delegates during an ask never reports back to the panel.
+stop button ends it on the daemon too and puts the question back in the composer. A stop at any
+point, even while the session is still opening, rejects the turn and sends no further model
+request. Closing the Gateway aborts every open ask and answers 503 to an ask whose body arrives
+after the close began. The widget waits up to a day for an answer, the same cap as a delegated
+run. The daemon sets no limit of its own. The ask ends with its turn, so a run the Operator
+delegates during an ask never reports back to the panel.
 
 The panel holds only the latest ask, and the next replaces it, because each session starts
 fresh and remembers no earlier ask. While the turn runs, the panel shows the working green dot

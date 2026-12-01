@@ -1,7 +1,7 @@
 // Live proof of the panel's one-off ask against a running daemon: click the bar's ask button,
 // type a question, press Return, and capture the panel while the Operator works and once it has
-// answered. Then send a second question and click the stop button; the daemon's transcript for
-// that ask should end aborted. Build with the widget's sources minus main.swift, then run with
+// answered. Then send a second question and click the stop button. The question returns to the
+// composer, and the daemon's transcript for that ask should end aborted. Build with the widget's sources minus main.swift, then run with
 // OO_HOME pointing at the daemon to ask:
 //   ask-proof "<question>" <screenshot prefix> "<question to stop>"
 
@@ -68,6 +68,7 @@ struct AskProof {
         }
         settle(1)
         precondition(client.ask == nil, "the stop button clears the exchange")
+        precondition(field.string == arguments[3], "the stop button puts the question back in the composer")
         print("STOPPED at \(isoString(Date()))")
     }
 }

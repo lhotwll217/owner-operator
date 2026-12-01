@@ -89,7 +89,7 @@ struct AskTests {
         for _ in 0..<200 where !(await stub.isHolding()) { try await Task.sleep(nanoseconds: 5_000_000) }
         client.send("second")
         #expect(client.ask?.prompt == "hold", "a second ask waits for the first")
-        client.stopAsk()
+        #expect(client.stopAsk() == "hold", "stop hands the question back for editing")
         #expect(client.ask == nil, "stop clears the exchange")
         await stub.release("late answer")
         try await Task.sleep(nanoseconds: 50_000_000)
