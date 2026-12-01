@@ -295,7 +295,7 @@ const SHARED_NOTES = `
     <li>Hide the panel while a reply is pending and the answer lands as unread: yellow in the bar, the ticker, the list, and the session list's Needs you.</li>
     <li>Widget chats are rows in Needs you, Working, and Idle with the Owner Operator logo and a bubble mark, so the bar number always equals Needs you. They keep the widget's order: Working by creation, the rest by latest message. Hovering a chat row shows Done, which takes it off the session list; it stays in the thread list, and a new message brings it back.</li>
     <li>The bar's ticker opens the chat it names, so an answer that landed while the panel was hidden is one click away.</li>
-    <li>A failed answer shows inline under its question with Retry, as the ask shows <code>.failed</code> today. Ask anything containing "fail" to see it.</li>
+    <li>A failed answer shows inline under its question with Retry, as the ask shows <code>.failed</code> today. Ask anything containing "fail" to see it. Stop works the same way: the stopped question stays in the thread marked Stopped, with Retry, so a draft typed while waiting is never lost. A thread runs one turn at a time, so Retry appears only when nothing is running.</li>
     <li>Opening or closing the list keeps your place in a long thread. The thread follows the bottom only when a message arrives. The list takes keyboard focus in its search field, and Tab reaches every row.</li>
   </ul>
   <h3>From the owner's reviews</h3>
@@ -313,6 +313,7 @@ const SHARED_NOTES = `
     <li><code>docs/widget.md#ask</code> keeps a widget ask out of <code>/session-state</code>. A thread whose answer can land while the panel is hidden needs a row, so that rule flips.</li>
     <li>Each thread is one Operator session that keeps its history. The Gateway needs an ask that continues a session and a read of a thread's earlier turns; <code>/session-state</code> carries a status summary, not turns.</li>
     <li>Chat rows here offer Done but not snooze; the build gives them both, as every root row has. Done also needs its own focus stop rather than sitting inside the row.</li>
+    <li>A turn has to outlive the widget's request. Today closing the request is what stops an ask; a chat that shows as a Working row must survive the widget reconnecting, so the daemon owns the turn and Stop becomes its own cancel call. Stop also keeps the question in the thread rather than returning it to the composer, as the ask does today.</li>
     <li>Unread is client state here. It has to live in the daemon to survive a restart, as snooze and Done do.</li>
   </ul>
   <h3>Open decisions for the owner</h3>
@@ -396,9 +397,11 @@ const isWorking = t => t.turns.some(x => x.state === 'pending');
 const thread = id => S().threads.find(t => t.id === id);
 const visibleThreads = () => S().threads.filter(t => t.turns.length).sort((a, b) => b.updated - a.updated);
 const chatSection = t => isWorking(t) ? 'working' : t.unread ? 'needsYou' : 'idle';
-const unreadChats = () => visibleThreads().filter(t => t.unread);
 const viewing = id => S().content === 'chat' && S().threadId === id;
-const preview = t => { const l = lastTurn(t); return l.state === 'pending' ? 'Working…' : l.state === 'failed' ? 'No answer. Open the chat to retry.' : (l.a || '').replace(/`/g, ''); };
+// The thread actually on screen: an open drawer hides the chat, Widen's column does not.
+const onScreen = () => { const s = S(); return s.content === 'chat' && !(s.sidebar && V().sidebar !== 'widen') ? thread(s.threadId) : null; };
+const INTERRUPTED = { failed: { note: "The Operator didn't answer: the model request timed out.", preview: 'No answer. Open the chat to retry.' }, stopped: { note: 'Stopped.', preview: 'Stopped. Open the chat to retry.' } };
+const preview = t => { const l = lastTurn(t); return l.state === 'pending' ? 'Working…' : INTERRUPTED[l.state]?.preview ?? (l.a || '').replace(/`/g, ''); };
 const threadState = t => isWorking(t) ? 'working' : t.unread ? 'unread' : '';
 
 /* ---------- Actions ---------- */
@@ -429,7 +432,15 @@ function openThread(id) {
   const s = S();
   s.content = 'chat'; s.threadId = id;
   closeOverlay();
-  thread(id).unread = false;
+  render({ focus: 'composer' });
+}
+// The one way a turn starts. A thread runs at most one turn, so Send and Retry share this guard.
+function run(t, turn) {
+  if (isWorking(t)) return;
+  const sentIn = variant;
+  Object.assign(turn, { state: 'pending', sent: Date.now() });
+  Object.assign(t, { updated: Date.now(), done: false });
+  turn.timer = setTimeout(() => land(sentIn, t, turn), 2200 + Math.random() * 1800);
   render({ focus: 'composer' });
 }
 function send() {
@@ -437,58 +448,54 @@ function send() {
   const q = (s.drafts[t.id] || '').trim();
   if (!q || isWorking(t)) return;
   s.drafts[t.id] = '';
-  const turn = { q, a: null, state: 'pending', sent: Date.now() };
+  const turn = { q, a: null };
   t.turns.push(turn);
   if (!t.title) t.title = q.split('\n')[0];
-  t.updated = Date.now();
-  t.done = false;
-  schedule(t, turn);
-  render({ focus: 'composer' });
-}
-function schedule(t, turn) {
-  const sentIn = variant;
-  turn.timer = setTimeout(() => land(sentIn, t, turn), 2200 + Math.random() * 1800);
+  run(t, turn);
 }
 function retry(el) {
   const t = thread(S().threadId), turn = t.turns[Number(el.dataset.turn)];
-  Object.assign(turn, { state: 'pending', sent: Date.now(), retried: true });
-  schedule(t, turn);
-  render({ focus: 'composer' });
+  turn.retried = true;
+  run(t, turn);
 }
 function markDone(id) { Object.assign(thread(id), { done: true, unread: false }); render(); }
 function land(v, t, turn) {
   if (/fail|error/i.test(turn.q) && !turn.retried) turn.state = 'failed';
   else {
-    turn.a = REPLIES.map(f => f(turn.q)).find(Boolean) ?? FALLBACK[t.turns.length % FALLBACK.length];
+    const used = new Set(t.turns.map(x => x.a));
+    turn.a = [...REPLIES.map(f => f(turn.q)).filter(Boolean), ...FALLBACK].find(a => !used.has(a)) ?? FALLBACK[0];
     turn.state = 'answered';
   }
-  t.updated = Date.now();
-  t.done = false;
-  const prev = variant; variant = v;
-  if (!viewing(t.id)) t.unread = true;
-  variant = prev;
+  // A new message is unread until its thread is on screen; render clears it there.
+  Object.assign(t, { updated: Date.now(), done: false, unread: true });
   if (v === variant) render();
 }
-// Stop acts on whichever turn is pending: a stopped retry goes back to failed, a stopped new question goes back to the composer.
+// Stop keeps the question in the thread, marked stopped with Retry, so neither it nor a new draft is lost.
 function stop() {
-  const s = S(), t = thread(s.threadId), i = t.turns.findIndex(x => x.state === 'pending'), turn = t.turns[i];
+  const t = thread(S().threadId), turn = t.turns.find(x => x.state === 'pending');
   clearTimeout(turn.timer);
-  if (turn.retried) turn.state = 'failed';
-  else {
-    t.turns.splice(i, 1);
-    if (!(s.drafts[t.id] || '').trim()) s.drafts[t.id] = turn.q;
-    if (!t.turns.length) t.title = '';
-  }
+  turn.state = 'stopped';
   render({ focus: 'composer' });
 }
 function toggleSidebar() { const s = S(); s.sidebar = !s.sidebar; render({ focus: s.sidebar ? 'search' : 'composer' }); }
 
 /* ---------- Rendering ---------- */
+// The session sections, the one projection both the list and the bar read. The widget's order:
+// Working by creation so active work never shuffles, the rest by latest message.
+function sections() {
+  const chats = visibleThreads().filter(t => !t.done);
+  return Object.fromEntries(['needsYou', 'working', 'idle'].map(k => {
+    const key = k === 'working' ? 'created' : 't';
+    const rows = SESSIONS.filter(x => x.section === k).map(x => ({ t: Date.now() - x.mins * MIN, created: Date.now() - (x.createdMins ?? x.mins) * MIN, html: () => sessionRow(x) }))
+      .concat(chats.filter(t => chatSection(t) === k).map(t => ({ t: t.updated, created: t.turns[0].sent, chat: t, html: () => chatRow(t, k) })))
+      .sort((a, b) => b[key] - a[key]);
+    return [k, rows];
+  }));
+}
 function bar() {
-  const s = S();
-  const needs = SESSIONS.filter(x => x.section === 'needsYou').length + unreadChats().length;
-  const working = SESSIONS.filter(x => x.section === 'working').length + visibleThreads().filter(isWorking).length;
-  const fresh = unreadChats();
+  const s = S(), sec = sections();
+  const needs = sec.needsYou.length, working = sec.working.length;
+  const fresh = sec.needsYou.filter(r => r.chat).map(r => r.chat);
   return `<div class="bar">
     <span class="count ${needs ? 'yellow' : 'idle'}">${needs ? ICON.excl : ICON.check}${needs}</span>
     ${working ? `<span class="count green"><span class="dot"></span>${working}</span>` : ''}
@@ -507,7 +514,7 @@ function chatView() {
   const turns = t.turns.map((x, i) => `
     <div class="q">${esc(x.q)}</div>
     ${x.state === 'pending' ? `<div class="working" data-since="${x.sent}"><i></i><span>Working · ${elapsed(x.sent)}</span></div>`
-      : x.state === 'failed' ? `<div class="failed">The Operator didn't answer: the model request timed out. <button data-act="retry" data-turn="${i}">Retry</button></div>`
+      : INTERRUPTED[x.state] ? `<div class="failed">${INTERRUPTED[x.state].note}${pending ? '' : ` <button data-act="retry" data-turn="${i}">Retry</button>`}</div>`
       : `<div class="a">${md(x.a)}</div>`}`).join('');
   const body = t.turns.length
     ? `<div class="stack"><div class="stamp">${Date.now() - t.turns[0].sent < DAY ? 'Today' : 'Yesterday'} ${clock(t.turns[0].sent)}</div>${turns}</div>`
@@ -587,15 +594,9 @@ function section(kind, title, rowsHtml, count) {
 }
 
 function listView() {
-  const chats = visibleThreads().filter(t => !t.done);
-  // The widget's order: Working by creation so active work never shuffles, the rest by latest message.
-  const html = [['needsYou', 'Needs you'], ['working', 'Working'], ['idle', 'Idle']].map(([k, n]) => {
-    const key = k === 'working' ? 'created' : 't';
-    const rows = SESSIONS.filter(x => x.section === k).map(x => ({ t: Date.now() - x.mins * MIN, created: Date.now() - (x.createdMins ?? x.mins) * MIN, html: sessionRow(x) }))
-      .concat(chats.filter(t => chatSection(t) === k).map(t => ({ t: t.updated, created: t.turns[0].sent, html: chatRow(t, k) })))
-      .sort((a, b) => b[key] - a[key]);
-    return section(k, n, rows.map(r => r.html).join(''), rows.length);
-  }).join('') + section('snoozed', 'Snoozed', '', 0);
+  const sec = sections();
+  const html = [['needsYou', 'Needs you'], ['working', 'Working'], ['idle', 'Idle']]
+    .map(([k, n]) => section(k, n, sec[k].map(r => r.html()).join(''), sec[k].length)).join('') + section('snoozed', 'Snoozed', '', 0);
   return `<div class="sessions">${html}</div>`;
 }
 
@@ -624,6 +625,8 @@ function elapsed(since) {
 
 let scrollKey = null;
 function render({ focus } = {}) {
+  const seen = onScreen();
+  if (seen) seen.unread = false;
   const prevTop = document.getElementById('scroll')?.scrollTop;
   const active = document.activeElement;
   const keep = active && ['composer', 'search'].includes(active.id) ? active.id : null;
