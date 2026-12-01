@@ -17,6 +17,7 @@ import { createAcpLauncher } from "../agent-runs/acp-launcher";
 import { deriveParentAgentStateWithEnvironment } from "../agent-runs/continuation";
 import { readHarnessDetails } from "../agent-runs/harness-details";
 import { proposeDelegatedBaseline } from "../agent-runs/launch-config";
+import { createChatTurns } from "../agent/chat-turns";
 import { runSessionSearch } from "../session-search/run";
 import { describeTable, listTables, runQuery } from "../state/query";
 import { State } from "../state/state";
@@ -144,6 +145,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
     modules: { ...modules },
   });
 
+  const chats = createChatTurns();
   let gateway: RunningGateway = { port: 0, close: async () => undefined };
   gateway = await startGateway({
     authToken,
@@ -180,6 +182,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
       propose: options.harness?.propose ?? ((harness) => proposeDelegatedBaseline(harness)),
     },
     search: { run: (request) => runSessionSearch(request) },
+    chats,
     worktrees: {
       use: (request) => worktrees.use(request),
       resolveCwd: (request) => worktrees.resolveCwd(request),
@@ -229,6 +232,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
       monitor.stop();
       await scheduler.stop();
       await agentRuns.stop();
+      await chats.close();
       await gateway.close();
       state.close();
       try {

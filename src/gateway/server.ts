@@ -84,6 +84,35 @@ export interface GatewayWorktrees {
   resolveCwd(request: ResolveWorktreeCwdRequest): Promise<ResolveWorktreeCwdResult>;
 }
 
+export type ChatTurnEnd = "completed" | "stopped" | "error" | "interrupted";
+
+export interface ChatTurnOutcome {
+  state: ChatTurnEnd;
+  /** The turn's final reply text; a client replaces what it streamed with it. */
+  text: string;
+  error?: string;
+}
+
+export type ChatTurnEvent =
+  | { type: "text"; message: number; delta: string }
+  | ({ type: "end" } & ChatTurnOutcome);
+
+export interface ChatTurnFeed {
+  /** Events after the cursor, numbered from 1; past the end, the end event again. */
+  since(after: number): Array<{ seq: number; event: ChatTurnEvent }>;
+  /** Wake-up after the turn emits; returns the unsubscribe. */
+  subscribe(listener: () => void): () => void;
+}
+
+export interface GatewayChats {
+  /** Starts a turn without waiting for it. A repeated sendId returns its turn; a running turn makes the chat busy. */
+  send(chatId: string, prompt: string, sendId?: string): { status: "started" | "repeated" | "busy"; turnId: string };
+  /** The chat's turn, live or as its transcript recorded it; undefined when the chat has no such turn. */
+  turn(chatId: string, turnId: string): Promise<ChatTurnFeed | undefined>;
+  /** Stops the turn only while it is the chat's running turn. */
+  stop(chatId: string, turnId: string): boolean;
+}
+
 export interface GatewayOptions {
   authToken: string;
   state: State;
@@ -94,6 +123,7 @@ export interface GatewayOptions {
   query: GatewayQueryService;
   harness: GatewayHarness;
   search: GatewaySessionSearch;
+  chats: GatewayChats;
   health: () => DaemonHealth;
   ready: () => DaemonReady;
   port?: number;
@@ -135,6 +165,9 @@ const invalidationFor = (kind: DomainEventKind): GatewayEvent => {
   return { kind: GatewayEventKind.StateChanged };
 };
 
+// Pi's session id rule: a chat id is the id of the session that holds it.
+const CHAT_ID = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
+
 function hasValidAuthorization(header: string | undefined, authToken: string): boolean {
   const digest = (value: string): Buffer => createHash("sha256").update(value).digest();
   return timingSafeEqual(digest(header ?? ""), digest(`Bearer ${authToken}`));
@@ -144,6 +177,7 @@ function hasValidAuthorization(header: string | undefined, authToken: string): b
 export async function startGateway(options: GatewayOptions): Promise<RunningGateway> {
   const streams = new Set<ServerResponse>();
   const runLogStreams = new Set<ServerResponse>();
+  const chatTurnStreams = new Set<ServerResponse>();
   const broadcast = (event: GatewayEvent): void => {
     const frame = `data: ${JSON.stringify(event)}\n\n`;
     for (const stream of streams) stream.write(frame);
@@ -164,6 +198,7 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
       const route = `${request.method} ${url.pathname}`;
       const scheduleId = /^\/schedules\/([^/]+)/.exec(url.pathname)?.[1];
       const agentRunId = /^\/agent-runs\/([^/]+)/.exec(url.pathname)?.[1];
+      const chatTurn = /^\/chats\/([^/]+)\/turns(?:\/([^/]+)\/(events|stop))?$/.exec(url.pathname);
 
       if (route === "GET /health") return respond(200, options.health());
       if (route === "GET /ready") {
@@ -331,6 +366,62 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
         ));
       }
 
+      if (chatTurn) {
+        const [, chatId, turnId, action] = chatTurn;
+        if (!CHAT_ID.test(chatId!)) return respond(400, { error: "chat id must be a session id: letters, digits, '.', '_', '-'" });
+        if (!action && request.method === "POST") {
+          const body = await readBody(request) as { prompt?: unknown; sendId?: unknown } | null;
+          const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
+          if (!prompt) return respond(400, { error: "prompt must be a non-empty string" });
+          if (body?.sendId !== undefined && (typeof body.sendId !== "string" || !body.sendId)) {
+            return respond(400, { error: "sendId must be a non-empty string when given" });
+          }
+          const sent = options.chats.send(chatId!, prompt, body?.sendId as string | undefined);
+          if (sent.status === "busy") {
+            return respond(409, { error: `chat ${chatId} already has a running turn`, chatId, turnId: sent.turnId });
+          }
+          return respond(sent.status === "started" ? 202 : 200, { chatId, turnId: sent.turnId });
+        }
+        if (action === "events" && request.method === "GET") {
+          const feed = await options.chats.turn(chatId!, turnId!);
+          if (!feed) return respond(404, { error: "no such turn" });
+          let after = Number(request.headers["last-event-id"] ?? url.searchParams.get("after") ?? 0);
+          if (!Number.isSafeInteger(after) || after < 0) return respond(400, { error: "after must be a non-negative integer" });
+          response.writeHead(200, {
+            "content-type": "text/event-stream",
+            "cache-control": "no-cache",
+            connection: "keep-alive",
+          });
+          let ended = false;
+          let unsubscribe = (): void => undefined;
+          const end = (): void => {
+            if (ended) return;
+            ended = true;
+            unsubscribe();
+            chatTurnStreams.delete(response);
+            response.end();
+          };
+          const pump = (): void => {
+            for (const { seq, event } of feed.since(after)) {
+              response.write(`id: ${seq}\ndata: ${JSON.stringify(event)}\n\n`);
+              after = seq;
+              if (event.type === "end") return end();
+            }
+          };
+          chatTurnStreams.add(response);
+          request.on("close", end);
+          unsubscribe = feed.subscribe(pump);
+          pump();
+          return;
+        }
+        if (action === "stop" && request.method === "POST") {
+          return options.chats.stop(chatId!, turnId!)
+            ? respond(200, { ok: true })
+            : respond(409, { error: `turn ${turnId} is not the running turn of chat ${chatId}` });
+        }
+        return respond(404, { error: "unknown route" });
+      }
+
       if (route === "POST /query-database") {
         const query = await readBody(request) as DatabaseQueryRequest;
         if (query.action === DatabaseQueryAction.ListTables) return respond(200, options.query.listTables());
@@ -438,6 +529,8 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
       streams.clear();
       for (const stream of runLogStreams) stream.end();
       runLogStreams.clear();
+      for (const stream of chatTurnStreams) stream.end();
+      chatTurnStreams.clear();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
