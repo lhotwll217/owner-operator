@@ -213,10 +213,10 @@ final class DaemonClient: ObservableObject {
 
     func chatRow(_ id: String) -> ChatRow? { chatRows.first { $0.id == id } }
 
-    /// Any chat other than `except` waiting on the owner: a reply to read or a question to answer.
-    func chatsWaiting(except: String? = nil) -> Bool {
+    /// Chats other than `except` waiting on the owner: a reply to read or a question to answer.
+    func chatAttentionCount(except: String? = nil) -> Int {
         let running = runningChats
-        return chatRows.contains { $0.id != except && chatWaiting($0, running: running.contains($0.id)) }
+        return chatRows.count { $0.id != except && chatWaiting($0, running: running.contains($0.id)) }
     }
 
     /// A fresh chat, or the empty one already open, so the bubble never piles up empty chats.

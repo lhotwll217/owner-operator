@@ -71,8 +71,10 @@ The Drawer, opened from the chat's list button, holds every widget chat from `GE
 you, then Working by creation, then Today and Earlier by latest message. Done chats stay listed
 with a Done mark, a filled circle. Hovering or tabbing to an eligible chat reveals its Mark done
 button. Bold titles are replies the owner has not viewed. The widget posts the seen watermark to
-`POST /chats/:id/seen` when the end of that reply is visible in the open thread. A chat that needs the owner, or holds an unread reply, puts a dot on the
-bubble and on the list button; it never reaches the session list, its counts, or its ticker.
+`POST /chats/:id/seen` when the end of that reply is visible in the open thread. The bar's bubble
+counts chats that need the owner or have an unread reply, with no badge at zero. The list button
+shows a dot when another chat needs attention. Widget chats stay out of the session list, its
+counts, and its ticker.
 
 The thread scrolls by the
 [Message Scroller](https://ui.shadcn.com/docs/components/base/message-scroller) rules. A sent

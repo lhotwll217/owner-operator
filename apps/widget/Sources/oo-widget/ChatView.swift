@@ -16,7 +16,7 @@ private enum ChatPalette {
     static let button = Color(red: 0.95, green: 0.95, blue: 0.97)
 }
 
-/// The yellow dot on a door into the Drawer: a chat is waiting on the owner.
+/// The yellow dot on the Drawer button: another chat is waiting on the owner.
 struct ChatPip: View {
     var body: some View {
         Circle().fill(ChatPalette.yellow).frame(width: 7, height: 7)
@@ -87,7 +87,9 @@ struct ChatPanel: View {
     private var nav: some View {
         HStack(spacing: 0) {
             NavButton(systemName: "line.3.horizontal", help: "Chats", on: false) { setDrawer(true) }
-                .overlay(alignment: .topTrailing) { if client.chatsWaiting(except: chatId) { ChatPip().offset(x: -3, y: 3) } }
+                .overlay(alignment: .topTrailing) {
+                    if client.chatAttentionCount(except: chatId) > 0 { ChatPip().offset(x: -3, y: 3) }
+                }
             Text(title)
                 .font(.system(size: 15, weight: .semibold))
                 .lineLimit(1).truncationMode(.tail)

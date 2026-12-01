@@ -103,6 +103,8 @@ struct CompactBar: View {
     let onBubble: () -> Void
 
     var body: some View {
+        let chatCount = client.chatAttentionCount()
+        let chatAction = content == .chat ? "Close the chat" : "New chat with Owner Operator"
         HStack(spacing: 0) {
             if client.online && client.setupRequired {
                 Text("setup required").font(.system(size: 13, weight: .medium)).foregroundStyle(HeaderPalette.yellow)
@@ -125,20 +127,31 @@ struct CompactBar: View {
                 Spacer(minLength: 6)
             }
             Button(action: onBubble) {
-                Image(systemName: content == .chat ? "bubble.left.fill" : "bubble.left")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(content == .chat ? 0.95 : 0.6))
-                    .frame(width: 26, height: 26)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(content == .chat ? Color.white.opacity(0.08) : .clear))
-                    .contentShape(Rectangle())
-                    .overlay(alignment: .topTrailing) {
-                        // A chat waiting on the owner marks the door into the Drawer, never the session counts.
-                        if content != .chat && client.chatsWaiting() { ChatPip().offset(x: -2, y: 2) }
+                HStack(spacing: 4) {
+                    Image(systemName: content == .chat ? "bubble.left.fill" : "bubble.left")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(content == .chat ? 0.95 : 0.6))
+                    if chatCount > 0 {
+                        Text(verbatim: "\(chatCount)")
+                            .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 4)
+                            .frame(minHeight: 15)
+                            .background(HeaderPalette.yellow, in: Capsule())
+                            .fixedSize()
                     }
+                }
+                .padding(.horizontal, 5)
+                .frame(minWidth: 26)
+                .frame(height: 26)
+                .background(RoundedRectangle(cornerRadius: 7).fill(content == .chat ? Color.white.opacity(0.08) : .clear))
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .padding(.leading, 8)
-            .help(content == .chat ? "Close the chat" : "New chat with Owner Operator")
+            .help(chatAction)
+            .accessibilityLabel(chatAction)
+            .accessibilityValue(chatCount == 0 ? "" : "\(chatCount) \(chatCount == 1 ? "chat needs" : "chats need") attention")
             Button { content = content == .collapsed ? .sessions : .collapsed } label: {
                 Image(systemName: content == .collapsed ? "chevron.down" : "chevron.up")
                     .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.6))

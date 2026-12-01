@@ -282,7 +282,7 @@ struct ChatProof {
         guard case .ended(let end, let error) = turns(chatC).last!.phase, end != .completed else { fatalError("the turn errors without a model") }
         print("PASS error: \(end) \(error ?? "")")
 
-        // Unread: collapse before a reply lands; only the bubble's dot shows, and the counts stay.
+        // Unread: collapse before a reply lands; the bubble counts the chat and the session counts stay.
         // A fresh chat, since the failed chat's session keeps the missing model.
         let counts = (client.needsYou, client.working)
         click(440 - 8 - 16, top: 44 + 22)
@@ -291,9 +291,10 @@ struct ChatProof {
         click(bubble, top: 22)
         wait("the reply lands unread", 120) { client.chatRow(chatE)?.unread == true && turns(chatE).last?.isRunning == false }
         try shot("09-unread-collapsed")
-        precondition(client.chatsWaiting(), "an unread reply marks the bubble")
+        let chatCount = client.chatAttentionCount()
+        precondition(chatCount == client.chatAttentionCount(except: chatE) + 1, "an unread reply adds one to the bubble")
         precondition((client.needsYou, client.working) == counts, "the session counts ignore chats")
-        print("PASS unread: bubble dot shows, counts unchanged \(counts)")
+        print("PASS unread: bubble shows \(chatCount), session counts unchanged \(counts)")
 
         // History, Done, and reopen.
         click(bubble, top: 22)

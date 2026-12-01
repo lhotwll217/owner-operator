@@ -357,13 +357,14 @@ struct ChatTests {
         await stub.set(chats: #"[{"id":"c1","title":"t","attention":"needs-you","done":false,"unread":true,"lastReplyAt":"2026-12-01T10:02:00.000Z","lastMessageAt":"2026-12-01T10:02:00.000Z"}]"#)
         let client = client(stub)
         await client.refresh()
-        #expect(client.chatsWaiting())
-        #expect(!client.chatsWaiting(except: "c1"))
+        #expect(client.chatAttentionCount() == 1)
+        #expect(client.chatAttentionCount(except: "c1") == 0)
         client.markChatSeen("c1", through: "2026-12-01T10:01:00.000Z")
         #expect(client.chatRow("c1")?.unread == true)
         client.markChatSeen("c1", through: "2026-12-01T10:02:00.000Z")
         client.markChatDone("c1")
         #expect(client.chatRow("c1")?.done == true, "Done shows before the daemon confirms it")
+        #expect(client.chatAttentionCount() == 0)
         var posts = await stub.posts
         for _ in 0..<300 where posts.count < 2 {
             try await Task.sleep(nanoseconds: 10_000_000)
@@ -372,6 +373,27 @@ struct ChatTests {
         #expect(posts.filter { $0.path == "/chats/c1/seen" }.count == 1)
         #expect(posts.contains { $0.path == "/chats/c1/seen" && $0.body["through"] as? String == "2026-12-01T10:02:00.000Z" })
         #expect(posts.contains { $0.path == "/done" && ($0.body["ids"] as? [String]) == ["c1"] })
+    }
+
+    @Test @MainActor func theBubbleCountsEachChatNeedingAttentionOnce() async {
+        let stub = StubChatGateway()
+        let client = client(stub)
+        await client.refresh()
+        #expect(client.chatAttentionCount() == 0)
+
+        await stub.set(chats: """
+        [{"id":"waiting","attention":"needs-you"},
+         {"id":"unread","unread":true,"lastReplyAt":"2026-12-01T10:02:00.000Z"},
+         {"id":"both","attention":"needs-you","unread":true},
+         {"id":"done","attention":"needs-you","unread":true,"done":true},
+         {"id":"read","unread":false}]
+        """)
+        await client.refresh()
+        #expect(client.chatAttentionCount() == 3)
+
+        client.markChatSeen("unread", through: "2026-12-01T10:02:00.000Z")
+        await until { client.chatRow("unread")?.unread == false }
+        #expect(client.chatAttentionCount() == 2)
     }
 }
 
