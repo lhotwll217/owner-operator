@@ -39,8 +39,8 @@ so a snoozed row is never counted, ticked, or listed as needing the owner. A tim
 nothing: the widget's 5-second poll shows it. Done, snooze, and wake hide the row while the
 request runs, then the refetch places it.
 
-The widget is a pure Gateway client. It renders `/session-state` and never spawns
-a process or reads the `agent_runs` ledger directly.
+The widget is a pure Gateway client. It renders `/session-state` and `/ask` replies and never
+spawns a process or reads the `agent_runs` ledger directly.
 
 SSE frames remain invalidations rather than state. An agent-run invalidation refetches the complete
 session projection with an in-flight/dirty rule, and each replacement SSE connection refetches

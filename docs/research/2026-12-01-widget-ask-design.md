@@ -1,3 +1,11 @@
+---
+title: "Widget ask design decisions"
+summary: "Evidence behind the widget's one-off ask: where the noise is, Grok Bot, and mobile chat layouts"
+read_when:
+  - Reconsidering what the widget's ask shows or hides
+  - Changing the ask panel's layout
+---
+
 # Widget ask: design decisions (2026-12-01)
 
 The owner wanted a minimal chat in the widget for one-off asks to the Operator, with less noise
