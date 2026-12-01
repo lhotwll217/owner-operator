@@ -386,8 +386,8 @@ export async function runWidgetAsk(prompt: string, signal: AbortSignal): Promise
   return { text, sessionId: sessionManager.getSessionId() };
 }
 
-/** One headless turn in the session `open` creates, then its teardown. An abort that lands while
- * the session is still opening stops the turn before it prompts. */
+/** One headless turn in the session `open` creates, then its teardown. A stop at any point
+ * rejects the turn, and no model request follows it. */
 export async function promptOnce(
   open: () => Promise<OwnerOperatorSession["session"]>,
   prompt: string,
@@ -399,7 +399,13 @@ export async function promptOnce(
   try {
     signal.throwIfAborted();
     signal.addEventListener("abort", abort, { once: true });
-    await session.prompt(prompt);
+    // Pi latches an abort only once the run is active, and a stop during its input hooks or auth
+    // check lands before that; "started" is the first moment the abort holds.
+    await session.prompt(prompt, {
+      preflightResult: (disposition) => { if (disposition === "started" && signal.aborted) void session.abort(); },
+    });
+    // Pi ends a stopped turn normally with stopReason "aborted", so its partial text is no answer.
+    signal.throwIfAborted();
     return { text: lastAssistantText(session), error: lastAssistantError(session) };
   } finally {
     signal.removeEventListener("abort", abort);
