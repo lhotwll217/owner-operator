@@ -85,12 +85,14 @@ a { color: var(--foreground); }
 .barbtn.first { margin-left: 8px; }
 svg { display: block; }
 
-.body { display: flex; min-height: 0; position: relative; border-top: 1px solid transparent; }
-.body.open { border-top-color: var(--w-divider); }
+.body { display: flex; min-height: 0; position: relative; }
+/* A chat opens at a default height, the 0.6 x screen height that AskView.swift caps the ask at,
+   so the composer always sits at the panel's bottom edge. */
+.body.chat { height: 60vh; }
 .main { width: var(--w-width); flex: none; display: flex; flex-direction: column; min-width: 0; position: relative; }
 
 /* Chat */
-.chathead { height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 8px; border-bottom: 1px solid var(--w-divider); flex: none; }
+.chathead { height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 8px; flex: none; }
 .chathead .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-size: 12.5px; color: var(--w-secondary); }
 .chathead .title.fresh { font-weight: 400; color: var(--w-tertiary); }
 .iconbtn { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; background: var(--w-button); color: rgba(255,255,255,0.8); flex: none; }
@@ -99,7 +101,7 @@ svg { display: block; }
 .iconbtn.ghost:hover { background: var(--w-hover); }
 .iconbtn.on { background: rgba(255,255,255,0.16); }
 .iconbtn:disabled { opacity: 0.4; cursor: default; }
-.scroll { overflow-y: auto; max-height: 430px; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
 .scroll.empty { display: none; }
 .q { align-self: flex-end; max-width: calc(100% - 56px); background: var(--w-bubble); border-radius: 12px; padding: 7px 10px; white-space: pre-wrap; }
 .a { white-space: pre-wrap; line-height: 1.5; }
@@ -107,14 +109,16 @@ svg { display: block; }
 .working { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--w-secondary); }
 .working i, .gdot { width: 6px; height: 6px; border-radius: 50%; background: var(--w-green); display: inline-block; flex: none; }
 .stopped { font-size: 12px; color: var(--w-tertiary); }
-.composer { margin-top: auto; display: flex; align-items: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--w-divider); flex: none; }
-.composer.top { border-top: 0; }
+.composer { margin: auto 12px 12px; display: flex; align-items: flex-end; gap: 8px; padding: 5px 5px 5px 12px; border: 1px solid rgba(255,255,255,0.14); border-radius: 12px; background: rgba(255,255,255,0.05); flex: none; }
+.composer:focus-within { border-color: rgba(255,255,255,0.3); }
 .composer textarea { flex: 1; resize: none; background: none; border: 0; outline: 0; color: var(--w-text); font: inherit; font-size: 13px; padding: 4px 0; max-height: 108px; line-height: 18px; }
 .composer textarea::placeholder { color: var(--w-tertiary); }
 
-/* Thread list, shared by the drawer, the side column, and the Chats tab. */
+/* Thread list, shared by the drawer and the side column. */
 .threads { display: flex; flex-direction: column; min-height: 0; }
-.threads .head { height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--w-divider); flex: none; }
+.threads .head { height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 12px; flex: none; }
+.side .threads { height: 100%; }
+.side .list { flex: 1; min-height: 0; max-height: none; }
 .threads .head .t { flex: 1; font-size: 11px; font-weight: 600; letter-spacing: 0.6px; text-transform: uppercase; color: var(--w-secondary); }
 .threads .list { overflow-y: auto; padding: 4px 6px 8px; max-height: 470px; }
 .grp { font-size: 10.5px; font-weight: 600; color: var(--w-tertiary); text-transform: uppercase; letter-spacing: 0.5px; padding: 8px 8px 3px; }
@@ -134,9 +138,6 @@ svg { display: block; }
 .drawer.show { transform: none; }
 .drawer .threads { height: 100%; }
 .drawer .list { flex: 1; min-height: 0; max-height: none; }
-/* An open overlay needs room for the list even before the first message. */
-.body.overlay { min-height: 400px; }
-.body.overlay .main { min-height: 400px; }
 /* Variant 3: a 40pt rail of thread dots inside the 440pt panel. */
 .rail { width: 40px; flex: none; border-right: 1px solid var(--w-divider); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 5px 0 8px; }
 .rail .sep { width: 20px; border-top: 1px solid var(--w-divider); margin: 2px 0; }
@@ -152,10 +153,6 @@ svg { display: block; }
 
 /* Session list */
 .sessions { overflow-y: auto; max-height: 520px; padding: 0 6px 10px; }
-.tabs { display: flex; gap: 2px; margin: 10px 8px 0; padding: 2px; background: rgba(255,255,255,0.06); border-radius: 7px; }
-.tabs button { flex: 1; padding: 3px 0; border-radius: 5px; font-size: 12px; font-weight: 500; color: var(--w-secondary); display: flex; align-items: center; justify-content: center; gap: 6px; }
-.tabs button[aria-pressed="true"] { background: rgba(255,255,255,0.14); color: var(--w-text); }
-.tabs .ydot { width: 6px; height: 6px; border-radius: 50%; background: var(--w-yellow); }
 .sechead { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--w-secondary); padding: 14px 8px 6px; border-bottom: 1px solid var(--w-divider); cursor: pointer; letter-spacing: 0.6px; }
 .sechead.closed { border-bottom-color: transparent; }
 .sechead .n { color: var(--w-tertiary); }
@@ -204,7 +201,7 @@ const ICON = {
   up: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 7.5 6 4l3.5 3.5"/></svg>',
   down: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>',
   right: '<svg class="chev" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.5 2 6.5 5l-3 3"/></svg>',
-  sidebar: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6.5 3v10"/></svg>',
+  sidebar: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 4.5h7.5M6 8h7.5M6 11.5h7.5"/><circle cx="3" cy="4.5" r=".9" fill="currentColor" stroke="none"/><circle cx="3" cy="8" r=".9" fill="currentColor" stroke="none"/><circle cx="3" cy="11.5" r=".9" fill="currentColor" stroke="none"/></svg>',
   compose: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 9v3.5a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1H7"/><path d="M11.5 2.2l2.3 2.3-5.6 5.6-2.8.5.5-2.8z"/></svg>',
   send: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 10V2.5M2.5 5.5 6 2l3.5 3.5"/></svg>',
   stop: '<svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor"><rect x="1.5" y="1.5" width="7" height="7" rx="1.5"/></svg>',
@@ -259,22 +256,20 @@ const VARIANTS = {
   },
   rail: {
     key: '3', name: 'Rail',
-    sidebar: 'rail', listing: 'tabs',
+    sidebar: 'rail', listing: 'mixed',
     notes: `
       <h2>3. Rail that expands</h2>
       <p>Disclosure in two steps. A 40pt rail at the chat's left edge shows one dot per recent thread: yellow for an unread answer, green while the Operator works, gray otherwise. Hover a dot for its title, click it to switch. The rail's top button expands the full thread list over the chat. The panel stays 440pt; the chat column is 400pt.</p>
       <h3>Widget chats in the list</h3>
-      <p>The session list gets a <b>Sessions | Chats</b> switch at its top. The Chats side is the same thread list the rail expands to. A yellow dot on the Chats tab means a chat has an answer you have not read, and it also counts in the bar.</p>
+      <p>As in Widen: mixed into Needs you, Working, and Idle with the bubble mark, so the bar number still equals Needs you.</p>
       <h3>Decisions</h3>
       <ul>
         <li>The rail is the collapsed state of a chat sidebar in HextaUI's chat sidebar (<a href="https://hextaui.com/blocks/chat-sidebar">block</a>) and aparté's <code>collapsed="rail"</code> (<a href="https://apartejs.dev/components/sidebar/">sidebar</a>).</li>
         <li>Every chat has the same Operator avatar, so the dots carry state instead of identity. Switching between two recent threads is one click with no list open.</li>
-        <li>Coding sessions stay exactly as today. Chats get a home of their own instead of crowding the triage list.</li>
       </ul>
       <h3>Tradeoffs</h3>
       <ul>
         <li>The chat loses 40pt of width all the time, for a rail that only tells threads apart by position and color.</li>
-        <li>Two lists with a switch means two places to look. An unread chat is a dot on a tab, not a row in Needs you, so the bar number and the Needs you header disagree, as in Drawer.</li>
       </ul>`,
   },
 };
@@ -286,6 +281,14 @@ const SHARED_NOTES = `
     <li>Replies continue the thread. Only the final answer shows; while the Operator works you see the green dot and elapsed time.</li>
     <li>Hide the panel while a reply is pending and the answer lands as unread: yellow in the bar, the ticker, and the list.</li>
     <li>The thread title is the first question until the summarizer names it.</li>
+    <li>A chat opens at a default height, 60% of the screen, the cap <code>AskView.swift</code> already puts on the ask. The composer is a bordered text box docked at the bottom, empty chat or not.</li>
+    <li>One new-chat button, in the chat's header (the rail in Rail). The list button uses a list icon.</li>
+  </ul>
+  <h3>From the owner's first review</h3>
+  <ul>
+    <li>Widen is the preferred direction. Its height was the problem, now fixed by the default height.</li>
+    <li>A Sessions | Chats switch made chats too prominent for now, so no variant has one. Stack, which had it and had no sidebar, became Rail.</li>
+    <li>Fewer rules: the lines under the bar, the chat header, and the list header are gone.</li>
   </ul>
   <h3>Left out</h3>
   <ul>
@@ -353,7 +356,7 @@ function seedThreads(now) {
 
 function freshState() {
   const now = Date.now();
-  return { content: 'collapsed', threadId: null, sidebar: false, listTab: 'sessions', closedSections: new Set(['snoozed']), threads: seedThreads(now), drafts: {}, nextId: 4 };
+  return { content: 'collapsed', threadId: null, sidebar: false, closedSections: new Set(['snoozed']), threads: seedThreads(now), drafts: {}, nextId: 4 };
 }
 
 const states = {};
@@ -467,10 +470,10 @@ function chatView() {
   return `<div class="chathead">
       ${left}
       <span class="title ${t.title ? '' : 'fresh'}">${t.title ? esc(t.title) : 'New chat'}</span>
-      <button class="iconbtn ghost" data-act="new" title="New chat">${ICON.compose}</button>
+      ${v.sidebar === 'rail' ? '' : `<button class="iconbtn ghost" data-act="new" title="New chat">${ICON.compose}</button>`}
     </div>
     <div class="scroll ${t.turns.length ? '' : 'empty'}" id="scroll">${turns}</div>
-    <div class="composer ${t.turns.length ? '' : 'top'}">
+    <div class="composer">
       <textarea id="composer" rows="1" placeholder="${t.turns.length ? 'Reply to Owner Operator' : 'Ask Owner Operator'}">${esc(draft)}</textarea>
       ${pending
         ? `<button class="iconbtn" data-act="stop" title="Stop the Operator">${ICON.stop}</button>`
@@ -478,7 +481,7 @@ function chatView() {
     </div>`;
 }
 
-function threadList({ withHead = true } = {}) {
+function threadList() {
   const s = S();
   const ts = visibleThreads();
   const today = ts.filter(t => Date.now() - t.updated < DAY);
@@ -495,7 +498,7 @@ function threadList({ withHead = true } = {}) {
   };
   const group = (name, list) => list.length ? `<div class="grp">${name}</div>${list.map(row).join('')}` : '';
   return `<div class="threads">
-    ${withHead ? `<div class="head"><span class="t">Chats</span><button class="iconbtn ghost" data-act="new" title="New chat">${ICON.compose}</button></div>` : ''}
+    <div class="head"><span class="t">Chats</span></div>
     <div class="list">${group('Today', today)}${group('Earlier', earlier)}${ts.length ? '' : '<div class="empty-note" style="padding-left:8px">No chats yet</div>'}</div>
   </div>`;
 }
@@ -533,20 +536,9 @@ function section(kind, title, rowsHtml, count) {
 }
 
 function listView() {
-  const s = S(), v = V();
+  const v = V();
   const kinds = [['needsYou', 'Needs you'], ['working', 'Working'], ['idle', 'Idle']];
   const chats = visibleThreads();
-  if (v.listing === 'tabs') {
-    const tabs = `<div class="tabs">
-      <button data-tab="sessions" aria-pressed="${s.listTab === 'sessions'}">Sessions</button>
-      <button data-tab="chats" aria-pressed="${s.listTab === 'chats'}">Chats${unreadChats().length ? '<span class="ydot"></span>' : ''}</button>
-    </div>`;
-    if (s.listTab === 'chats') return `${tabs}${threadList({ withHead: false })}`;
-    return `${tabs}<div class="sessions">${kinds.map(([k, n]) => {
-      const rows = SESSIONS.filter(x => x.section === k);
-      return section(k, n, rows.map(sessionRow).join(''), rows.length);
-    }).join('')}${section('snoozed', 'Snoozed', '', 0)}</div>`;
-  }
   let html = kinds.map(([k, n]) => {
     const rows = SESSIONS.filter(x => x.section === k).map(x => ({ t: Date.now() - x.mins * MIN, html: sessionRow(x) }));
     if (v.listing === 'mixed') {
@@ -588,7 +580,7 @@ function panel() {
   } else if (s.content === 'list') {
     body = `<div class="main">${listView()}</div>`;
   }
-  return `<div class="panel ${wide ? 'wide' : ''}">${bar()}<div class="body ${s.content !== 'collapsed' ? 'open' : ''} ${s.content === 'chat' && s.sidebar && !wide ? 'overlay' : ''}">${body}</div></div>`;
+  return `<div class="panel ${wide ? 'wide' : ''}">${bar()}<div class="body ${s.content === 'chat' ? 'chat' : ''}">${body}</div></div>`;
 }
 
 function elapsed(since) {
@@ -619,12 +611,11 @@ setInterval(() => document.querySelectorAll('.working[data-since]').forEach(el =
 }), 1000);
 
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-act],[data-open],[data-variant],[data-section],[data-tab]');
+  const el = e.target.closest('[data-act],[data-open],[data-variant],[data-section]');
   if (!el) return;
   if (el.dataset.variant) { variant = el.dataset.variant; render(); return; }
   if (el.dataset.open) { openThread(el.dataset.open); return; }
   if (el.dataset.section) { const c = S().closedSections; c.has(el.dataset.section) ? c.delete(el.dataset.section) : c.add(el.dataset.section); render(); return; }
-  if (el.dataset.tab) { S().listTab = el.dataset.tab; render(); return; }
   ({
     bubble: openBubble, chevron: toggleChevron, send, stop, sidebar: toggleSidebar,
     new: () => { S().threadId = newThread(); S().content = 'chat'; if (V().sidebar !== 'widen') S().sidebar = false; render({ focus: true }); },
