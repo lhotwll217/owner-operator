@@ -33,4 +33,6 @@ Behavior and wire ownership live in [`docs/widget.md`](../../docs/widget.md).
   (hover a row), and rename (the row's context menu; your title shows instead of the AI's — which
   keeps titling underneath as an audit trail — until you clear the rename via an empty title or
   Use AI title). Clicking a row opens its thread when it has a link.
+- The bar's bubble asks the Operator a one-off question and shows only its answer
+  ([`docs/widget.md`](../../docs/widget.md#ask)).
 - Not WidgetKit — can't float on top or hold a live connection.

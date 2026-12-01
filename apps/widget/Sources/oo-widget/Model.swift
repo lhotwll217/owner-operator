@@ -258,3 +258,25 @@ func snoozeLabel(_ snooze: Snooze, now: Date = Date(), calendar: Calendar = .cur
     let weekday = calendar.shortWeekdaySymbols[calendar.component(.weekday, from: date) - 1]
     return "\(weekday) \(time)"
 }
+
+/// What the panel shows under its bar.
+enum PanelContent {
+    case collapsed, sessions, ask
+}
+
+/// A one-off ask to the Operator. The panel holds only the latest; a new ask replaces it, since
+/// each runs in a fresh Operator session that remembers nothing of the last.
+struct Ask: Identifiable {
+    let id = UUID()
+    let prompt: String
+    let sent: Date
+    var reply: AskReply = .pending
+
+    var isPending: Bool { reply == .pending }
+}
+
+enum AskReply: Equatable {
+    case pending
+    case answered(String)
+    case failed(String)
+}

@@ -14,10 +14,12 @@ final class DaemonClient: ObservableObject {
     typealias DiscoverGateway = @Sendable () -> Discovery?
     typealias FetchData = @Sendable (_ path: String, _ discovery: Discovery) async throws -> Data
     typealias PostData = @Sendable (_ path: String, _ body: Data, _ discovery: Discovery) async throws -> Void
+    typealias AskOperator = @Sendable (_ prompt: String, _ discovery: Discovery) async throws -> String
 
     private let discover: DiscoverGateway
     private let fetchData: FetchData
     private let postData: PostData
+    private let askOperator: AskOperator
 
     nonisolated init(
         discover: @escaping DiscoverGateway = { DaemonClient.discoverGateway() },
@@ -26,17 +28,22 @@ final class DaemonClient: ObservableObject {
         },
         postData: @escaping PostData = { path, body, discovery in
             try await DaemonClient.post(path, body: body, discovery: discovery)
+        },
+        askOperator: @escaping AskOperator = { prompt, discovery in
+            try await DaemonClient.ask(prompt, discovery: discovery)
         }
     ) {
         self.discover = discover
         self.fetchData = fetchData
         self.postData = postData
+        self.askOperator = askOperator
     }
 
     @Published var snapshot = WidgetSnapshot()
     @Published var online = false
     @Published var setupRequired = false
     @Published var port = defaultPort
+    @Published var ask: Ask?
 
     nonisolated static let defaultPort = 47711
 
@@ -48,6 +55,7 @@ final class DaemonClient: ObservableObject {
     }
 
     private var pollTimer: Timer?
+    private var askTask: Task<Void, Never>?
     private var sseTask: Task<Void, Never>?
     private var started = false
     private var refreshInFlight = false
@@ -246,6 +254,63 @@ final class DaemonClient: ObservableObject {
             if pendingRenames[id] == title { pendingRenames.removeValue(forKey: id) }
             rebuild()
         }
+    }
+
+    /// Ask the Operator one question; it replaces the last ask. Only its final answer comes back.
+    func send(_ prompt: String) {
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, ask?.isPending != true else { return }
+        let current = Ask(prompt: text, sent: Date())
+        ask = current
+        askTask = Task { await answer(current) }
+    }
+
+    /// Hanging up ends the Operator's turn on the daemon too.
+    func stopAsk() {
+        askTask?.cancel()
+        askTask = nil
+        ask = nil
+    }
+
+    private func answer(_ current: Ask) async {
+        let reply: AskReply
+        if let discovery = discover() {
+            do {
+                let text = try await askOperator(current.prompt, discovery)
+                reply = text.isEmpty ? .failed("The Operator ended without an answer") : .answered(text)
+            } catch let failure as AskFailure {
+                reply = .failed(failure.message)
+            } catch {
+                reply = .failed("Lost the daemon before it answered")
+            }
+        } else {
+            reply = .failed("Daemon offline")
+        }
+        guard ask?.id == current.id else { return }
+        ask?.reply = reply
+    }
+
+    nonisolated struct AskFailure: Error {
+        let message: String
+    }
+
+    /// One Operator turn through the daemon's `POST /ask`; the reply is its final text.
+    nonisolated static func ask(_ prompt: String, discovery: Discovery) async throws -> String {
+        struct Answer: Decodable { let text: String }
+        struct Failure: Decodable { let error: String }
+        let url = URL(string: "http://127.0.0.1:\(discovery.port)/ask")!
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        // No byte arrives until the turn ends, and a turn that searches transcripts runs for minutes.
+        req.timeoutInterval = 900
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(discovery.authToken)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["prompt": prompt])
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            throw AskFailure(message: (try? JSONDecoder().decode(Failure.self, from: data))?.error ?? "The daemon could not answer")
+        }
+        return try JSONDecoder().decode(Answer.self, from: data).text
     }
 
     /// Re-render the snapshot from the last daemon payload, hiding rows with a write in flight.

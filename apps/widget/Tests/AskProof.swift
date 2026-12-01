@@ -1,0 +1,63 @@
+// Live proof of the panel's one-off ask against a running daemon: click the bar's ask button,
+// type a question, press Return, and capture the panel while the Operator works and once it has
+// answered. Build with the widget's sources minus main.swift, then run with OO_HOME pointing at
+// the daemon to ask:
+//   ask-proof "<question>" <screenshot prefix>
+
+import AppKit
+import SwiftUI
+
+@main
+struct AskProof {
+    @MainActor static func main() throws {
+        let arguments = CommandLine.arguments
+        precondition(arguments.count == 3, "Pass the question and a screenshot prefix")
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        let client = DaemonClient.shared
+        client.start()
+        let host = NSHostingView(rootView: WidgetRoot().environmentObject(client).environmentObject(PanelScreen()))
+        let window = KeyWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 44), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        window.makeKey()
+        func settle(_ seconds: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+        func capture(_ suffix: String) throws {
+            window.setContentSize(host.fittingSize)
+            settle(0.3)
+            let image = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+            host.cacheDisplay(in: host.bounds, to: image)
+            try image.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: arguments[2] + suffix + ".png"))
+        }
+        let deadline = Date().addingTimeInterval(20)
+        while !client.online && Date() < deadline { settle(0.1) }
+        precondition(client.online, "the widget must reach the daemon")
+
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 388, y: host.bounds.height - 22), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+        }
+        settle(0.5)
+        window.setContentSize(host.fittingSize)
+        settle(0.3)
+        try capture("-empty")
+        guard let field = window.firstResponder as? NSTextView else { fatalError("the ask opens with the composer focused") }
+        field.insertText(arguments[1], replacementRange: NSRange(location: NSNotFound, length: 0))
+        field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        settle(0.5)
+        precondition(client.ask?.prompt == arguments[1] && client.ask?.isPending == true, "Return sends the question and the panel shows it working")
+        settle(3)
+        try capture("-working")
+
+        let answerDeadline = Date().addingTimeInterval(600)
+        while client.ask?.isPending == true && Date() < answerDeadline { settle(0.5) }
+        try capture("-answered")
+        guard case .answered(let text) = client.ask?.reply else { fatalError("no answer: \(String(describing: client.ask?.reply))") }
+        print("ANSWER \(text)")
+        print("PASS ask from the bar's button to the Operator's final answer, panel \(Int(host.bounds.width))×\(Int(host.bounds.height))")
+    }
+}
+
+/// A borderless window refuses key status by default, and the composer needs it to take typing.
+final class KeyWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+}
