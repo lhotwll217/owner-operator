@@ -1,30 +1,41 @@
+WC4 review fixes at cc5e53c97c8b1b940e9ffceec3f476a35ee7dccc
+Native widget and checkout daemon. Live model replies, with a loopback attention fixture.
+
 SHOT 00-collapsed.png 440×44
 SHOT 01-empty.png 440×760
 SHOT 02-sending.png
 SHOT 03-working.png 440×760
 SHOT 04-answered.png 440×760
-PASS send: ids returned, reply streamed, answered No delegated runs are running right now. None are queued.
+PASS send: ids returned, reply streamed, answered No delegated runs are live right now. None are queued.
 SHOT 05-continue.png 440×760
 SHOT 05-waiting.png 440×760
 PASS waiting: the follow-up asked the owner and the chat needs you
 SHOT 06-scroll-release.png 440×760
-PASS scroll release: view held at 58.0 while the reply grew 1606 → 2003
+PASS scroll release: view held at 0.0 while the reply grew 1517 → 2049
 SHOT 06-jump-to-latest.png 440×760
 SHOT 07-stopping.png 440×760
 SHOT 07-stopped.png 440×760
 PASS stop: the turn ended stopped and the draft stayed
 SHOT 08-error.png 440×760
-PASS error: error OAuth refresh failed for anthropic: Anthropic token refresh request failed. url=https://platform.claude.com/v1/oauth/token; details=Error: HTT
+PASS error: the invalid model produced a turn error and Retry.
 SHOT 09-unread-collapsed.png 440×44
 PASS unread: bubble dot shows, counts unchanged (0, 0)
 SHOT 10-history.png 440×760
 SHOT 11-waiting-chat.png 440×760
 SHOT 11-done.png 440×760
 SHOT 11-history-done.png 440×760
-PASS done: 9ee1ad31-e878-4411-8b6b-9a60476ce191 marked Done from its thread, listed in Today
+PASS done: the chat was marked Done from its thread and listed in Today.
 SHOT 12-reconnecting.png 440×760
 SHOT 13-after-restart.png 440×760
 PASS reconnect: ended(chat_proof.TurnEnd.interrupted, error: nil) after restart
 SHOT 14-reopen.png 440×117
 PASS reopen: the session list shows, no widget chat among 0 rows
-FRAMES 284
+FRAMES 276
+
+Native regression captures used a stub Gateway.
+✔ Test aFailedOpenRecoversAndOnlyThenMarksTheDisplayedReplySeen()
+✔ Test anUnreadReplyBelowTheViewportStaysUnreadUntilJump()
+✔ Test shiftReturnInsertsANewlineAndPlainReturnSendsBothLines()
+✔ Test tabReachesMarkDoneOnAnIdleDrawerRow()
+✔ Test theBubbleShowsSetupRequiredInsteadOfAComposer()
+✔ Test capturePendingFollowUp()
