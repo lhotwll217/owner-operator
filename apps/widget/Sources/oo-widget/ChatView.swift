@@ -285,8 +285,9 @@ struct TurnView: View {
                 .opacity(turn.phase == .sending ? 0.6 : 1)
                 .padding(.leading, 64)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-            if !turn.reply.isEmpty {
-                Text(answerMarkdown(turn.reply))
+            let reply = turn.reply
+            if !reply.isEmpty {
+                ReplyText(reply: reply).equatable()
                     .font(.system(size: 14))
                     .lineSpacing(3)
                     .textSelection(.enabled)
@@ -695,6 +696,35 @@ struct ChatListRow: View {
         case .idle: Color.clear.frame(width: 8, height: 8)
         }
     }
+}
+
+private struct ReplyText: View, Equatable {
+    let reply: String
+
+    var body: some View {
+        if isPlainReply(reply) {
+            Text(verbatim: reply)
+        } else {
+            Text(answerMarkdown(reply))
+        }
+    }
+}
+
+/// Printable ASCII without inline Markdown delimiters or autolinks can go straight to layout.
+func isPlainReply(_ text: String) -> Bool {
+    let hasOnlyLiteralBytes = text.utf8.allSatisfy { byte in
+        switch byte {
+        case UInt8(ascii: "&"), UInt8(ascii: "*"), UInt8(ascii: ":"), UInt8(ascii: "<"),
+             UInt8(ascii: "@"), UInt8(ascii: "["), UInt8(ascii: "\\"), UInt8(ascii: "_"),
+             UInt8(ascii: "`"), UInt8(ascii: "~"):
+            return false
+        case 0x0A, 0x20...0x7E:
+            return true
+        default:
+            return false
+        }
+    }
+    return hasOnlyLiteralBytes && !text.contains("www.")
 }
 
 /// Bold, code, and links render; block syntax stays as written, line breaks kept.

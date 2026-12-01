@@ -212,6 +212,7 @@ struct ChatProof {
         wait("the reply streams in") { !(turns(chatA).last?.reply.isEmpty ?? true) || turns(chatA).last?.isRunning == false }
         wait("the answer") { turns(chatA).last?.isRunning == false }
         precondition(turns(chatA).last?.phase == .ended(.completed, error: nil), "the first turn completes")
+        precondition(turns(chatA).last?.answer.isEmpty == false, "the terminal event carries the final reply")
         settle(1)
         try shot("04-answered")
         print("PASS send: ids returned, reply streamed, answered \(turns(chatA).last!.reply.prefix(80))")
@@ -231,6 +232,13 @@ struct ChatProof {
         send("List 40 numbered one-line tips for reviewing a pull request.")
         wait("the long reply passes a screen") { turns(chatA).last?.reply.count ?? 0 > 1400 || turns(chatA).last?.isRunning == false }
         precondition(turns(chatA).last?.isRunning == true, "the long reply is still streaming")
+        settle(0.1)
+        func gapToLiveEdge() -> CGFloat {
+            let scroll = thread()!
+            return scroll.documentView!.frame.height - scroll.contentView.bounds.maxY
+        }
+        precondition(gapToLiveEdge() < ScrollFollow.tolerance + 2, "reply growth follows the live edge")
+        print("PASS live edge: reply growth kept the thread at the bottom")
         readerScroll(up: 400)
         let held = thread()!.contentView.bounds.origin.y
         let length = turns(chatA).last!.reply.count
@@ -242,8 +250,7 @@ struct ChatProof {
         print("PASS scroll release: view held at \(held) while the reply grew \(length) → \(turns(chatA).last!.reply.count)")
         click(220, bottom: 78)
         settle(1.5)
-        let edge = thread()!
-        let gap = edge.documentView!.frame.height - edge.contentView.bounds.maxY
+        let gap = gapToLiveEdge()
         precondition(gap < ScrollFollow.tolerance + 2, "jump to latest returns to the live edge (gap \(gap))")
         try shot("06-jump-to-latest")
         wait("the long reply ends") { turns(chatA).last?.isRunning == false }

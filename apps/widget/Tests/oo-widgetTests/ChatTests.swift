@@ -145,6 +145,16 @@ struct ChatTests {
         #expect(turn.reply == "Final answer", "text after the end is ignored")
     }
 
+    @Test func theLiteralReplyPathPreservesFormattingAndAutolinks() {
+        let plain = " The widget shows live chat.\n\nIt keeps line breaks."
+        #expect(isPlainReply(plain))
+        #expect(answerMarkdown(plain) == AttributedString(plain))
+        for reply in ["**Bold**", "`code`", "[a link](https://example.com)", "https://example.com", "www.example.com", "chat@example.com"] {
+            #expect(!isPlainReply(reply))
+            #expect(answerMarkdown(reply) != AttributedString(reply))
+        }
+    }
+
     @Test func statusPrefersWorkingThenDoneThenNeedsYou() {
         let waiting = ChatRow(id: "a", title: "a", needsYou: true)
         #expect(chatStatus(waiting, running: true) == .working)
@@ -261,6 +271,8 @@ struct ChatTests {
         #expect(client.drafts[chat] == "")
         #expect(client.runningChats == [chat])
         #expect(client.chatRow(chat)?.title == "Which runs are live?", "a chat the scan has not indexed is listed from its first question")
+        await until { client.chatTurns[chat]?.first?.reply == "Two runs are" }
+        #expect(client.chatTurns[chat]?.first?.reply == "Two runs are", "queued text still appears when its connection drops")
         await until { client.chatTurns[chat]?.first?.isRunning == false }
         let turn = try #require(client.chatTurns[chat]?.first)
         #expect(turn.turnId == "t1" && turn.reply == "Two runs are live." && turn.phase == .ended(.completed, error: nil))

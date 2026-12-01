@@ -333,21 +333,44 @@ final class DaemonClient: ObservableObject {
     private func follow(chat chatId: String, turn localId: String, turnId: String) {
         followers[localId]?.cancel()
         followers[localId] = Task { [weak self] in
+            let clock = ContinuousClock()
+            var nextPublish = clock.now
+            var pendingText: [ChatTurnEvent] = []
+            var publish: Task<Void, Never>?
+            defer { publish?.cancel() }
             var after = 0
             while !Task.isCancelled {
                 guard let self else { return }
                 if let discovery = self.discover() {
                     do {
                         for try await (seq, event) in self.turnEvents("/chats/\(chatId)/turns/\(turnId)/events", after, discovery) {
+                            guard !Task.isCancelled else { return }
                             after = seq
-                            self.updateTurn(chatId, localId) { $0.apply(event) }
-                            if case .end = event {
+                            switch event {
+                            case .text:
+                                pendingText.append(event)
+                                guard publish == nil else { continue }
+                                publish = Task {
+                                    try? await clock.sleep(until: nextPublish, tolerance: .zero)
+                                    guard !Task.isCancelled else { return }
+                                    nextPublish = clock.now.advanced(by: .milliseconds(16))
+                                    self.updateTurn(chatId, localId) { turn in
+                                        for text in pendingText { turn.apply(text) }
+                                    }
+                                    pendingText.removeAll(keepingCapacity: true)
+                                    publish = nil
+                                }
+                            case .end:
+                                // The end already contains the full reply, including any queued deltas.
+                                publish?.cancel()
+                                self.updateTurn(chatId, localId) { $0.apply(event) }
                                 self.followers[localId] = nil
                                 await self.refresh()
                                 return
                             }
                         }
                     } catch ChatStreamError.noSuchTurn {
+                        guard !Task.isCancelled else { return }
                         self.updateTurn(chatId, localId) { $0.apply(.end(.interrupted, text: "", error: nil)) }
                         self.followers[localId] = nil
                         return
@@ -439,7 +462,7 @@ final class DaemonClient: ObservableObject {
                                 lastMessageAt: last.startedAt.map(isoString) ?? started,
                                 lastTurnState: { if case .ended(let end, _) = last.phase { return end } else { return nil } }()))
         }
-        chatRows = rows
+        if chatRows != rows { chatRows = rows }
     }
 
     /// Agent-run events also invalidate the session projection's parent state.
