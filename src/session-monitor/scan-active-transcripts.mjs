@@ -24,9 +24,9 @@
 //                    expand just that thread's ends. (--bookends / --last alias --sample.)
 //   --file <path>    parses only that transcript (repeatable) plus files sharing its session id
 
-import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, statSync, existsSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join, basename, dirname } from "node:path";
+import { join, basename, dirname, relative, sep } from "node:path";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { resolveCandidates } from "../../packages/core/src/resolve.mjs";
@@ -127,6 +127,9 @@ const opencodeInfoFile = (root, f) => {
 // Owner-authorized external stores plus the product-owned OO store. Same list the monitor
 // watches; the product descriptor stays outside session_sources.json authorization.
 const roots = loadMonitoredTranscriptStores(ooHome);
+const realPath = (path) => { try { return realpathSync(path); } catch { return path; } };
+// A file inside the product store belongs to it even when an external root also covers it.
+const productRoot = realPath(roots.find(({ namespace }) => namespace === "owner-operator").root) + sep;
 const candidates = [];
 // Current OpenCode keeps sessions in opencode.db beside its legacy storage/ tree. Each session
 // is one candidate whose `file` is `<db>#<id>`: unique per session, and still under the db path
@@ -149,7 +152,9 @@ for (const { root, format: source, app, namespace } of roots) {
   if (!existsSync(root)) continue;
   const files = [];
   walk(root, files);
+  const realRoot = realPath(root);
   for (const f of files) {
+    if (namespace !== "owner-operator" && join(realRoot, relative(root, f)).startsWith(productRoot)) continue;
     // Cursor's projects dir also holds mcps/terminals — only agent transcripts are sessions.
     if (source === "cursor" && !f.includes("/agent-transcripts/")) continue;
     // `.json` files are only sessions for opencode — and only its per-session info file

@@ -42,7 +42,7 @@ history, and its scan cannot displace external sessions.
 
 `threads.surface` records the surface a product session began on, from its first valid
 `oo-provenance` entry. A resumed session is restamped with the resuming surface, so a widget chat
-continued with `oo --session` stays `widget`. The surface is `NULL` when it cannot be verified: a
+continued with `oo --session` stays `widget`. A transcript inside `$OO_HOME/sessions` belongs to the product store even when a configured external Pi root also covers it. The surface is `NULL` when it cannot be verified: a
 message precedes the first valid stamp, or the stamp was copied into a Pi fork (a header with
 `parentSession` and entries older than that header). Rows from other harnesses read `NULL`, and
 each scan observation replaces the value. A delegated child has its own transcript and so its own

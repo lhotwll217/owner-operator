@@ -9,8 +9,19 @@ import {
 import { emit, gateway, UsageError, type Noun } from "./operation";
 
 // Row numbers are widget positions, so a filtered list keeps the numbers the owner sees.
-const rowLine = (row: SessionStateRow, position: number): string =>
-  `${String(position).padStart(3)}. ${row.section.padEnd(9)} ${row.app} · ${row.repo} · ${row.topic}  ${row.id}`;
+const rowLine = (row: SessionStateRow, position: string): string =>
+  `${position.padStart(3)}. ${row.section.padEnd(9)} ${row.app} · ${row.repo} · ${row.topic}  ${row.id}`;
+
+/** Each listed row with its main-widget position; a row the main widget leaves out, such as a
+ * widget chat, is numbered `w1`, `w2`, … in list order instead. */
+export function numberRows(
+  listed: readonly SessionStateRow[],
+  main: readonly SessionStateRow[],
+): Array<{ row: SessionStateRow; position: string }> {
+  const positions = new Map(main.map((row, index) => [row.id, String(index + 1)]));
+  let outside = 0;
+  return listed.map((row) => ({ row, position: positions.get(row.id) ?? `w${++outside}` }));
+}
 
 export const sessionState: Noun = {
   summary: "the owner's current session rows, as the widget shows them",
@@ -32,7 +43,8 @@ export const sessionState: Noun = {
         state: { type: "string", help: `only rows in this widget section: ${SESSION_SECTIONS.join(", ")}` },
         surface: {
           type: "string",
-          help: `only rows that began on this surface: ${THREAD_SURFACES.join(", ")}. Without it, widget chats are left out`,
+          help: `only rows that began on this surface: ${THREAD_SURFACES.join(", ")}. Without it, widget chats are left out. `
+            + "Rows keep their widget numbers; rows outside the main widget are numbered w1, w2, …",
         },
       },
       examples: [
@@ -50,8 +62,10 @@ export const sessionState: Noun = {
         if (surface !== undefined && !THREAD_SURFACES.includes(surface as ThreadSurface)) {
           throw new UsageError(`--surface must be one of ${THREAD_SURFACES.join(", ")}`);
         }
-        const rows = (await (await gateway()).sessionState(surface as ThreadSurface | undefined))
-          .map((row, index) => ({ row, position: index + 1 }))
+        const client = await gateway();
+        const main = await client.sessionState();
+        const listed = surface ? await client.sessionState(surface as ThreadSurface) : main;
+        const rows = numberRows(listed, main)
           // Attention is the widget section: a snoozed row keeps its state but needs nobody yet.
           .filter(({ row }) => !state || row.section === state);
         await emit(json, rows.map(({ row }) => row), () => rows.length
