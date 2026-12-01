@@ -164,6 +164,8 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
 
   const server: Server = createServer(async (request, response) => {
     const respond = (status: number, body: unknown): void => {
+      // server.close() has already swept idle sockets, so a kept-alive one would hold it open.
+      if (closing) response.setHeader("connection", "close");
       response.writeHead(status, { "content-type": "application/json" });
       response.end(JSON.stringify(body));
     };
@@ -232,20 +234,15 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
         const body = await readBody(request) as { prompt?: unknown } | null;
         const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
         if (!prompt) return respond(400, { error: "prompt must be a non-empty string" });
-        const answer = (status: number, body: unknown): void => {
-          // server.close() has already swept idle sockets, so a kept-alive one would hold it open.
-          if (closing) response.setHeader("connection", "close");
-          respond(status, body);
-        };
         // A body still arriving when close() swept the open asks would otherwise start a turn now.
-        if (closing) return answer(503, { error: "Owner Operator is shutting down" });
+        if (closing) return respond(503, { error: "Owner Operator is shutting down" });
         const hangUp = new AbortController();
         openAsks.add(hangUp);
         response.on("close", () => { if (!response.writableFinished) hangUp.abort(); });
         try {
-          return answer(200, await options.ask.run(prompt, hangUp.signal));
+          return respond(200, await options.ask.run(prompt, hangUp.signal));
         } catch (error) {
-          return answer(502, { error: error instanceof Error ? error.message : String(error) });
+          return respond(502, { error: error instanceof Error ? error.message : String(error) });
         } finally {
           openAsks.delete(hangUp);
         }

@@ -73,24 +73,29 @@ try {
   assert.equal(hungUp, 2, "closing the gateway aborts an open ask");
   await open;
 
-  const late = await startAskGateway();
-  const body = JSON.stringify({ prompt: "arrived after close" });
-  const socket = connect(late.port, "127.0.0.1");
-  let reply = "";
-  socket.on("data", (chunk) => { reply += String(chunk); });
-  await new Promise<void>((resolve) => socket.once("connect", () => resolve()));
-  socket.write(`POST /ask HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer token\r\ncontent-type: application/json\r\ncontent-length: ${body.length}\r\n\r\n${body.slice(0, 1)}`);
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  const lateClosing = late.close();
-  const replied = new Promise<void>((resolve) => socket.once("close", () => resolve()));
-  socket.write(body.slice(1));
-  const lateClosedInTime = await Promise.race([
-    Promise.all([lateClosing, replied]).then(() => true),
-    new Promise<false>((resolve) => setTimeout(() => resolve(false), 1_000).unref()),
-  ]);
-  assert.ok(lateClosedInTime, "an ask whose body finishes after close starts does not hold the close open");
+  /** Sends one body byte, starts the close, then sends the rest; resolves with the raw reply. */
+  const finishDuringClose = async (prompt: string): Promise<string> => {
+    const late = await startAskGateway();
+    const body = JSON.stringify({ prompt });
+    const socket = connect(late.port, "127.0.0.1");
+    let reply = "";
+    socket.on("data", (chunk) => { reply += String(chunk); });
+    await new Promise<void>((resolve) => socket.once("connect", () => resolve()));
+    socket.write(`POST /ask HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer token\r\ncontent-type: application/json\r\ncontent-length: ${body.length}\r\n\r\n${body.slice(0, 1)}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const lateClosing = late.close();
+    const replied = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+    socket.write(body.slice(1));
+    const closedInTime = await Promise.race([
+      Promise.all([lateClosing, replied]).then(() => true),
+      new Promise<false>((resolve) => setTimeout(() => resolve(false), 1_000).unref()),
+    ]);
+    assert.ok(closedInTime, `a request finishing after close starts does not hold the close open (${JSON.stringify(prompt)})`);
+    return reply;
+  };
+  assert.match(await finishDuringClose("arrived after close"), /^HTTP\/1\.1 503/, "an ask that lands during close is refused as shutting down");
   assert.ok(!asked.includes("arrived after close"), "an ask whose body finishes after close starts never reaches the Operator");
-  assert.match(reply, /^HTTP\/1\.1 503/, "it is refused as shutting down");
+  assert.match(await finishDuringClose(""), /^HTTP\/1\.1 400/, "any reply sent during close closes its connection");
 
   process.stdout.write("ok — gateway ask: validates the prompt, returns only the answer, reports failure, aborts on hang-up and on close, refuses asks that land during close\n");
 } finally {
