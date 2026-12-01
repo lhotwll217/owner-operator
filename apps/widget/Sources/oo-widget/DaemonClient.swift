@@ -296,6 +296,7 @@ final class DaemonClient: ObservableObject {
         }
         guard ask?.id == current.id else { return }
         ask?.reply = reply
+        if case .failed = reply, askDraft.isEmpty { askDraft = current.prompt }
     }
 
     nonisolated struct AskFailure: Error {

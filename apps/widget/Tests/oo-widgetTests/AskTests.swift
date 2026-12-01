@@ -81,6 +81,8 @@ struct AskTests {
             ask(client, prompt)
             await settled(client)
             #expect(client.ask?.reply == .failed(reason), "\(prompt) reports \(reason)")
+            #expect(client.askDraft == prompt, "a failed question returns to the composer to retry")
+            client.askDraft = ""
         }
         let offline = self.client(stub, online: false)
         ask(offline, "anything")

@@ -63,11 +63,12 @@ The bar's bubble opens a one-off ask to the Operator in place of the session lis
 with `{ prompt }` runs one turn in a fresh Operator session inside the daemon
 (`runWidgetAsk` in [`agent.ts`](../src/agent/agent.ts)) and answers `{ text, sessionId }` with the
 turn's final assistant message only. Tool calls and interim narration stay in the transcript.
-A failed turn answers 502 with `{ error }`. Closing the request aborts the turn, so the panel's
-stop button ends it on the daemon too and puts the question back in an empty composer. The
-unsent draft survives hiding the panel. A stop at any point, even while the session is still
-opening, rejects the turn and sends no further model request. Closing the Gateway aborts every
-open ask and answers 503 to an ask whose body arrives after the close began. The widget waits up
+A failed turn answers 502 with `{ error }`, and its question returns to an empty composer to
+retry. Closing the request aborts the turn, so the panel's stop button ends it on the daemon too
+and puts the question back in an empty composer. The unsent draft survives hiding the panel. A
+stop at any point, even while the session is still opening, rejects the turn and sends no further
+model request. Closing the Gateway aborts every open ask with "Owner Operator is shutting down"
+and answers 503 to an ask whose body arrives after the close began. The widget waits up
 to a day for an answer, the same cap as a delegated run. The daemon sets no limit of its own.
 
 The ask ends with its turn, so a run the Operator delegates during an ask never reports back to
