@@ -62,7 +62,7 @@ try {
   await pending;
   await waitFor(() => hungUp === 1, 1_000, "hanging up aborts the Operator turn");
 
-  const open = post({ prompt: "hang" }).catch(() => undefined);
+  const open = post({ prompt: "hang" });
   await waitFor(() => asked.filter((p) => p === "hang").length === 2, 1_000, "a second hanging ask started");
   closed = true;
   const closedInTime = await Promise.race([
@@ -71,7 +71,9 @@ try {
   ]);
   assert.ok(closedInTime, "closing does not wait out the turn");
   assert.equal(hungUp, 2, "closing the gateway aborts an open ask");
-  await open;
+  const shutDown = await open;
+  assert.equal(shutDown.status, 502, "an ask aborted by close is no answer, even when its runner resolves");
+  assert.deepEqual(await shutDown.json(), { error: "Owner Operator is shutting down" }, "it says why");
 
   /** Sends one body byte, starts the close, then sends the rest; resolves with the raw reply. */
   const finishDuringClose = async (prompt: string): Promise<string> => {

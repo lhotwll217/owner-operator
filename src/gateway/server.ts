@@ -240,7 +240,10 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
         openAsks.add(hangUp);
         response.on("close", () => { if (!response.writableFinished) hangUp.abort(); });
         try {
-          return respond(200, await options.ask.run(prompt, hangUp.signal));
+          const answer = await options.ask.run(prompt, hangUp.signal);
+          // A turn stopped mid-reply is no answer, whatever the runner returned.
+          hangUp.signal.throwIfAborted();
+          return respond(200, answer);
         } catch (error) {
           return respond(502, { error: error instanceof Error ? error.message : String(error) });
         } finally {
@@ -468,7 +471,7 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
       unsubscribe();
       closing = true;
       // server.close() waits for open requests, and an ask holds its request for the whole turn.
-      for (const ask of openAsks) ask.abort();
+      for (const ask of openAsks) ask.abort(new Error("Owner Operator is shutting down"));
       for (const stream of streams) stream.end();
       streams.clear();
       for (const stream of runLogStreams) stream.end();
