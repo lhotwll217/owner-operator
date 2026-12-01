@@ -84,7 +84,8 @@ into the room below. The view follows the reply only while the owner is at the l
 scrolling away or dragging to select releases it, and Jump to latest returns to the edge. These
 rules read scroll phase and geometry, which is why the widget needs macOS 15.
 
-A turn reads Sending until the daemon acknowledges it, then Working with its elapsed time. Stop
+A turn reads Sending until the daemon acknowledges it, then Working with its elapsed time. Each turn
+reserves one line for status, including after completion, so a status change keeps the reply in place. Stop
 waits for that acknowledgement if it has none yet. A stopped, failed, or cut-off turn offers
 Retry, which asks the question again as a new turn. A send without an acknowledgement, including
 a rejection while another turn is running, keeps its question and send id for Retry after reopening.

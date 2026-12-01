@@ -187,11 +187,8 @@ struct ThreadView: View {
                     Text(stamp).font(.system(size: 11)).foregroundStyle(ChatPalette.tertiary)
                         .frame(maxWidth: .infinity).padding(.top, 6)
                     ForEach(turns) { turn in
-                        VStack(alignment: .leading, spacing: 10) {
-                            TurnView(chatId: chatId, turn: turn, canMarkSeen: canMarkSeen)
-                            if turn.id == turns.last?.id { SettledLine(chatId: chatId) }
-                        }
-                        .frame(minHeight: turn.id == anchored ? max(0, viewport - Self.peek - 18) : nil, alignment: .top)
+                        TurnView(chatId: chatId, turn: turn, isLatest: turn.id == turns.last?.id, canMarkSeen: canMarkSeen)
+                            .frame(minHeight: turn.id == anchored ? max(0, viewport - Self.peek - 18) : nil, alignment: .top)
                     }
                 }
                 .padding(.horizontal, 16).padding(.bottom, 8)
@@ -266,6 +263,7 @@ struct TurnView: View {
     @EnvironmentObject var client: DaemonClient
     let chatId: String
     let turn: ChatTurn
+    let isLatest: Bool
     let canMarkSeen: Bool
     @State private var visibleReplyAt: String?
 
@@ -306,7 +304,12 @@ struct TurnView: View {
                         }
                     }
             }
-            outcome
+            HStack(spacing: 8) {
+                outcome
+                if isLatest { SettledLine(chatId: chatId) }
+            }
+            .lineLimit(1)
+            .frame(height: 18)
         }
         .onChange(of: visibleReply, initial: true) { _, through in
             if let through { client.markChatSeen(chatId, through: through) }
@@ -338,7 +341,7 @@ struct TurnView: View {
 
     private func failure(_ note: String, color: Color) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(note).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
+            Text(note).foregroundStyle(color).help(note)
             if client.canSend(in: chatId) {
                 Button("Retry") { client.retry(chatId, turn: turn.id) }
                     .buttonStyle(.plain).underline().foregroundStyle(.white.opacity(0.92))

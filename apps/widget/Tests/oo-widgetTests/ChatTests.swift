@@ -66,13 +66,13 @@ private actor StubChatGateway {
 
 @Suite("widget chats")
 struct ChatTests {
-    @MainActor fileprivate func client(_ stub: StubChatGateway) -> DaemonClient {
+    @MainActor fileprivate func client(_ stub: StubChatGateway, turnEvents: DaemonClient.TurnEvents? = nil) -> DaemonClient {
         DaemonClient(
             discover: { DaemonClient.Discovery(port: 1, authToken: "t") },
             fetchData: { path, _ in try await stub.fetch(path) },
             postData: { path, body, _ in try await stub.post(path, body) },
             exchange: { path, body, _ in try await stub.exchange(path, body) },
-            turnEvents: { _, after, _ in
+            turnEvents: turnEvents ?? { _, after, _ in
                 AsyncThrowingStream { continuation in
                     Task {
                         for item in await stub.nextScript(after: after) { continuation.yield((seq: item.0, event: item.1)) }
@@ -493,6 +493,36 @@ struct ChatTests {
 struct NativeChatTests {
     private let replyAt = "2026-12-01T10:02:00.000Z"
 
+    @Test func aReplyHoldsItsPositionWhenWorkingCompletes() async throws {
+        let (events, stream) = AsyncThrowingStream<(seq: Int, event: ChatTurnEvent), Error>.makeStream()
+        defer { stream.finish() }
+        let client = ChatTests().client(StubChatGateway(), turnEvents: { _, _, _ in events })
+        await client.refresh()
+        let chat = client.newChat()
+        let panel = NativeChatWindow(ChatPanel(chatId: .constant(chat)).environmentObject(client))
+        defer { panel.close() }
+        client.drafts[chat] = "Show the results."
+        client.sendDraft(chat)
+        let reply = (1...55).map { "Line \($0) of the reply." }.joined(separator: "\n")
+        stream.yield((1, .text(message: 0, delta: reply)))
+        await ChatTests().until { client.chatTurns[chat]?.last?.reply == reply }
+        #expect(client.chatTurns[chat]?.last?.phase == .running)
+        try await Task.sleep(for: .milliseconds(200))
+
+        let scroll = try #require(panel.threadScrollView)
+        let document = try #require(scroll.documentView)
+        let workingHeight = document.frame.height
+        let workingOffset = scroll.documentVisibleRect.minY
+        #expect(workingOffset > 0, "the reply fills the thread and the reader follows its live edge")
+
+        stream.yield((2, .end(.completed, text: reply, error: nil)))
+        await ChatTests().until { client.chatTurns[chat]?.last?.phase == .ended(.completed, error: nil) }
+        #expect(client.chatTurns[chat]?.last?.answer == reply)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(document.frame.height == workingHeight)
+        #expect(scroll.documentVisibleRect.minY == workingOffset, "the same reply stays at the same viewport offset")
+    }
+
     @Test func aFailedOpenRecoversAndOnlyThenMarksTheDisplayedReplySeen() async throws {
         let stub = StubChatGateway()
         await stub.set(chats: unread)
@@ -649,6 +679,14 @@ struct NativeChatTests {
 @MainActor
 private final class NativeChatWindow: NSWindow {
     override var canBecomeKey: Bool { true }
+
+    var threadScrollView: NSScrollView? {
+        func scrollViews(in view: NSView) -> [NSScrollView] {
+            if let scroll = view as? NSScrollView { return [scroll] }
+            return view.subviews.flatMap(scrollViews)
+        }
+        return contentView.flatMap { scrollViews(in: $0).max { $0.frame.height < $1.frame.height } }
+    }
 
     init<Content: View>(_ root: Content, fit: Bool = false) {
         let app = NSApplication.shared
