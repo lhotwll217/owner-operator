@@ -72,7 +72,7 @@ const gateway = await startGateway({
   state,
   monitor: { poll: async () => undefined },
   scheduler: {} as never,
-  query: {} as never, harness: {} as never, search: {} as never,
+  query: {} as never, harness: {} as never, search: {} as never, chats: {} as never,
   worktrees: {
     use: async (request) => {
       ordering.push("use_worktree_route");

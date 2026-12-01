@@ -38,7 +38,7 @@ const gateway = await startGateway({
     lastSeq: (id: string) => runs[id]?.lastSeq ?? null,
     subscribeLog: () => () => undefined,
   } as never,
-  monitor: {} as never, scheduler: {} as never, worktrees: {} as never, query: {} as never, harness: {} as never, search: {} as never,
+  monitor: {} as never, scheduler: {} as never, worktrees: {} as never, query: {} as never, harness: {} as never, search: {} as never, chats: {} as never,
 });
 const dataLines = async (path: string): Promise<string[]> => {
   const response = await fetch(`http://127.0.0.1:${gateway.port}${path}`, { headers: { authorization: "Bearer t" } });

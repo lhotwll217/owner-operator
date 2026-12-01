@@ -2,7 +2,7 @@
 // prompt, skills, settings-driven model); frontends (CLI + pi interactive) run it.
 // pi is the engine.
 
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -12,6 +12,7 @@ import {
   SessionManager,
   SettingsManager,
   ModelRuntime,
+  type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import type { CredentialStore } from "@earendil-works/pi-ai";
 import {
@@ -36,6 +37,7 @@ import { createOwnerOperatorToolDisplayExtension } from "./tool-display";
 import { callerSessionId } from "../shared/caller-session";
 import { helpTree } from "../cli/help";
 import { schemaReference } from "../state/schema-docs";
+import type { ChatTurnOutcome, RecordedChatTurn } from "../gateway/server";
 
 export { repoRoot };
 export {
@@ -135,7 +137,7 @@ export async function ownerOperatorPiServices(
 // Every owner chat is saved (and labeled with its surface) like any other oo thread;
 // `ephemeral` is the opt-out for tests that shouldn't leave files in OO_HOME.
 export async function createOwnerOperatorSession(
-  surface: "chat" | "interactive" | "schedule" = "chat",
+  surface: OoSurface = "chat",
   opts: OwnerOperatorSessionOptions = {},
 ): Promise<OwnerOperatorSession> {
   // Eval-only: OO_EVAL_BASELINE_PROMPT swaps the Operator for a naive session-search agent
@@ -265,7 +267,7 @@ export async function shutdownSessionExtensions(session: OwnerOperatorSession["s
 const ooHome = (): string => process.env.OO_HOME ?? join(homedir(), ".owner-operator");
 export const ooSessionsDir = (): string => join(ooHome(), "sessions");
 
-export type OoSurface = "chat" | "interactive" | "schedule";
+export type OoSurface = "chat" | "interactive" | "schedule" | "widget";
 export interface OoProvenance {
   surface: OoSurface;
   origin: "owner" | "agent" | "scheduler";
@@ -348,7 +350,10 @@ export function openOoSession(path: string, provenance: OoProvenance): SessionMa
 
 export function lastAssistantText(session: OwnerOperatorSession["session"]): string {
   const msgs: any[] = (session as any).state?.messages ?? [];
-  const m = [...msgs].reverse().find((x) => x.role === "assistant");
+  return messageText([...msgs].reverse().find((x) => x.role === "assistant"));
+}
+
+function messageText(m: any): string {
   const c = m?.content;
   if (typeof c === "string") return c;
   if (Array.isArray(c)) return c.filter((p: any) => p?.type === "text").map((p: any) => p.text).join("");
@@ -362,6 +367,258 @@ export function lastAssistantError(session: OwnerOperatorSession["session"]): st
   return typeof message.errorMessage === "string" && message.errorMessage.trim()
     ? message.errorMessage.trim()
     : "model turn stopped with an error";
+}
+
+// A widget chat turn is bracketed in its transcript by these entries. The start is on disk before
+// the send is acknowledged and carries the question, so a turn the daemon no longer holds (it
+// restarted, or the turn failed before Pi wrote a message) still reads back; one with no end entry
+// was cut off and reads as interrupted.
+const CHAT_TURN_START = "oo-chat-turn";
+const CHAT_TURN_END = "oo-chat-turn-end";
+
+export interface WidgetChatTurnRequest {
+  chatId: string;
+  turnId: string;
+  sendId?: string;
+  prompt: string;
+  /** Aborted with the turn's end state: "stopped" by the owner, "interrupted" by shutdown. */
+  signal: AbortSignal;
+  /** Reply text as it streams; `message` counts the turn's assistant messages from 0. */
+  onText(message: number, delta: string): void;
+}
+
+/** Builds the Operator session for a chat's session manager; tests swap in a faux model. */
+export type WidgetSessionOpener = (sessionManager: SessionManager, cwd: string) => Promise<OwnerOperatorSession["session"]>;
+
+/** The chat's task directory: its selected worktree, or `fallbackCwd`; throws when the selection is unavailable. */
+export type WidgetCwdResolver = (chatId: string, fallbackCwd: string) => Promise<string>;
+
+const openWidgetSession: WidgetSessionOpener = async (sessionManager, cwd) => {
+  if (!isOnboarded()) throw new Error("Owner Operator setup required; run `oo` interactively.");
+  return (await createOwnerOperatorSession("widget", { cwd, sessionManager })).session;
+};
+
+interface SavedChatTurn extends RecordedChatTurn {
+  sendId?: string;
+}
+
+export interface SavedWidgetChat {
+  path: string;
+  /** The conversation the next turn continues: the session's active branch. */
+  history: RecordedChatTurn[];
+  /** Every bracketed turn on any branch, for lookups by turn or send id. */
+  turns: SavedChatTurn[];
+}
+
+/** A saved widget chat, "foreign" when the session id belongs to a thread begun elsewhere, or
+ * undefined when no session has the id. */
+export function readWidgetChat(chatId: string): SavedWidgetChat | "foreign" | undefined {
+  const path = findOoSession(chatId);
+  if (!path) return undefined;
+  const sessionManager = SessionManager.open(path, ooSessionsDir());
+  if (creationSurface(sessionManager) !== "widget") return "foreign";
+  const turns = chatTurns(sessionManager.getEntries()).filter((turn) => turn.turnId !== null);
+  const ended = new Set(turns.filter((turn) => turn.state !== "interrupted").map((turn) => turn.turnId));
+  return {
+    path,
+    // A turn whose end lies on another branch was edited away from here; what this branch holds
+    // is its own exchange.
+    history: chatTurns(sessionManager.getBranch()).map(({ turnId, question, answer, state, error }) =>
+      state === "interrupted" && ended.has(turnId)
+        ? { turnId: null, question, answer, state: "completed" as const }
+        : { turnId, question, answer, state, ...(error ? { error } : {}) }),
+    turns,
+  };
+}
+
+/** The exact session id anywhere in the product store. Pi's findById also matches the header cwd,
+ * which is the checkout's path and changes with every pinned runtime install. */
+function findOoSession(id: string): string | undefined {
+  const dir = ooSessionsDir();
+  let files: string[];
+  try { files = readdirSync(dir).filter((file) => file.endsWith(".jsonl")); } catch { return undefined; }
+  const named = files.filter((file) => file.endsWith(`_${id}.jsonl`));
+  for (const file of [...named, ...files.filter((file) => !named.includes(file))]) {
+    const path = join(dir, file);
+    if (sessionHeaderId(path) === id) return path;
+  }
+  return undefined;
+}
+
+function sessionHeaderId(path: string): string | undefined {
+  const fd = openSync(path, "r");
+  try {
+    const buffer = Buffer.alloc(64 * 1024);
+    const line = buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, 0)).toString("utf8").split("\n", 1)[0];
+    const header = JSON.parse(line ?? "") as { type?: string; id?: string };
+    return header.type === "session" ? header.id : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The scanner's creation-surface rule (scan-active-transcripts.mjs): the first provenance stamp,
+ * when no message precedes it and a fork did not copy it from its parent. */
+function creationSurface(sessionManager: SessionManager): string | null {
+  const header = sessionManager.getHeader();
+  const forkedAt = header?.parentSession ? Date.parse(header.timestamp) : -Infinity;
+  for (const entry of sessionManager.getEntries()) {
+    if (entry.type === "message") return null;
+    if (entry.type === "custom" && entry.customType === "oo-provenance") {
+      const surface = (entry.data as { surface?: unknown } | undefined)?.surface;
+      return Date.parse(entry.timestamp) >= forkedAt && typeof surface === "string" ? surface : null;
+    }
+  }
+  return null;
+}
+
+/** Questions asked before turns were bracketed read as completed turns with no id. */
+function chatTurns(entries: SessionEntry[]): SavedChatTurn[] {
+  type Data = { turnId?: string; sendId?: string; question?: string; state?: ChatTurnOutcome["state"]; error?: string };
+  const data = (entry: SessionEntry, type: string): Data | undefined =>
+    entry.type === "custom" && entry.customType === type ? (entry.data ?? {}) as Data : undefined;
+  const turns: SavedChatTurn[] = [];
+  let open: SavedChatTurn | undefined;
+  let asked = false;
+  for (const entry of entries) {
+    const start = data(entry, CHAT_TURN_START);
+    const end = data(entry, CHAT_TURN_END);
+    if (start?.turnId) {
+      open = {
+        turnId: start.turnId,
+        ...(start.sendId ? { sendId: start.sendId } : {}),
+        question: start.question ?? "",
+        answer: "",
+        state: "interrupted",
+      };
+      asked = false;
+      turns.push(open);
+    } else if (end?.state) {
+      const turn = [...turns].reverse().find((candidate) => candidate.turnId === end.turnId);
+      if (turn) {
+        turn.state = end.state;
+        if (end.error) turn.error = end.error;
+      }
+      if (open === turn) open = undefined;
+    } else if (entry.type === "message" && entry.message.role === "user") {
+      if (open && !asked) {
+        asked = true;
+        open.question = messageText(entry.message) || open.question;
+      } else {
+        open = undefined;
+        turns.push({ turnId: null, question: messageText(entry.message), answer: "", state: "completed" });
+      }
+    } else if (entry.type === "message" && entry.message.role === "assistant" && turns.length) {
+      turns.at(-1)!.answer = messageText(entry.message);
+    }
+  }
+  return turns;
+}
+
+/** Writes a turn's start to the chat's transcript, creating the chat when `path` is undefined, and
+ * returns the session manager the turn runs on. Pi writes a new session file only with its first
+ * message, so a new chat is written here first and reopened. */
+export function beginWidgetChatTurn(
+  chatId: string,
+  path: string | undefined,
+  turn: { turnId: string; sendId?: string; question: string },
+): SessionManager {
+  const { workspace } = ensureOwnerOperatorWorkspace();
+  const provenance: OoProvenance = {
+    surface: "widget",
+    origin: "owner",
+    callerCwd: workspace,
+    callerRepo: basename(workspace),
+    ppid: process.ppid,
+  };
+  const start = { turnId: turn.turnId, ...(turn.sendId ? { sendId: turn.sendId } : {}), question: turn.question };
+  if (path) {
+    const sessionManager = openOoSession(path, provenance);
+    sessionManager.appendCustomEntry(CHAT_TURN_START, start);
+    return sessionManager;
+  }
+  const created = SessionManager.create(sessionIdentityCwd(), ooSessionsDir(), { id: chatId });
+  stampProvenance(created, provenance);
+  created.appendCustomEntry(CHAT_TURN_START, start);
+  const file = created.getSessionFile()!;
+  writeFileSync(file, [created.getHeader(), ...created.getEntries()].map((entry) => `${JSON.stringify(entry)}\n`).join(""), { flag: "wx" });
+  return SessionManager.open(file, ooSessionsDir());
+}
+
+/** Runs a begun turn in the chat's task directory and records how it ended. */
+export async function runWidgetChatTurn(
+  sessionManager: SessionManager,
+  request: WidgetChatTurnRequest,
+  options: { openSession?: WidgetSessionOpener; resolveCwd?: WidgetCwdResolver } = {},
+): Promise<ChatTurnOutcome> {
+  const { workspace } = ensureOwnerOperatorWorkspace();
+  const openSession = options.openSession ?? openWidgetSession;
+  const outcome = await promptWidgetTurn(request, async () => {
+    const cwd = options.resolveCwd ? await options.resolveCwd(request.chatId, workspace) : workspace;
+    return await openSession(sessionManager, cwd);
+  });
+  // A turn that failed or stopped before Pi wrote the question leaves no conversation, and the
+  // session monitor only lists threads with one; record the question once so the chat has a row.
+  const branch = sessionManager.getBranch();
+  const start = branch.findIndex((entry) => entry.type === "custom" && entry.customType === CHAT_TURN_START
+    && (entry.data as { turnId?: string } | undefined)?.turnId === request.turnId);
+  if (!branch.slice(start + 1).some((entry) => entry.type === "message" && entry.message.role === "user")) {
+    sessionManager.appendMessage({ role: "user", content: request.prompt, timestamp: Date.now() });
+  }
+  sessionManager.appendCustomEntry(CHAT_TURN_END, {
+    turnId: request.turnId,
+    state: outcome.state,
+    ...(outcome.error ? { error: outcome.error } : {}),
+  });
+  return outcome;
+}
+
+async function promptWidgetTurn(
+  request: WidgetChatTurnRequest,
+  open: () => Promise<OwnerOperatorSession["session"]>,
+): Promise<ChatTurnOutcome> {
+  const { signal } = request;
+  const ended = (): ChatTurnOutcome["state"] => signal.reason === "interrupted" ? "interrupted" : "stopped";
+  if (signal.aborted) return { state: ended(), text: "" };
+  let session: OwnerOperatorSession["session"];
+  try {
+    session = await open();
+  } catch (error) {
+    if (signal.aborted) return { state: ended(), text: "" };
+    return { state: "error", text: "", error: error instanceof Error ? error.message : String(error) };
+  }
+  const abort = (): void => { void session.abort(); };
+  let message = -1;
+  let text = "";
+  const unsubscribe = session.subscribe((event) => {
+    if (event.type === "message_start" && event.message.role === "assistant") message += 1;
+    if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
+      request.onText(message, event.assistantMessageEvent.delta);
+    }
+    if (event.type === "message_end" && event.message.role === "assistant") text = messageText(event.message);
+  });
+  try {
+    if (signal.aborted) return { state: ended(), text: "" };
+    signal.addEventListener("abort", abort, { once: true });
+    // Pi latches an abort only once the run is active, and a stop during its input hooks or auth
+    // check lands before that; "started" is the first moment the abort holds.
+    await session.prompt(request.prompt, {
+      preflightResult: (disposition) => { if (disposition === "started" && signal.aborted) void session.abort(); },
+    });
+    if (signal.aborted) return { state: ended(), text };
+    const error = message < 0 ? null : lastAssistantError(session);
+    return error ? { state: "error", text, error } : { state: "completed", text };
+  } catch (error) {
+    if (signal.aborted) return { state: ended(), text };
+    return { state: "error", text, error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    signal.removeEventListener("abort", abort);
+    unsubscribe();
+    await shutdownSessionExtensions(session);
+    session.dispose();
+  }
 }
 
 /** Fresh persisted session per scheduled run; never attaches to an active Pi conversation. */
