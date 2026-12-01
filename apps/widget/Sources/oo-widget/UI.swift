@@ -1,24 +1,34 @@
 // The widget's SwiftUI content, hosted inside the floating panel. Collapsed = a small always-on
 // bar (needs-you and working counts · the fresh needs-you ticker). Expanded in place = the
-// session state in the daemon's sections and order. Nothing here computes state or order — it
-// renders the daemon's snapshot.
+// session state in the daemon's sections and order, or a chat with the Operator (ChatView.swift).
+// Nothing here computes state or order — it renders the daemon's snapshot.
 
 import SwiftUI
 
-/// The whole widget: the compact bar, plus the expanded list when opened. The floating panel
-/// auto-sizes to this view, so toggling `expanded` resizes the HUD.
+/// What the panel shows under the bar.
+enum PanelContent {
+    case collapsed, sessions, chat
+}
+
+/// The whole widget: the compact bar, plus the session list or a chat when opened. The floating
+/// panel auto-sizes to this view, so changing `content` resizes the HUD.
 struct WidgetRoot: View {
     @EnvironmentObject var client: DaemonClient
     @EnvironmentObject var panelScreen: PanelScreen
-    @State private var expanded = false
+    @State private var content = PanelContent.collapsed
+    @State private var chatId = ""
     @State private var collapsed: Set<SessionSection> = [.snoozed]
 
     private static let cornerRadius: CGFloat = 16
+    /// The chat is a phone-sized 440 × 760 panel, shorter on a short screen so the composer stays in view.
+    private var chatHeight: CGFloat { min(760, panelScreen.visibleHeight - 92) - 44 }
 
     var body: some View {
         VStack(spacing: 0) {
-            CompactBar(expanded: $expanded)
-            if expanded {
+            CompactBar(content: $content, onBubble: toggleChat)
+            if content == .chat {
+                ChatPanel(chatId: $chatId).frame(height: chatHeight)
+            } else if content == .sessions {
                 if !client.online {
                     offline
                 } else if client.setupRequired {
@@ -48,9 +58,19 @@ struct WidgetRoot: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous).strokeBorder(.white.opacity(0.08)))
         .contextMenu {
-            Button(expanded ? "Collapse" : "Expand") { expanded.toggle() }
+            Button(content == .collapsed ? "Expand" : "Collapse") { content = content == .collapsed ? .sessions : .collapsed }
             Divider()
             Button("Quit oo-widget") { NSApp.terminate(nil) }
+        }
+    }
+
+    /// The bubble opens a new chat, reusing an empty one, and closes the chat it opened.
+    private func toggleChat() {
+        if content == .chat {
+            content = .collapsed
+        } else {
+            chatId = client.newChat()
+            content = .chat
         }
     }
 
@@ -74,11 +94,13 @@ struct WidgetRoot: View {
 }
 
 /// The one header, the same collapsed and expanded: the yellow needs-you count, the green working
-/// count, and the ticker of rows that just came back to the owner. The chevron toggles the
-/// expansion; the rest of the bar stays draggable so the panel can be repositioned.
+/// count, and the ticker of rows that just came back to the owner. The bubble opens a chat; the
+/// chevron opens the session list and collapses whatever is open, so reopening never lands in a
+/// chat. The rest of the bar stays draggable so the panel can be repositioned.
 struct CompactBar: View {
     @EnvironmentObject var client: DaemonClient
-    @Binding var expanded: Bool
+    @Binding var content: PanelContent
+    let onBubble: () -> Void
 
     var body: some View {
         HStack(spacing: 0) {
@@ -102,15 +124,30 @@ struct CompactBar: View {
                 Text("daemon offline").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                 Spacer(minLength: 6)
             }
-            Button { expanded.toggle() } label: {
-                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+            Button(action: onBubble) {
+                Image(systemName: content == .chat ? "bubble.left.fill" : "bubble.left")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(content == .chat ? 0.95 : 0.6))
+                    .frame(width: 26, height: 26)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(content == .chat ? Color.white.opacity(0.08) : .clear))
+                    .contentShape(Rectangle())
+                    .overlay(alignment: .topTrailing) {
+                        // A chat waiting on the owner marks the door into the Drawer, never the session counts.
+                        if content != .chat && client.chatsWaiting() { ChatPip().offset(x: -2, y: 2) }
+                    }
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, 8)
+            .help(content == .chat ? "Close the chat" : "New chat with Owner Operator")
+            Button { content = content == .collapsed ? .sessions : .collapsed } label: {
+                Image(systemName: content == .collapsed ? "chevron.down" : "chevron.up")
                     .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.leading, 8)
-            .help(expanded ? "Collapse the panel" : "Expand the panel")
+            .padding(.leading, 2)
+            .help(content == .collapsed ? "Show sessions" : "Collapse the panel")
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
@@ -239,7 +276,7 @@ struct FreshTicker: View {
             .frame(width: geo.size.width, height: 18, alignment: .leading)
             .clipped()
             .onAppear { containerWidth = geo.size.width; restart() }
-            .onChange(of: geo.size.width) { containerWidth = $0; restart() }
+            .onChange(of: geo.size.width) { _, width in containerWidth = width; restart() }
         }
         .frame(height: 18)
         .shadow(color: .black.opacity(0.45), radius: 1, y: 0.5)

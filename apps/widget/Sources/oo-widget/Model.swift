@@ -258,3 +258,264 @@ func snoozeLabel(_ snooze: Snooze, now: Date = Date(), calendar: Calendar = .cur
     let weekday = calendar.shortWeekdaySymbols[calendar.component(.weekday, from: date) - 1]
     return "\(weekday) \(time)"
 }
+
+// MARK: - Widget chats
+
+/// How a daemon-run chat turn ended — matches the Gateway's ChatTurnEnd.
+enum TurnEnd: String, Decodable {
+    case completed, stopped, error, interrupted
+}
+
+/// One widget chat in the Drawer's history, as `GET /chats` returns it. Decodes leniently, as the
+/// session rows do.
+struct ChatRow: Decodable, Identifiable, Equatable {
+    let id: String
+    var title: String
+    /// The latest reply's text; nil before the first reply.
+    var preview: String?
+    var needsYou: Bool
+    var done: Bool
+    /// A reply landed after the latest one the owner viewed in the widget.
+    var unread: Bool
+    var createdAt: String?
+    var lastMessageAt: String?
+    /// What a seen mark sends as `through` once the owner has viewed this reply.
+    var lastReplyAt: String?
+    /// How the latest turn ended; a stopped or failed follow-up leaves `preview` on an older reply.
+    var lastTurnState: TurnEnd?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, preview, attention, done, unread, createdAt, lastMessageAt, lastReplyAt, lastTurnState
+    }
+
+    init(id: String, title: String, preview: String? = nil, needsYou: Bool = false, done: Bool = false, unread: Bool = false,
+         createdAt: String? = nil, lastMessageAt: String? = nil, lastReplyAt: String? = nil, lastTurnState: TurnEnd? = nil) {
+        self.id = id
+        self.title = title
+        self.preview = preview
+        self.needsYou = needsYou
+        self.done = done
+        self.unread = unread
+        self.createdAt = createdAt
+        self.lastMessageAt = lastMessageAt
+        self.lastReplyAt = lastReplyAt
+        self.lastTurnState = lastTurnState
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        preview = try? c.decode(String.self, forKey: .preview)
+        needsYou = (try? c.decode(String.self, forKey: .attention)) == "needs-you"
+        done = (try? c.decode(Bool.self, forKey: .done)) ?? false
+        unread = (try? c.decode(Bool.self, forKey: .unread)) ?? false
+        createdAt = try? c.decode(String.self, forKey: .createdAt)
+        lastMessageAt = try? c.decode(String.self, forKey: .lastMessageAt)
+        lastReplyAt = try? c.decode(String.self, forKey: .lastReplyAt)
+        lastTurnState = (try? c.decode(String.self, forKey: .lastTurnState)).flatMap(TurnEnd.init(rawValue:))
+    }
+}
+
+/// One event of `GET /chats/:id/turns/:turn/events`.
+enum ChatTurnEvent: Decodable, Equatable {
+    /// A reply delta, numbered by the assistant message it belongs to.
+    case text(message: Int, delta: String)
+    /// The turn's outcome; its text is the full final reply and replaces what streamed.
+    case end(TurnEnd, text: String, error: String?)
+
+    enum CodingKeys: String, CodingKey { case type, message, delta, state, text, error }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        switch try c.decode(String.self, forKey: .type) {
+        case "text":
+            self = .text(message: (try? c.decode(Int.self, forKey: .message)) ?? 0, delta: try c.decode(String.self, forKey: .delta))
+        case "end":
+            let state = TurnEnd(rawValue: (try? c.decode(String.self, forKey: .state)) ?? "") ?? .error
+            self = .end(state, text: (try? c.decode(String.self, forKey: .text)) ?? "", error: try? c.decode(String.self, forKey: .error))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown chat turn event")
+        }
+    }
+}
+
+/// Where a turn is in its life. The daemon owns it from the acknowledgement on, so a dropped
+/// connection leaves it running.
+enum TurnPhase: Equatable {
+    /// Posted, not yet acknowledged.
+    case sending
+    /// The post never reached the daemon; a retry resends the same send id.
+    case unsent
+    case running
+    case ended(TurnEnd, error: String?)
+}
+
+/// One question and its reply. `id` is local and stable: the send id for the widget's own sends,
+/// otherwise the turn id or the turn's position.
+struct ChatTurn: Identifiable, Equatable {
+    let id: String
+    var turnId: String?
+    var sendId: String?
+    let question: String
+    var phase: TurnPhase
+    /// Reply text by assistant message while the turn streams.
+    var streamed: [Int: String] = [:]
+    /// The final reply, once the turn ends.
+    var answer = ""
+    /// When this widget saw the turn start; nil for a turn it found already running.
+    var startedAt: Date?
+
+    var isRunning: Bool { phase == .sending || phase == .running }
+
+    var reply: String {
+        if case .ended = phase { return answer }
+        return streamed.keys.sorted().compactMap { streamed[$0] }.joined(separator: "\n\n")
+    }
+
+    mutating func apply(_ event: ChatTurnEvent) {
+        switch event {
+        case .text(let message, let delta):
+            guard isRunning else { return }
+            phase = .running
+            streamed[message, default: ""] += delta
+        case .end(let state, let text, let error):
+            phase = .ended(state, error: error)
+            answer = text
+            streamed = [:]
+        }
+    }
+}
+
+/// `GET /chats/:id`: a chat's turns on its active branch, and the running turn to reattach to.
+struct ChatTranscript: Decodable {
+    struct Turn: Decodable {
+        let turnId: String?
+        let question: String
+        let answer: String
+        let state: String
+        let error: String?
+    }
+
+    let chatId: String
+    let activeTurnId: String?
+    let turns: [Turn]
+
+    var chatTurns: [ChatTurn] {
+        turns.enumerated().map { index, turn in
+            let phase: TurnPhase = turn.state == "running"
+                ? .running
+                : .ended(TurnEnd(rawValue: turn.state) ?? .error, error: turn.error)
+            return ChatTurn(id: turn.turnId ?? "\(chatId)#\(index)", turnId: turn.turnId, question: turn.question,
+                            phase: phase, answer: phase == .running ? "" : turn.answer)
+        }
+    }
+}
+
+/// A chat as the Drawer lists it: the status mark it wears, in priority order.
+enum ChatStatus: Equatable {
+    case working, needsYou, done, idle
+}
+
+func chatStatus(_ row: ChatRow, running: Bool) -> ChatStatus {
+    if running { return .working }
+    if row.done { return .done }
+    if row.needsYou { return .needsYou }
+    return .idle
+}
+
+/// The line under a chat's title in the Drawer.
+func chatPreview(_ row: ChatRow, running: Bool) -> String {
+    if running { return "Working…" }
+    switch row.lastTurnState {
+    case .stopped: return "Stopped. Open the chat to retry."
+    case .error, .interrupted: return "No answer. Open the chat to retry."
+    case .completed, nil: return (row.preview ?? "").replacingOccurrences(of: "`", with: "")
+    }
+}
+
+/// A reply waiting on the owner marks the doors into the Drawer, never the session counts.
+func chatWaiting(_ row: ChatRow, running: Bool) -> Bool {
+    let status = chatStatus(row, running: running)
+    return status == .needsYou || (status == .idle && row.unread)
+}
+
+enum ChatGroupKind: String, CaseIterable, Identifiable {
+    case needsYou, working, today, earlier
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .needsYou: return "Needs you"
+        case .working: return "Working"
+        case .today: return "Today"
+        case .earlier: return "Earlier"
+        }
+    }
+}
+
+struct ChatGroup: Identifiable, Equatable {
+    let kind: ChatGroupKind
+    let rows: [ChatRow]
+    var id: ChatGroupKind { kind }
+}
+
+/// The Drawer's groups: Needs you, then Working by creation so it never shuffles, then the rest
+/// by latest message, Done included. A query keeps rows whose title or preview contains it.
+func groupChats(_ rows: [ChatRow], running: Set<String>, query: String = "", now: Date = Date(), calendar: Calendar = .current) -> [ChatGroup] {
+    let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+    let matching = rows.filter { row in
+        q.isEmpty || "\(row.title) \(chatPreview(row, running: running.contains(row.id)))".lowercased().contains(q)
+    }
+    let latest: (ChatRow, ChatRow) -> Bool = { ($0.lastMessageAt ?? "") > ($1.lastMessageAt ?? "") }
+    func kind(_ row: ChatRow) -> ChatGroupKind {
+        switch chatStatus(row, running: running.contains(row.id)) {
+        case .needsYou: return .needsYou
+        case .working: return .working
+        case .done, .idle:
+            let at = row.lastMessageAt.flatMap(parseISODate) ?? .distantPast
+            return calendar.isDate(at, inSameDayAs: now) ? .today : .earlier
+        }
+    }
+    return ChatGroupKind.allCases.compactMap { group in
+        var members = matching.filter { kind($0) == group }
+        members.sort(by: group == .working ? { ($0.createdAt ?? "") < ($1.createdAt ?? "") } : latest)
+        return members.isEmpty ? nil : ChatGroup(kind: group, rows: members)
+    }
+}
+
+/// "now", "23m", "5h", "1d" from an ISO instant.
+func chatAge(_ iso: String?, now: Date = Date()) -> String {
+    guard let at = iso.flatMap(parseISODate) else { return "" }
+    let seconds = max(0, now.timeIntervalSince(at))
+    if seconds < 60 { return "now" }
+    if seconds < 3600 { return "\(Int(seconds / 60))m" }
+    if seconds < 86400 { return "\(Int(seconds / 3600))h" }
+    return "\(Int(seconds / 86400))d"
+}
+
+/// The Message Scroller's follow rule. The view follows streamed output only while the reader is
+/// at the live edge; scrolling away or selecting releases it, and reaching the edge again, a
+/// send, or jump to latest re-engages it.
+struct ScrollFollow: Equatable {
+    /// How close to the end still counts as the live edge, in points.
+    static let tolerance: CGFloat = 24
+
+    private(set) var following = true
+
+    static func atLiveEdge(offset: CGFloat, viewport: CGFloat, content: CGFloat) -> Bool {
+        content - (offset + viewport) <= tolerance
+    }
+
+    /// A scroll position the reader or the stream produced. Only the reader's own scroll releases.
+    mutating func observe(atLiveEdge: Bool, readerScrolling: Bool) {
+        if atLiveEdge { following = true } else if readerScrolling { following = false }
+    }
+
+    /// Selecting text, or any other reading gesture, holds the view still.
+    mutating func release() { following = false }
+
+    /// A send or jump to latest: back to the live edge, following.
+    mutating func engage() { following = true }
+}

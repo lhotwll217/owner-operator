@@ -6,7 +6,7 @@ import PackageDescription
 // never its own. No external deps — only system frameworks — so `swift build` needs no network.
 let package = Package(
     name: "oo-widget",
-    platforms: [.macOS(.v13)], // MenuBarExtra(.window) lands in macOS 13
+    platforms: [.macOS("15.0")], // the chat's scroll rules read scroll phase and geometry, new in macOS 15
     targets: [
         .executableTarget(
             name: "oo-widget",
