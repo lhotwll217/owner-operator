@@ -250,10 +250,13 @@ struct ChatProof {
         print("PASS error: \(end) \(error ?? "")")
 
         // Unread: collapse before a reply lands; only the bubble's dot shows, and the counts stay.
+        // A fresh chat, since the failed chat's session keeps the missing model.
         let counts = (client.needsYou, client.working)
+        click(440 - 8 - 16, top: 44 + 22)
+        let chatE = client.chatTurns.first { $0.value.isEmpty }!.key
         send("Reply with one word: ready.")
         click(bubble, top: 22)
-        wait("the reply lands unread", 120) { client.chatRow(chatC)?.unread == true && turns(chatC).last?.isRunning == false }
+        wait("the reply lands unread", 120) { client.chatRow(chatE)?.unread == true && turns(chatE).last?.isRunning == false }
         try shot("09-unread-collapsed")
         precondition(client.chatsWaiting(), "an unread reply marks the bubble")
         precondition((client.needsYou, client.working) == counts, "the session counts ignore chats")
@@ -264,7 +267,7 @@ struct ChatProof {
         click(24, top: 44 + 22)
         try shot("10-history")
         let rowsShown = groupChats(client.chatRows, running: client.runningChats).flatMap(\.rows).map(\.id)
-        precondition(Set([chatA, chatB, chatC]).isSubset(of: rowsShown), "every chat is in the Drawer")
+        precondition(Set([chatA, chatB, chatC, chatE]).isSubset(of: rowsShown), "every chat is in the Drawer")
         // The first row sits under the Drawer's search and its first group's label.
         let firstRow = groupChats(client.chatRows, running: client.runningChats).first!.rows.first!.id
         hover(200, top: 44 + 44 + 33 + 25)

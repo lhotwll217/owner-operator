@@ -294,7 +294,7 @@ struct TurnView: View {
         case .ended(.interrupted, _):
             failure("The turn was cut off before it finished.", color: ChatPalette.yellow)
         case .ended(.error, let error):
-            failure("The Operator didn't answer\(error.map { ": \($0)" } ?? "").", color: ChatPalette.yellow)
+            failure("The Operator didn't answer\(error.map { ": \(briefError($0))" } ?? "").", color: ChatPalette.yellow)
         }
     }
 
@@ -308,6 +308,12 @@ struct TurnView: View {
         }
         .font(.system(size: 13))
     }
+}
+
+/// A provider error can carry a URL and a stack; the thread shows its first line, shortened.
+func briefError(_ error: String) -> String {
+    let line = error.split(separator: "\n").first.map(String.init) ?? error
+    return line.count > 120 ? line.prefix(119).trimmingCharacters(in: .whitespaces) + "…" : line
 }
 
 /// A small dot and a status, the mock's working and sending lines.

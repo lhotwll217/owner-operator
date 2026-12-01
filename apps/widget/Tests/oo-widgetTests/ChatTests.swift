@@ -181,6 +181,13 @@ struct ChatTests {
         #expect(chatAge(nil, now: now) == "")
     }
 
+    @Test func aProviderErrorShowsItsFirstLineShortened() {
+        #expect(briefError("model timed out") == "model timed out")
+        let stack = "OAuth refresh failed for anthropic: " + String(repeating: "x", count: 200) + "\n    at refresh (auth.ts:1)"
+        let brief = briefError(stack)
+        #expect(brief.count == 120 && brief.hasSuffix("…") && !brief.contains("auth.ts"))
+    }
+
     // MARK: Scroll follow
 
     @Test func liveEdgeAllowsASmallGap() {
