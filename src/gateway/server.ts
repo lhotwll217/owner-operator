@@ -89,6 +89,7 @@ export interface ChatTurnOutcome {
   state: ChatTurnEnd;
   /** The turn's final reply text; a client replaces what it streamed with it. */
   text: string;
+  replyAt?: string;
   error?: string;
 }
 
@@ -106,6 +107,8 @@ export interface ChatTurnFeed {
 export interface RecordedChatTurn {
   /** Null for a question asked before turns carried ids. */
   turnId: string | null;
+  sendId?: string;
+  replyAt?: string;
   question: string;
   answer: string;
   state: ChatTurnEnd;

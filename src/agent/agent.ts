@@ -398,16 +398,12 @@ const openWidgetSession: WidgetSessionOpener = async (sessionManager, cwd) => {
   return (await createOwnerOperatorSession("widget", { cwd, sessionManager })).session;
 };
 
-interface SavedChatTurn extends RecordedChatTurn {
-  sendId?: string;
-}
-
 export interface SavedWidgetChat {
   path: string;
   /** The conversation the next turn continues: the session's active branch. */
   history: RecordedChatTurn[];
   /** Every bracketed turn on any branch, for lookups by turn or send id. */
-  turns: SavedChatTurn[];
+  turns: RecordedChatTurn[];
 }
 
 /** A saved widget chat, "foreign" when the session id belongs to a thread begun elsewhere, or
@@ -423,10 +419,11 @@ export function readWidgetChat(chatId: string): SavedWidgetChat | "foreign" | un
     path,
     // A turn whose end lies on another branch was edited away from here; what this branch holds
     // is its own exchange.
-    history: chatTurns(sessionManager.getBranch()).map(({ turnId, question, answer, state, error }) =>
-      state === "interrupted" && ended.has(turnId)
-        ? { turnId: null, question, answer, state: "completed" as const }
-        : { turnId, question, answer, state, ...(error ? { error } : {}) }),
+    history: chatTurns(sessionManager.getBranch()).map((turn) =>
+      turn.state === "interrupted" && ended.has(turn.turnId)
+        ? { turnId: null, question: turn.question, answer: turn.answer, state: "completed" as const,
+          ...(turn.replyAt ? { replyAt: turn.replyAt } : {}) }
+        : turn),
     turns,
   };
 }
@@ -475,12 +472,12 @@ function creationSurface(sessionManager: SessionManager): string | null {
 }
 
 /** Questions asked before turns were bracketed read as completed turns with no id. */
-function chatTurns(entries: SessionEntry[]): SavedChatTurn[] {
+function chatTurns(entries: SessionEntry[]): RecordedChatTurn[] {
   type Data = { turnId?: string; sendId?: string; question?: string; state?: ChatTurnOutcome["state"]; error?: string };
   const data = (entry: SessionEntry, type: string): Data | undefined =>
     entry.type === "custom" && entry.customType === type ? (entry.data ?? {}) as Data : undefined;
-  const turns: SavedChatTurn[] = [];
-  let open: SavedChatTurn | undefined;
+  const turns: RecordedChatTurn[] = [];
+  let open: RecordedChatTurn | undefined;
   let asked = false;
   for (const entry of entries) {
     const start = data(entry, CHAT_TURN_START);
@@ -511,10 +508,21 @@ function chatTurns(entries: SessionEntry[]): SavedChatTurn[] {
         turns.push({ turnId: null, question: messageText(entry.message), answer: "", state: "completed" });
       }
     } else if (entry.type === "message" && entry.message.role === "assistant" && turns.length) {
-      turns.at(-1)!.answer = messageText(entry.message);
+      const turn = turns.at(-1)!;
+      turn.answer = messageText(entry.message);
+      turn.replyAt = widgetReplyAt(entry);
+      if (!turn.replyAt) delete turn.replyAt;
     }
   }
   return turns;
+}
+
+// The session monitor uses the transcript entry timestamp for the same final, nonempty reply.
+function widgetReplyAt(entry: SessionEntry): string | undefined {
+  if (entry.type !== "message" || entry.message.role !== "assistant"
+    || entry.message.stopReason === "toolUse" || !messageText(entry.message).trim()) return undefined;
+  const time = Date.parse(entry.timestamp);
+  return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
 }
 
 /** Writes a turn's start to the chat's transcript, creating the chat when `path` is undefined, and
@@ -567,12 +575,14 @@ export async function runWidgetChatTurn(
   if (!branch.slice(start + 1).some((entry) => entry.type === "message" && entry.message.role === "user")) {
     sessionManager.appendMessage({ role: "user", content: request.prompt, timestamp: Date.now() });
   }
+  const lastAssistant = branch.slice(start + 1).reverse().find((entry) => entry.type === "message" && entry.message.role === "assistant");
+  const replyAt = lastAssistant && widgetReplyAt(lastAssistant);
   sessionManager.appendCustomEntry(CHAT_TURN_END, {
     turnId: request.turnId,
     state: outcome.state,
     ...(outcome.error ? { error: outcome.error } : {}),
   });
-  return outcome;
+  return replyAt ? { ...outcome, replyAt } : outcome;
 }
 
 async function promptWidgetTurn(
