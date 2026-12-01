@@ -7,14 +7,14 @@ import { tempOoHome, waitFor } from "./test/helpers";
 const { dir, cleanup } = tempOoHome("oo-ask-gateway");
 const state = new State(join(dir, "state.db"), { now: () => "2026-12-01T10:00:00.000Z", activeWindow: "1d" });
 const asked: string[] = [];
-let hungUp = false;
+let hungUp = 0;
 const ask: GatewayAsk = {
   run: async (prompt, signal) => {
     asked.push(prompt);
     if (prompt === "fail") throw new Error("model turn stopped with an error");
     if (prompt === "hang") {
       await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
-      hungUp = true;
+      hungUp += 1;
       throw new Error("aborted");
     }
     return { text: `answer to ${prompt}`, sessionId: "ask-session" };
@@ -30,6 +30,7 @@ const gateway = await startGateway({
   ready: () => ({ ready: true, setupRequired: false, modules: { state: true, sessionMonitor: true, scheduler: true, gateway: true } }),
   port: 0,
 });
+let closed = false;
 const post = (body: unknown, signal?: AbortSignal) => fetch(`http://127.0.0.1:${gateway.port}/ask`, {
   method: "POST",
   headers: { authorization: "Bearer token", "content-type": "application/json" },
@@ -56,11 +57,22 @@ try {
   await waitFor(() => asked.includes("hang"), 1_000, "the hanging ask started");
   caller.abort();
   await pending;
-  await waitFor(() => hungUp, 1_000, "hanging up aborts the Operator turn");
+  await waitFor(() => hungUp === 1, 1_000, "hanging up aborts the Operator turn");
 
-  process.stdout.write("ok — gateway ask: validates the prompt, returns only the answer, reports failure, aborts on hang-up\n");
+  const open = post({ prompt: "hang" }).catch(() => undefined);
+  await waitFor(() => asked.filter((p) => p === "hang").length === 2, 1_000, "a second hanging ask started");
+  closed = true;
+  const closedInTime = await Promise.race([
+    gateway.close().then(() => true),
+    new Promise<false>((resolve) => setTimeout(() => resolve(false), 1_000).unref()),
+  ]);
+  assert.ok(closedInTime, "closing does not wait out the turn");
+  assert.equal(hungUp, 2, "closing the gateway aborts an open ask");
+  await open;
+
+  process.stdout.write("ok — gateway ask: validates the prompt, returns only the answer, reports failure, aborts on hang-up and on close\n");
 } finally {
-  await gateway.close();
+  if (!closed) await gateway.close();
   state.close();
   cleanup();
 }

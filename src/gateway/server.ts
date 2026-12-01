@@ -154,6 +154,8 @@ function hasValidAuthorization(header: string | undefined, authToken: string): b
 export async function startGateway(options: GatewayOptions): Promise<RunningGateway> {
   const streams = new Set<ServerResponse>();
   const runLogStreams = new Set<ServerResponse>();
+  const openAsks = new Set<AbortController>();
+  let closing = false;
   const broadcast = (event: GatewayEvent): void => {
     const frame = `data: ${JSON.stringify(event)}\n\n`;
     for (const stream of streams) stream.write(frame);
@@ -231,11 +233,16 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
         const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
         if (!prompt) return respond(400, { error: "prompt must be a non-empty string" });
         const hangUp = new AbortController();
+        openAsks.add(hangUp);
         response.on("close", () => { if (!response.writableFinished) hangUp.abort(); });
         try {
           return respond(200, await options.ask.run(prompt, hangUp.signal));
         } catch (error) {
+          // server.close() has already swept idle sockets, so a kept-alive one would hold it open.
+          if (closing) response.setHeader("connection", "close");
           return respond(502, { error: error instanceof Error ? error.message : String(error) });
+        } finally {
+          openAsks.delete(hangUp);
         }
       }
 
@@ -457,6 +464,9 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
     port,
     async close() {
       unsubscribe();
+      closing = true;
+      // server.close() waits for open requests, and an ask holds its request for the whole turn.
+      for (const ask of openAsks) ask.abort();
       for (const stream of streams) stream.end();
       streams.clear();
       for (const stream of runLogStreams) stream.end();
