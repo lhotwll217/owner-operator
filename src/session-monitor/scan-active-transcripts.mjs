@@ -452,7 +452,8 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
   let project = null, sessionId = null, entrypoint = null, firstTs = 0, lastTs = 0, lastLifecycle = null;
   let originator = null, srcHint = null;   // codex session_meta provenance (→ detectUi)
   let ooProvenance = null;                 // latest valid product-owned invocation stamp
-  let ooSurface = null;                    // surface of the first valid stamp: where the session began
+  let ooSurface;                           // creation surface: undefined until decided, null when unknown
+  let piForkedAt = 0;                      // header time of a Pi fork; older entries were copied from the parent
   let cursorTail = null;                   // cursor: {role, lastBlock} of the LAST record
   // posthog-code (ACP): assistant narration arrives as many small agent_message chunks per
   // turn — buffer and flush as ONE assistant turn on the next user prompt. Turn completion is
@@ -584,10 +585,14 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
       if (o.type === "session") {
         if (o.cwd) project = o.cwd;
         if (o.id) sessionId = o.id;
+        if (o.parentSession) piForkedAt = ts;
       } else if (namespace === "owner-operator" && o.type === "custom") {
-        ooProvenance = ownerOperatorProvenance(o) ?? ooProvenance;
-        ooSurface ??= ooProvenance?.surface ?? null;
+        const stamp = ownerOperatorProvenance(o);
+        ooProvenance = stamp ?? ooProvenance;
+        // A stamp copied into a fork, or one written after a turn, is not where this session began.
+        if (stamp && ooSurface === undefined) ooSurface = ts >= piForkedAt ? stamp.surface : null;
       } else if (o.type === "message") {
+        if (ooSurface === undefined) ooSurface = null;
         const m = o.message || {};
         if (m.role === "user" || m.role === "assistant") {
           const text = claudeText(m.content); // same shape: string or [{type:"text",text}] blocks
@@ -767,7 +772,7 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
     ui: app ?? detectUi(source, project, entrypoint, { originator, srcHint }), // App the session came from
     entrypoint: entrypoint || (source === "codex" ? "codex" : null),
     // A resumed session is restamped with the resuming surface, so the first stamp is kept.
-    surface: namespace === "owner-operator" ? ooSurface : null,
+    surface: namespace === "owner-operator" ? ooSurface ?? null : null,
     project,
     ...(diff ? { diffAdded: diff.added, diffDeleted: diff.deleted } : {}),
     // PostHog Code runs local or in a PostHog-owned cloud sandbox; a cloud run works while the

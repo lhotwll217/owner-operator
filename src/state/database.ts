@@ -176,6 +176,8 @@ export interface ThreadObservation {
   diffDeleted?: number;
   /** Deep link into the session's own app. Every observation replaces it; absent clears it. */
   link?: string | null;
+  /** Creation surface of a product session. Every observation replaces it, so a session that
+   * moves to an external store reads NULL. */
   surface?: ThreadSurface | null;
 }
 
@@ -860,7 +862,7 @@ export class ThreadDb {
              ELSE COALESCE(excluded.diff_deleted, threads.diff_deleted) END,
            raw_topic = COALESCE(excluded.raw_topic, threads.raw_topic),
            link = excluded.link,
-           surface = COALESCE(excluded.surface, threads.surface)`,
+           surface = excluded.surface`,
       ).run(
         observation.id, observation.repo ?? null, observation.project ?? null,
         observation.app ?? null, observation.source ?? null, observation.transcriptPath ?? null,
