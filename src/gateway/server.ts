@@ -232,14 +232,16 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
         const body = await readBody(request) as { prompt?: unknown } | null;
         const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
         if (!prompt) return respond(400, { error: "prompt must be a non-empty string" });
-        const hangUp = new AbortController();
-        openAsks.add(hangUp);
-        response.on("close", () => { if (!response.writableFinished) hangUp.abort(); });
         const answer = (status: number, body: unknown): void => {
           // server.close() has already swept idle sockets, so a kept-alive one would hold it open.
           if (closing) response.setHeader("connection", "close");
           respond(status, body);
         };
+        // A body still arriving when close() swept the open asks would otherwise start a turn now.
+        if (closing) return answer(503, { error: "Owner Operator is shutting down" });
+        const hangUp = new AbortController();
+        openAsks.add(hangUp);
+        response.on("close", () => { if (!response.writableFinished) hangUp.abort(); });
         try {
           return answer(200, await options.ask.run(prompt, hangUp.signal));
         } catch (error) {
