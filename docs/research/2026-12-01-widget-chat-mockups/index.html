@@ -152,8 +152,9 @@ svg { display: block; }
 /* Variant 2: the column the panel widens into. */
 .side { width: var(--w-side); flex: none; background: rgba(255,255,255,0.03); display: flex; flex-direction: column; }
 /* Variant 3: a rail of thread tiles that peeks open to titles on hover. */
-.railslot { width: 52px; flex: none; position: relative; }
-.rail { position: absolute; top: 0; bottom: 0; left: 0; width: 52px; z-index: 2; display: flex; flex-direction: column; gap: 6px; padding: 6px 9px 12px; background: #262628; overflow: hidden; transition: width 0.16s ease, box-shadow 0.16s; }
+/* The rail stops above the composer row, so an open peek never covers where you type. */
+.railslot { width: 52px; flex: none; position: relative; background: #262628; }
+.rail { position: absolute; top: 0; bottom: 64px; left: 0; width: 52px; z-index: 2; display: flex; flex-direction: column; gap: 6px; padding: 6px 9px 12px; background: #262628; overflow: hidden; transition: width 0.16s ease, box-shadow 0.16s; }
 /* The peek waits 0.4s, so a pointer crossing the rail on its way to the chat never opens it. */
 .rail:hover { width: 250px; box-shadow: 12px 0 30px rgba(0,0,0,0.35); transition-delay: 0.4s; }
 .rail .navbtn { margin-left: 1px; }
@@ -265,7 +266,7 @@ const VARIANTS = {
     key: '3', name: 'Rail', sidebar: 'rail',
     notes: `
       <h2>3. Rail that expands</h2>
-      <p>Disclosure in three steps. A 52pt rail at the left edge shows one tile per recent thread, lettered from the first meaningful word of its title, like a Slack or Discord rail. A yellow dot marks an unread answer and a green dot a reply in progress. Rest the pointer on the rail for 0.4s and it peeks open to 250pt with every title beside its tile. The pause, from NN/g's timing guideline for hover-revealed content, keeps a pointer crossing the rail from opening it over the composer. The list button at its top opens the full list with search over the chat, as in Drawer.</p>
+      <p>Disclosure in three steps. A 52pt rail at the left edge shows one tile per recent thread, lettered from the first meaningful word of its title, like a Slack or Discord rail. A yellow dot marks an unread answer and a green dot a reply in progress. Rest the pointer on the rail for 0.4s and it peeks open to 250pt with every title beside its tile. The pause, from NN/g's timing guideline for hover-revealed content, keeps a pointer crossing the rail from opening it. The rail stops above the composer row, so an open peek never covers where you type. The list button at its top opens the full list with search over the chat, as in Drawer.</p>
       <h3>Decisions</h3>
       <ul>
         <li>Switching between recent threads takes one click with no list open.</li>
@@ -443,8 +444,8 @@ function schedule(t, turn) {
   const sentIn = variant;
   turn.timer = setTimeout(() => land(sentIn, t, turn), 2200 + Math.random() * 1800);
 }
-function retry() {
-  const t = thread(S().threadId), turn = lastTurn(t);
+function retry(el) {
+  const t = thread(S().threadId), turn = t.turns[Number(el.dataset.turn)];
   Object.assign(turn, { state: 'pending', sent: Date.now(), retried: true });
   schedule(t, turn);
   render({ focus: 'composer' });
@@ -493,10 +494,10 @@ function chatView() {
   const draft = s.drafts[t.id] || '';
   const listBtn = v.sidebar === 'rail' ? '<span></span>'
     : `<button class="navbtn ${s.sidebar ? 'on' : ''}" data-act="sidebar" title="${s.sidebar ? 'Hide chats' : 'Chats'}">${ICON.list}</button>`;
-  const turns = t.turns.map(x => `
+  const turns = t.turns.map((x, i) => `
     <div class="q">${esc(x.q)}</div>
     ${x.state === 'pending' ? `<div class="working" data-since="${x.sent}"><i></i><span>Working · ${elapsed(x.sent)}</span></div>`
-      : x.state === 'failed' ? `<div class="failed">The Operator didn't answer: the model request timed out. <button data-act="retry">Retry</button></div>`
+      : x.state === 'failed' ? `<div class="failed">The Operator didn't answer: the model request timed out. <button data-act="retry" data-turn="${i}">Retry</button></div>`
       : `<div class="a">${md(x.a)}</div>`}`).join('');
   const body = t.turns.length
     ? `<div class="stack"><div class="stamp">${Date.now() - t.turns[0].sent < DAY ? 'Today' : 'Yesterday'} ${clock(t.turns[0].sent)}</div>${turns}</div>`
@@ -534,13 +535,13 @@ function threadList() {
 
 const FILLER = new Set('what which who why how when where remind me tell the a an of to did does do is are was can could you i my we our in on for and or'.split(' '));
 const glyph = title => ((title.toLowerCase().match(/[a-z0-9]+/g) || []).find(w => !FILLER.has(w)) || '?')[0].toUpperCase();
-function rail() {
+function rail(behind) {
   const s = S();
   const items = visibleThreads().slice(0, 9).map(t => `<button class="railitem ${viewing(t.id) ? 'active' : ''}" data-open="${t.id}" title="${esc(t.title)}">
       <span class="tile">${glyph(t.title)}${threadState(t) ? `<span class="badge-dot ${threadState(t)}"></span>` : ''}</span>
       <span class="name">${esc(t.title)}</span>
     </button>`).join('');
-  return `<div class="railslot"><div class="rail"><button class="navbtn ${s.sidebar ? 'on' : ''}" data-act="sidebar" title="Chats">${ICON.list}</button>${items}</div></div>`;
+  return `<div class="railslot" ${behind}><div class="rail"><button class="navbtn ${s.sidebar ? 'on' : ''}" data-act="sidebar" title="Chats">${ICON.list}</button>${items}</div></div>`;
 }
 
 function sessionRow(x) {
@@ -589,12 +590,14 @@ function listView() {
 function panel() {
   const s = S(), v = V();
   const wide = s.content === 'chat' && v.sidebar === 'widen' && s.sidebar;
-  const overlay = `<div class="scrim ${s.sidebar ? 'show' : ''}" data-act="sidebar"></div><div class="drawer ${s.sidebar ? 'show' : ''}">${threadList()}</div>`;
+  // An open drawer takes the keyboard; a closed one is out of it.
+  const behind = s.sidebar ? 'inert' : '';
+  const overlay = `<div class="scrim ${s.sidebar ? 'show' : ''}" data-act="sidebar"></div><div class="drawer ${s.sidebar ? 'show' : ''}" ${s.sidebar ? '' : 'inert'}>${threadList()}</div>`;
   let body = '';
   if (s.content === 'chat') {
     if (v.sidebar === 'widen') body = `${wide ? `<div class="side">${threadList()}</div>` : ''}<div class="main">${chatView()}</div>`;
-    else if (v.sidebar === 'drawer') body = `<div class="main">${chatView()}</div>${overlay}`;
-    else body = `${rail()}<div class="main narrow">${chatView()}</div>${overlay}`;
+    else if (v.sidebar === 'drawer') body = `<div class="main" ${behind}>${chatView()}</div>${overlay}`;
+    else body = `${rail(behind)}<div class="main narrow" ${behind}>${chatView()}</div>${overlay}`;
   } else if (s.content === 'list') {
     body = `<div class="main">${listView()}</div>`;
   }
@@ -640,7 +643,7 @@ document.addEventListener('click', e => {
   if (el.dataset.variant) { variant = el.dataset.variant; render(); return; }
   if (el.dataset.open) { openThread(el.dataset.open); return; }
   if (el.dataset.section) { const c = S().closedSections; c.has(el.dataset.section) ? c.delete(el.dataset.section) : c.add(el.dataset.section); render(); return; }
-  ({ bubble: openBubble, chevron: toggleChevron, send, stop, retry, sidebar: toggleSidebar, new: startNew })[el.dataset.act]?.();
+  ({ bubble: openBubble, chevron: toggleChevron, send, stop, retry, sidebar: toggleSidebar, new: startNew })[el.dataset.act]?.(el);
 });
 document.addEventListener('input', e => {
   const s = S();
@@ -658,7 +661,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (e.target.id === 'search') return;
-  if (e.key === 'Enter' && e.target.matches('.row[data-open]')) { openThread(e.target.dataset.open); return; }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.row[data-open]')) { e.preventDefault(); openThread(e.target.dataset.open); return; }
   const v = Object.entries(VARIANTS).find(([, x]) => x.key === e.key);
   if (v) { variant = v[0]; render(); }
 });
