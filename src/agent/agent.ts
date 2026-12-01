@@ -2,7 +2,7 @@
 // prompt, skills, settings-driven model); frontends (CLI + pi interactive) run it.
 // pi is the engine.
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -413,18 +413,65 @@ export interface SavedWidgetChat {
 /** A saved widget chat, "foreign" when the session id belongs to a thread begun elsewhere, or
  * undefined when no session has the id. */
 export function readWidgetChat(chatId: string): SavedWidgetChat | "foreign" | undefined {
-  const path = SessionManager.findById(sessionIdentityCwd(), chatId, ooSessionsDir());
+  const path = findOoSession(chatId);
   if (!path) return undefined;
   const sessionManager = SessionManager.open(path, ooSessionsDir());
-  const entries = sessionManager.getEntries();
-  const firstStamp = entries.find((entry) => entry.type === "custom" && entry.customType === "oo-provenance");
-  if ((firstStamp as { data?: { surface?: unknown } } | undefined)?.data?.surface !== "widget") return "foreign";
+  if (creationSurface(sessionManager) !== "widget") return "foreign";
+  const turns = chatTurns(sessionManager.getEntries()).filter((turn) => turn.turnId !== null);
+  const ended = new Set(turns.filter((turn) => turn.state !== "interrupted").map((turn) => turn.turnId));
   return {
     path,
+    // A turn whose end lies on another branch was edited away from here; what this branch holds
+    // is its own exchange.
     history: chatTurns(sessionManager.getBranch()).map(({ turnId, question, answer, state, error }) =>
-      ({ turnId, question, answer, state, ...(error ? { error } : {}) })),
-    turns: chatTurns(entries).filter((turn) => turn.turnId !== null),
+      state === "interrupted" && ended.has(turnId)
+        ? { turnId: null, question, answer, state: "completed" as const }
+        : { turnId, question, answer, state, ...(error ? { error } : {}) }),
+    turns,
   };
+}
+
+/** The exact session id anywhere in the product store. Pi's findById also matches the header cwd,
+ * which is the checkout's path and changes with every pinned runtime install. */
+function findOoSession(id: string): string | undefined {
+  const dir = ooSessionsDir();
+  let files: string[];
+  try { files = readdirSync(dir).filter((file) => file.endsWith(".jsonl")); } catch { return undefined; }
+  const named = files.filter((file) => file.endsWith(`_${id}.jsonl`));
+  for (const file of [...named, ...files.filter((file) => !named.includes(file))]) {
+    const path = join(dir, file);
+    if (sessionHeaderId(path) === id) return path;
+  }
+  return undefined;
+}
+
+function sessionHeaderId(path: string): string | undefined {
+  const fd = openSync(path, "r");
+  try {
+    const buffer = Buffer.alloc(64 * 1024);
+    const line = buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, 0)).toString("utf8").split("\n", 1)[0];
+    const header = JSON.parse(line ?? "") as { type?: string; id?: string };
+    return header.type === "session" ? header.id : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The scanner's creation-surface rule (scan-active-transcripts.mjs): the first provenance stamp,
+ * when no message precedes it and a fork did not copy it from its parent. */
+function creationSurface(sessionManager: SessionManager): string | null {
+  const header = sessionManager.getHeader();
+  const forkedAt = header?.parentSession ? Date.parse(header.timestamp) : -Infinity;
+  for (const entry of sessionManager.getEntries()) {
+    if (entry.type === "message") return null;
+    if (entry.type === "custom" && entry.customType === "oo-provenance") {
+      const surface = (entry.data as { surface?: unknown } | undefined)?.surface;
+      return Date.parse(entry.timestamp) >= forkedAt && typeof surface === "string" ? surface : null;
+    }
+  }
+  return null;
 }
 
 /** Questions asked before turns were bracketed read as completed turns with no id. */
@@ -458,7 +505,7 @@ function chatTurns(entries: SessionEntry[]): SavedChatTurn[] {
     } else if (entry.type === "message" && entry.message.role === "user") {
       if (open && !asked) {
         asked = true;
-        open.question ||= messageText(entry.message);
+        open.question = messageText(entry.message) || open.question;
       } else {
         open = undefined;
         turns.push({ turnId: null, question: messageText(entry.message), answer: "", state: "completed" });
@@ -512,6 +559,14 @@ export async function runWidgetChatTurn(
     const cwd = options.resolveCwd ? await options.resolveCwd(request.chatId, workspace) : workspace;
     return await openSession(sessionManager, cwd);
   });
+  // A turn that failed or stopped before Pi wrote the question leaves no conversation, and the
+  // session monitor only lists threads with one; record the question once so the chat has a row.
+  const branch = sessionManager.getBranch();
+  const start = branch.findIndex((entry) => entry.type === "custom" && entry.customType === CHAT_TURN_START
+    && (entry.data as { turnId?: string } | undefined)?.turnId === request.turnId);
+  if (!branch.slice(start + 1).some((entry) => entry.type === "message" && entry.message.role === "user")) {
+    sessionManager.appendMessage({ role: "user", content: request.prompt, timestamp: Date.now() });
+  }
   sessionManager.appendCustomEntry(CHAT_TURN_END, {
     turnId: request.turnId,
     state: outcome.state,
@@ -531,6 +586,7 @@ async function promptWidgetTurn(
   try {
     session = await open();
   } catch (error) {
+    if (signal.aborted) return { state: ended(), text: "" };
     return { state: "error", text: "", error: error instanceof Error ? error.message : String(error) };
   }
   const abort = (): void => { void session.abort(); };

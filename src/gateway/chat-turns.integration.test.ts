@@ -1,9 +1,12 @@
 // Widget chat turns through the Gateway, on real Pi sessions and transcripts over the faux provider.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { KNOWN_SESSION_SOURCES } from "@owner-operator/core";
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -406,6 +409,141 @@ try {
   }
 
   {
+    const runtimeA = mkdtempSync(join(tmpdir(), "oo-runtime-a-"));
+    const runtimeB = mkdtempSync(join(tmpdir(), "oo-runtime-b-"));
+    process.env.OO_EVAL_CWD = runtimeA;
+    await reboot(createChatTurns({ openSession: openFauxSession }));
+    const upgraded = randomUUID();
+    faux.setResponses([fauxAssistantMessage("before the upgrade")]);
+    const before = await send(upgraded, { prompt: "asked on the old runtime", sendId: "old" });
+    await ended(upgraded, before.body.turnId);
+    process.env.OO_EVAL_CWD = runtimeB;
+    await reboot(createChatTurns({ openSession: openFauxSession }));
+    const reopened = await openChat(upgraded);
+    assert.equal(reopened.status, 200, "a chat saved by an earlier runtime opens after an upgrade");
+    assert.equal(reopened.body.turns[0]?.question, "asked on the old runtime");
+    const retry = await send(upgraded, { prompt: "asked on the old runtime", sendId: "old" });
+    assert.deepEqual([retry.status, retry.body.turnId], [200, before.body.turnId], "a retry after an upgrade returns the original turn");
+    faux.setResponses([fauxAssistantMessage("after the upgrade")]);
+    const after = await send(upgraded, { prompt: "asked on the new runtime" });
+    await ended(upgraded, after.body.turnId);
+    assert.equal(
+      readdirSync(ooSessionsDir()).filter((file) => readFileSync(join(ooSessionsDir(), file), "utf8").startsWith(`{"type":"session","version":3,"id":"${upgraded}"`)).length,
+      1,
+      "the chat keeps one transcript across the upgrade",
+    );
+    assert.deepEqual((await openChat(upgraded)).body.turns.map(({ question }) => question), ["asked on the old runtime", "asked on the new runtime"]);
+    delete process.env.OO_EVAL_CWD;
+    rmSync(runtimeA, { recursive: true, force: true });
+    rmSync(runtimeB, { recursive: true, force: true });
+  }
+
+  {
+    writeFileSync(join(dir, "session_sources.json"), JSON.stringify({ disable: KNOWN_SESSION_SOURCES, add: [] }));
+    const scanHome = mkdtempSync(join(tmpdir(), "oo-chat-scan-home-"));
+    const scanned = (id: string) => (JSON.parse(execFileSync(
+      process.execPath,
+      [fileURLToPath(new URL("../session-monitor/scan-active-transcripts.mjs", import.meta.url)), "--since", "7d", "--json", "--thread", id],
+      { encoding: "utf8", env: { ...process.env, HOME: scanHome, OO_HOME: dir } },
+    )) as { threads: Array<{ id: string; surface: string | null; topic: string }> }).threads.find((thread) => thread.id === id);
+    const userMessages = (id: string) => transcript(id).filter((line) => line.type === "message" && line.message.role === "user").length;
+
+    await reboot(createChatTurns({ openSession: async () => { throw new Error("setup failed"); } }));
+    const failedFirst = randomUUID();
+    const failed = await send(failedFirst, { prompt: "a question whose setup fails" });
+    await ended(failedFirst, failed.body.turnId);
+    assert.deepEqual(
+      (await openChat(failedFirst)).body.turns.map(({ question, state }) => [question, state]),
+      [["a question whose setup fails", "error"]],
+      "a failed first send reopens by id with its question once",
+    );
+    assert.equal(userMessages(failedFirst), 1, "the question is recorded exactly once");
+    assert.deepEqual(
+      { surface: scanned(failedFirst)?.surface, topic: scanned(failedFirst)?.topic },
+      { surface: "widget", topic: "a question whose setup fails" },
+      "a failed first send still has a widget history row",
+    );
+
+    let openGate!: () => void;
+    const opening = new Promise<void>((resolve) => { openGate = resolve; });
+    await reboot(createChatTurns({ openSession: async (sessionManager, cwd) => { await opening; return await openFauxSession(sessionManager, cwd); } }));
+    const stoppedFirst = randomUUID();
+    const stopped = await send(stoppedFirst, { prompt: "a question stopped before Pi wrote it" });
+    await stop(stoppedFirst, stopped.body.turnId);
+    openGate();
+    await ended(stoppedFirst, stopped.body.turnId);
+    assert.equal(userMessages(stoppedFirst), 1, "a stopped first send records its question exactly once");
+    assert.equal(scanned(stoppedFirst)?.topic, "a question stopped before Pi wrote it", "a stopped first send still has a widget history row");
+
+    await reboot(createChatTurns({ openSession: openFauxSession }));
+    faux.setResponses([fauxAssistantMessage("answered after the failure")]);
+    const next = await send(failedFirst, { prompt: "try again" });
+    assert.deepEqual(await ended(failedFirst, next.body.turnId), { type: "end", state: "completed", text: "answered after the failure" }, "the chat continues after a failed first send");
+    faux.setResponses([fauxAssistantMessage("a normal reply")]);
+    const normal = await send(stoppedFirst, { prompt: "and now normally" });
+    await ended(stoppedFirst, normal.body.turnId);
+    assert.equal(userMessages(stoppedFirst), 2, "a turn Pi recorded adds no second copy of its question");
+    rmSync(scanHome, { recursive: true, force: true });
+  }
+
+  {
+    await reboot(createChatTurns({ openSession: openFauxSession }));
+    const parent = randomUUID();
+    faux.setResponses([fauxAssistantMessage("parent reply")]);
+    const sent = await send(parent, { prompt: "parent question" });
+    await ended(parent, sent.body.turnId);
+    const source = SessionManager.open(SessionManager.findById(sessionIdentityCwd(), parent, ooSessionsDir())!, ooSessionsDir());
+    const forkPath = source.createBranchedSession(source.getLeafId()!)!;
+    const fork = SessionManager.open(forkPath, ooSessionsDir());
+    fork.appendMessage({ role: "user", content: "a terminal question in the fork", timestamp: Date.now() });
+    const forkId = fork.getSessionId();
+    assert.equal((await openChat(forkId)).status, 404, "a populated fork of a widget chat does not open as a chat");
+    assert.equal((await send(forkId, { prompt: "take over the fork" })).status, 409, "a send to a populated fork is refused");
+    assert.equal((await follow(forkId, sent.body.turnId)).status, 404, "a fork's copied turn is not recovered by id");
+    assert.equal((await openChat(parent)).status, 200, "the widget chat it forked from still opens");
+  }
+
+  {
+    await reboot(createChatTurns({ openSession: openFauxSession }));
+    const edited = randomUUID();
+    faux.setResponses([fauxAssistantMessage("first reply"), fauxAssistantMessage("original reply")]);
+    const first = await send(edited, { prompt: "first question" });
+    await ended(edited, first.body.turnId);
+    const original = await send(edited, { prompt: "original question" });
+    await ended(edited, original.body.turnId);
+    const session = SessionManager.open(SessionManager.findById(sessionIdentityCwd(), edited, ooSessionsDir())!, ooSessionsDir());
+    const asked = session.getEntries().filter((entry) => entry.type === "message" && entry.message.role === "user").at(-1)!;
+    session.branch(asked.parentId!);
+    session.appendMessage({ role: "user", content: "edited question", timestamp: Date.now() });
+    session.appendMessage(fauxAssistantMessage("edited reply"));
+    assert.deepEqual(
+      (await openChat(edited)).body.turns.map(({ turnId, question, answer, state }) => ({ turnId, question, answer, state })),
+      [
+        { turnId: first.body.turnId, question: "first question", answer: "first reply", state: "completed" },
+        { turnId: null, question: "edited question", answer: "edited reply", state: "completed" },
+      ],
+      "an exchange edited from a turn's question reads as its own exchange",
+    );
+    assert.deepEqual(
+      await ended(edited, original.body.turnId),
+      { type: "end", state: "completed", text: "original reply" },
+      "the original turn is still recovered by its id",
+    );
+  }
+
+  {
+    let reject!: (error: Error) => void;
+    const resolving = new Promise<string>((_resolve, fail) => { reject = fail; });
+    await reboot(createChatTurns({ openSession: openFauxSession, resolveCwd: async () => await resolving }));
+    const held = randomUUID();
+    const sent = await send(held, { prompt: "stop while the worktree resolves" });
+    assert.equal(await stop(held, sent.body.turnId), 200);
+    reject(new Error("selected worktree is unavailable"));
+    assert.deepEqual(await ended(held, sent.body.turnId), { type: "end", state: "stopped", text: "" }, "an accepted stop wins over a setup failure that follows it");
+    assert.equal((await openChat(held)).body.turns[0]?.state, "stopped", "the reopened chat records the stop");
+  }
+
+  {
     const modelless = createChatTurns({ openSession: (sessionManager, cwd) => fauxSession(sessionManager, cwd, false) });
     await chats.close();
     await gateway.close();
@@ -439,7 +577,7 @@ try {
     assert.equal(response.status, 400, `rejects ${why}`);
   }
 
-  process.stdout.write("ok — chat turns: ids on send, streaming, continuation, reconnect, stop, stale stop, repeated and busy sends, restart, reopen, delayed retry, worktree, durable start, foreign thread, active branch, release, error\n");
+  process.stdout.write("ok — chat turns: ids on send, streaming, continuation, reconnect, stop, stale stop, repeated and busy sends, restart, reopen, delayed retry, worktree, durable start, foreign thread, active branch, release, upgrade, history row, fork, edited question, stop during setup, error\n");
 } finally {
   release();
   await chats.close();

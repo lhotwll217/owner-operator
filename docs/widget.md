@@ -67,7 +67,9 @@ the connection never stops one.
   turn's start is saved and before it runs, creating the chat when the id is new. A chat runs one
   turn at a time: a send while one runs gets `409` naming it. A `sendId` the chat already used,
   even before a restart, returns its turn with `200` and runs nothing. An id belonging to a thread
-  that began elsewhere gets `409`. Each turn runs in the chat's selected worktree, as `oo` does;
+  that began elsewhere, including a populated fork of a chat, gets `409`; the creation surface
+  follows the session monitor's rule ([thread surface](sessions.md)). Each turn runs in the
+  chat's selected worktree, as `oo` does;
   an unavailable selection ends the turn in `error`.
 - `GET /chats/:id/turns/:turn/events` streams the turn as SSE: `text` events carry reply deltas
   numbered by assistant message, and one `end` event carries the state (`completed`, `stopped`,
@@ -84,7 +86,10 @@ the connection never stops one.
 The transcript brackets each turn with `oo-chat-turn`, which carries the question, and
 `oo-chat-turn-end` entries. The daemon holds only running turns; the events of a finished turn,
 including after a restart, are its `end` alone, read from there. A turn with no end entry was cut
-off and reports `interrupted`. The chat accepts a new send at once. Widget chats
+off and reports `interrupted`. A turn that fails or stops before Pi records its question
+records it once, so the chat still has a history row. An exchange edited onto a new branch from a
+turn's question reads as its own completed turn with a null `turnId`. Chats are found by exact
+session id across the whole product store, so they survive a runtime upgrade. The chat accepts a new send at once. Widget chats
 run without delegated-run delivery, so a run the Operator delegates during a turn never reports
 back into the chat.
 
