@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { GatewayEventKind, type SessionStateRow } from "@owner-operator/core";
+import type { WidgetChatRow } from "../state/database";
+import { State } from "../state/state";
+import { startGateway, type RunningGateway } from "./server";
+import { fakeScanRow, tempOoHome, waitFor } from "./test/helpers";
+
+const { dir, cleanup } = tempOoHome("oo-chat-history");
+const dbPath = join(dir, "state.db");
+const clock = () => "2026-06-12T10:00:00.000Z";
+let state = new State(dbPath, { now: clock, activeWindow: "1d" });
+
+const start = async (): Promise<RunningGateway> => await startGateway({
+  authToken: "token",
+  state,
+  monitor: { poll: async () => undefined },
+  scheduler: {} as never, agentRuns: {} as never, worktrees: {} as never,
+  query: {} as never, harness: {} as never, search: {} as never,
+  health: () => ({ ok: true, port: 0, pid: process.pid, startedAt: "now", fingerprint: "chats", stale: false, repoRoot: "/test" }),
+  ready: () => ({ ready: true, setupRequired: false, modules: { state: true, sessionMonitor: true, scheduler: true, gateway: true } }),
+  port: 0,
+});
+const chat = (id: string, lastMessageAt: string) =>
+  fakeScanRow({ id, surface: "widget", source: "pi", app: "Widget", topic: id, lastMessageAt });
+
+state.recordObservation(chat("oldest", "2026-06-09T10:00:00.000Z"));
+state.recordObservation(chat("middle", "2026-06-10T10:00:00.000Z"));
+state.recordObservation(chat("newest", "2026-06-11T10:00:00.000Z"));
+state.recordObservation(fakeScanRow({ id: "coding", lastMessageAt: "2026-06-11T12:00:00.000Z" }));
+state.appendEnrichment("middle", { attention: "needs-you", topic: "Pick a date", statusSummary: "Waiting on the owner." },
+  "2026-06-10T10:00:00.000Z");
+state.markThreadsDone(["oldest"]);
+
+let gateway = await start();
+const headers = { authorization: "Bearer token", "content-type": "application/json" };
+const url = (path: string) => `http://127.0.0.1:${gateway.port}${path}`;
+const chats = async () => await (await fetch(url("/chats"), { headers })).json() as WidgetChatRow[];
+const byId = async (id: string) => (await chats()).find((row) => row.id === id);
+const seen = (id: string, body: unknown) =>
+  fetch(url(`/chats/${encodeURIComponent(id)}/seen`), { method: "POST", headers, body: JSON.stringify(body) });
+
+try {
+  assert.equal((await fetch(url("/chats"))).status, 401, "the Gateway refuses /chats without the client token");
+
+  const listed = await chats();
+  assert.deepEqual(listed.map((row) => row.id), ["newest", "middle", "oldest"],
+    "every widget chat, newest message first, and no coding session");
+  assert.deepEqual(listed.map(({ attention, done }) => ({ attention, done })), [
+    { attention: "idle", done: false },
+    { attention: "needs-you", done: false },
+    { attention: "idle", done: true },
+  ], "each chat carries its attention, and a Done chat stays listed");
+  assert.equal(listed[1]?.title, "Pick a date");
+  assert.equal(listed[1]?.statusSummary, "Waiting on the owner.");
+  assert.ok(listed.every((row) => row.unread), "a chat the owner never viewed is unread");
+
+  const main = await (await fetch(url("/session-state"), { headers })).json() as SessionStateRow[];
+  assert.deepEqual(main.map((row) => row.id), ["coding"], "the main view still leaves widget chats out");
+
+  const frames: string[] = [];
+  const events = new AbortController();
+  const stream = await fetch(url("/events"), { headers, signal: events.signal });
+  void (async () => {
+    const decoder = new TextDecoder();
+    try {
+      for await (const chunk of stream.body!) frames.push(decoder.decode(chunk));
+    } catch { /* aborted at teardown */ }
+  })();
+  await waitFor(() => frames.some((frame) => frame.includes(":ready")), 1_000, "SSE ready");
+
+  for (const body of [{}, { through: 7 }, { through: "soon" }]) {
+    assert.equal((await seen("newest", body)).status, 400, `rejects ${JSON.stringify(body)}`);
+  }
+  assert.equal((await seen("missing", { through: "2026-06-11T10:00:00.000Z" })).status, 404);
+  assert.equal((await seen("coding", { through: "2026-06-11T12:00:00.000Z" })).status, 404, "only a widget chat has a seen mark");
+
+  const response = await seen("newest", { through: "2026-06-11T10:00:00.000Z" });
+  assert.deepEqual({ status: response.status, body: await response.json() }, { status: 200, body: { ok: true } });
+  assert.equal((await byId("newest"))?.unread, false, "seen through the latest message reads as read");
+  await waitFor(
+    () => frames.some((frame) => frame.includes(JSON.stringify({ kind: GatewayEventKind.StateChanged }))),
+    1_000,
+    "state.changed after a seen mark",
+  );
+  events.abort();
+
+  await seen("newest", { through: "2026-06-01T00:00:00.000Z" });
+  assert.equal((await byId("newest"))?.unread, false, "an older seen mark never moves the watermark back");
+
+  await seen("middle", { through: "2026-06-30T00:00:00.000Z" });
+  assert.equal((await byId("middle"))?.attention, "needs-you", "seen leaves attention alone");
+  state.recordObservation(chat("middle", "2026-06-10T11:00:00.000Z"));
+  assert.equal((await byId("middle"))?.unread, true, "a seen mark ahead of the latest message does not cover a later reply");
+
+  state.recordObservation(chat("oldest", "2026-06-12T09:00:00.000Z"));
+  const reopened = await chats();
+  assert.deepEqual({ first: reopened[0]?.id, done: reopened[0]?.done, unread: reopened[0]?.unread },
+    { first: "oldest", done: false, unread: true }, "a new message reopens a Done chat at the top");
+
+  await seen("oldest", { through: "2026-06-12T09:00:00.000Z" });
+  await gateway.close();
+  state.close();
+  state = new State(dbPath, { now: clock, activeWindow: "1d" });
+  gateway = await start();
+  assert.deepEqual((await chats()).map(({ id, unread }) => ({ id, unread })), [
+    { id: "oldest", unread: false },
+    { id: "newest", unread: false },
+    { id: "middle", unread: true },
+  ], "seen marks persist across a restart");
+
+  console.log("ok - GET /chats lists widget chats with Done, order, attention, and unread; POST /chats/:id/seen moves the watermark");
+} finally {
+  await gateway.close();
+  state.close();
+  cleanup();
+}

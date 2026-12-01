@@ -220,6 +220,7 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
       const scheduleId = /^\/schedules\/([^/]+)/.exec(url.pathname)?.[1];
       const agentRunId = /^\/agent-runs\/([^/]+)/.exec(url.pathname)?.[1];
       const chatTurn = /^\/chats\/([^/]+)(\/turns(?:\/([^/]+)\/(events|stop))?)?$/.exec(url.pathname);
+      const seenChatId = /^\/chats\/([^/]+)\/seen$/.exec(url.pathname)?.[1];
 
       if (route === "GET /health") return respond(200, options.health());
       if (route === "GET /ready") {
@@ -270,6 +271,17 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
         const outcome = options.state.snoozeThread(body.id, snooze);
         if (outcome === "past") return respond(400, { error: "snooze until must be a future instant" });
         return outcome === "missing" ? respond(404, { error: "no such thread" }) : respond(200, { ok: true });
+      }
+
+      if (route === "GET /chats") return respond(200, options.state.listWidgetChats());
+      if (seenChatId && request.method === "POST" && url.pathname === `/chats/${seenChatId}/seen`) {
+        const body = await readBody(request) as { through?: unknown } | null;
+        if (typeof body?.through !== "string" || !Number.isFinite(Date.parse(body.through))) {
+          return respond(400, { error: "through must be the lastMessageAt the owner viewed" });
+        }
+        return options.state.markChatSeen(seenChatId, body.through)
+          ? respond(200, { ok: true })
+          : respond(404, { error: "no such chat" });
       }
 
       if (route === "GET /events") {

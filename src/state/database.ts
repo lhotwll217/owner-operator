@@ -213,6 +213,19 @@ export interface DetailsRow {
   bookmarkMessageAt: string | null;
 }
 
+/** One widget chat in the Drawer's history. A Done chat reports attention `idle`. */
+export interface WidgetChatRow {
+  id: string;
+  title: string;
+  statusSummary: string | null;
+  attention: Exclude<ThreadState, "done">;
+  done: boolean;
+  /** A message landed after the latest one the owner viewed in the widget. */
+  unread: boolean;
+  createdAt: string | null;
+  lastMessageAt: string | null;
+}
+
 export interface RecordScanResult {
   added: boolean;
   stateChanged: { from: ThreadState; to: ThreadState } | null;
@@ -241,6 +254,7 @@ CREATE TABLE IF NOT EXISTS threads (
   awaiting_through_message_at TEXT,
   link TEXT,
   surface TEXT,
+  seen_through_message_at TEXT,
   enriched_through_message_at TEXT,
   enriched_while_working INTEGER NOT NULL DEFAULT 0,
   enrichment_contract INTEGER NOT NULL DEFAULT 0,
@@ -518,6 +532,7 @@ export class ThreadDb {
     this.migrateOwnerSnooze();
     this.migrateThreadLink();
     this.migrateThreadSurface();
+    this.migrateChatSeen();
     this.migrateAwaitingWork();
     // Logs stored before the per-run counter existed continue from their highest stored record.
     this.db.exec(`INSERT OR IGNORE INTO agent_run_event_sequences (run_id, last_seq)
@@ -797,6 +812,11 @@ export class ThreadDb {
   private migrateThreadSurface(): void {
     const threads = new Set(this.db.prepare("PRAGMA table_info(threads)").all().map((row) => row.name));
     if (!threads.has("surface")) this.db.exec("ALTER TABLE threads ADD COLUMN surface TEXT");
+  }
+
+  private migrateChatSeen(): void {
+    const threads = new Set(this.db.prepare("PRAGMA table_info(threads)").all().map((row) => row.name));
+    if (!threads.has("seen_through_message_at")) this.db.exec("ALTER TABLE threads ADD COLUMN seen_through_message_at TEXT");
   }
 
   private appendDetailsInTx(
@@ -1129,6 +1149,37 @@ export class ThreadDb {
         link: null,
       })),
     ], options.surface);
+  }
+
+  /** Every widget chat, newest message first. Done chats stay and nothing ages out. */
+  listWidgetChats(): WidgetChatRow[] {
+    const rows = this.db.prepare(
+      `SELECT t.id, COALESCE(t.owner_title, detail.topic, t.raw_topic, '') AS title,
+              detail.status_summary AS statusSummary,
+              ${OWNER_VISIBLE_THREAD_STATE_SQL} AS state,
+              COALESCE(t.last_message_at > COALESCE(t.seen_through_message_at, ''), 0) AS unread,
+              t.created_at AS createdAt, t.last_message_at AS lastMessageAt
+       FROM threads t JOIN thread_details detail ON detail.thread_id = t.id
+        AND detail.version = (SELECT MAX(version) FROM thread_details WHERE thread_id = t.id)
+       WHERE t.surface = 'widget'
+       ORDER BY t.last_message_at IS NULL, t.last_message_at DESC, t.id`,
+    ).all() as unknown as Array<Omit<WidgetChatRow, "attention" | "done" | "unread"> & { state: ThreadState; unread: number }>;
+    return rows.map(({ state, unread, ...row }) => ({
+      ...row,
+      attention: state === "done" ? "idle" : state,
+      done: state === "done",
+      unread: Boolean(unread),
+    }));
+  }
+
+  /** Move a widget chat's seen watermark forward to `through`, capped at its latest message so a
+   * reply that lands later still reads unread. False when no such widget chat. */
+  markChatSeen(chatId: string, through: string): boolean {
+    return Number(this.db.prepare(
+      `UPDATE threads SET seen_through_message_at =
+         MAX(COALESCE(seen_through_message_at, ''), MIN(?, COALESCE(last_message_at, '')))
+       WHERE id = ? AND surface = 'widget'`,
+    ).run(through, chatId).changes) > 0;
   }
 
   /** Live runs started by an outside caller whose child session has no indexed thread yet. The

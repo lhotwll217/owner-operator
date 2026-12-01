@@ -28,7 +28,9 @@ import {
   type SurfaceFilter,
 } from "@owner-operator/core";
 import { randomUUID } from "node:crypto";
-import { PartialAgentRunSweepError, ThreadDb, type AgentRunInsert, type AgentRunLogEntry, type SessionStateRow } from "./database";
+import {
+  PartialAgentRunSweepError, ThreadDb, type AgentRunInsert, type AgentRunLogEntry, type SessionStateRow, type WidgetChatRow,
+} from "./database";
 import { InMemoryEventBus } from "./event-bus";
 import { ownerOperatorHome } from "../shared/paths";
 
@@ -226,6 +228,27 @@ export class State {
       this.publish({
         kind: DomainEventKind.ThreadChanged,
         threadId,
+        state: current.state,
+        lastMessageAt: current.lastMessageAt,
+        needsEnrichment: false,
+      });
+    }
+    return true;
+  }
+
+  /** The widget Drawer's history: every widget chat, Done included. */
+  listWidgetChats(): WidgetChatRow[] {
+    return this.db.listWidgetChats();
+  }
+
+  /** The owner viewed a widget chat through `through`, its latest message at the time. */
+  markChatSeen(chatId: string, through: string): boolean {
+    if (!this.db.markChatSeen(chatId, through)) return false;
+    const current = this.db.resolutionRow(chatId);
+    if (current) {
+      this.publish({
+        kind: DomainEventKind.ThreadChanged,
+        threadId: chatId,
         state: current.state,
         lastMessageAt: current.lastMessageAt,
         needsEnrichment: false,
