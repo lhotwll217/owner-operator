@@ -60,6 +60,7 @@ writePi(productRoot, ownerInteractiveId, 2, {
 
 const automated = [
   ["oo-schedule", { surface: "schedule", origin: "owner" }],
+  ["oo-widget-ask", { surface: "widget", origin: "owner" }],
   ["oo-scheduler", { surface: "chat", origin: "scheduler" }],
   ["oo-agent", { surface: "chat", origin: "agent" }],
 ] as const;

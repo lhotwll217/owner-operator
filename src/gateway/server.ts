@@ -83,6 +83,16 @@ export interface GatewayWorktrees {
   resolveCwd(request: ResolveWorktreeCwdRequest): Promise<ResolveWorktreeCwdResult>;
 }
 
+export interface GatewayAsk {
+  /** One fresh Operator turn; resolves with its final text only. Aborts when the asker hangs up. */
+  run(prompt: string, signal: AbortSignal): Promise<AskAnswer>;
+}
+
+export interface AskAnswer {
+  text: string;
+  sessionId: string;
+}
+
 export interface GatewayOptions {
   authToken: string;
   state: State;
@@ -93,6 +103,7 @@ export interface GatewayOptions {
   query: GatewayQueryService;
   harness: GatewayHarness;
   search: GatewaySessionSearch;
+  ask: GatewayAsk;
   health: () => DaemonHealth;
   ready: () => DaemonReady;
   port?: number;
@@ -213,6 +224,19 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
         const outcome = options.state.snoozeThread(body.id, snooze);
         if (outcome === "past") return respond(400, { error: "snooze until must be a future instant" });
         return outcome === "missing" ? respond(404, { error: "no such thread" }) : respond(200, { ok: true });
+      }
+
+      if (route === "POST /ask") {
+        const body = await readBody(request) as { prompt?: unknown } | null;
+        const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
+        if (!prompt) return respond(400, { error: "prompt must be a non-empty string" });
+        const hangUp = new AbortController();
+        response.on("close", () => { if (!response.writableFinished) hangUp.abort(); });
+        try {
+          return respond(200, await options.ask.run(prompt, hangUp.signal));
+        } catch (error) {
+          return respond(502, { error: error instanceof Error ? error.message : String(error) });
+        }
       }
 
       if (route === "GET /events") {

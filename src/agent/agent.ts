@@ -135,7 +135,7 @@ export async function ownerOperatorPiServices(
 // Every owner chat is saved (and labeled with its surface) like any other oo thread;
 // `ephemeral` is the opt-out for tests that shouldn't leave files in OO_HOME.
 export async function createOwnerOperatorSession(
-  surface: "chat" | "interactive" | "schedule" = "chat",
+  surface: OoSurface = "chat",
   opts: OwnerOperatorSessionOptions = {},
 ): Promise<OwnerOperatorSession> {
   // Eval-only: OO_EVAL_BASELINE_PROMPT swaps the Operator for a naive session-search agent
@@ -265,7 +265,7 @@ export async function shutdownSessionExtensions(session: OwnerOperatorSession["s
 const ooHome = (): string => process.env.OO_HOME ?? join(homedir(), ".owner-operator");
 export const ooSessionsDir = (): string => join(ooHome(), "sessions");
 
-export type OoSurface = "chat" | "interactive" | "schedule";
+export type OoSurface = "chat" | "interactive" | "schedule" | "widget";
 export interface OoProvenance {
   surface: OoSurface;
   origin: "owner" | "agent" | "scheduler";
@@ -362,6 +362,34 @@ export function lastAssistantError(session: OwnerOperatorSession["session"]): st
   return typeof message.errorMessage === "string" && message.errorMessage.trim()
     ? message.errorMessage.trim()
     : "model turn stopped with an error";
+}
+
+/** The widget's one-off ask: a fresh persisted session and one turn, answered with its final text
+ * only. The widget shows the answer in place, so the session stays out of session state. */
+export async function runWidgetAsk(prompt: string, signal: AbortSignal): Promise<{ text: string; sessionId: string }> {
+  const paths = ensureOwnerOperatorWorkspace();
+  if (!isOnboarded(paths.home)) throw new Error("Owner Operator setup required; run `oo` interactively.");
+  const sessionManager = SessionManager.create(sessionIdentityCwd(), ooSessionsDir());
+  stampProvenance(sessionManager, {
+    surface: "widget",
+    origin: "owner",
+    callerCwd: paths.workspace,
+    callerRepo: basename(paths.workspace),
+    ppid: process.ppid,
+  });
+  const { session } = await createOwnerOperatorSession("widget", { cwd: paths.workspace, sessionManager });
+  const abort = (): void => { void session.abort(); };
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    await session.prompt(prompt);
+    const error = lastAssistantError(session);
+    if (error) throw new Error(error);
+    return { text: lastAssistantText(session), sessionId: sessionManager.getSessionId() };
+  } finally {
+    signal.removeEventListener("abort", abort);
+    await shutdownSessionExtensions(session);
+    session.dispose();
+  }
 }
 
 /** Fresh persisted session per scheduled run; never attaches to an active Pi conversation. */

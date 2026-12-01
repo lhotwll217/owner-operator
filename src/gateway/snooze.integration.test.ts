@@ -13,7 +13,7 @@ const gateway = await startGateway({
   state,
   monitor: { poll: async () => undefined },
   scheduler: {} as never, agentRuns: {} as never, worktrees: {} as never,
-  query: {} as never, harness: {} as never, search: {} as never,
+  query: {} as never, harness: {} as never, search: {} as never, ask: {} as never,
   health: () => ({ ok: true, port: 0, pid: process.pid, startedAt: "now", fingerprint: "snooze", stale: false, repoRoot: "/test" }),
   ready: () => ({ ready: true, setupRequired: false, modules: { state: true, sessionMonitor: true, scheduler: true, gateway: true } }),
   port: 0,

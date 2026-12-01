@@ -686,7 +686,8 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
     : userTurns.length === 0 || host?.automatedTransport;
   if (source === "codex" && srcHint?.subagent?.other === "guardian") automated = true;
   if (namespace === "owner-operator" && ooProvenance) {
-    if (ooProvenance.surface === "schedule" || ooProvenance.origin === "agent" || ooProvenance.origin === "scheduler") {
+    // A widget ask is answered in the widget itself, so it never becomes a row.
+    if (["schedule", "widget"].includes(ooProvenance.surface) || ooProvenance.origin === "agent" || ooProvenance.origin === "scheduler") {
       automated = true;
     } else if (ooProvenance.origin === "owner" && ["chat", "interactive"].includes(ooProvenance.surface)) {
       automated = false;

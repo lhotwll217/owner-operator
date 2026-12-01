@@ -8,7 +8,7 @@ import {
   ensureOwnerOperatorWorkspace,
   isOnboarded,
 } from "@owner-operator/core";
-import { startGateway, type GatewayHarness, type RunningGateway } from "../gateway/server";
+import { startGateway, type GatewayAsk, type GatewayHarness, type RunningGateway } from "../gateway/server";
 import { SessionMonitor, SessionMonitorLogEvent, type SessionMonitorOptions } from "../session-monitor/monitor";
 import { sampleEnrichment, sampleTurns, transcriptExists } from "../session-monitor/scan";
 import { Scheduler, type SchedulerOptions } from "../scheduler/scheduler";
@@ -34,6 +34,8 @@ export interface DaemonOptions {
   agentRuns?: AgentRunExecutorOptions;
   /** Injectable for tests and evals; each omitted operation observes real harnesses in this process. */
   harness?: Partial<GatewayHarness>;
+  /** Injectable for tests; the default runs a fresh Operator turn per widget ask. */
+  ask?: GatewayAsk;
   /** Injectable for tests; the default reads the owner's authorized transcript stores. */
   transcriptExists?: (sessionId: string) => Promise<boolean>;
   watch?: boolean;
@@ -180,6 +182,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
       propose: options.harness?.propose ?? ((harness) => proposeDelegatedBaseline(harness)),
     },
     search: { run: (request) => runSessionSearch(request) },
+    ask: options.ask ?? { run: async (prompt, signal) => (await import("../agent/agent")).runWidgetAsk(prompt, signal) },
     worktrees: {
       use: (request) => worktrees.use(request),
       resolveCwd: (request) => worktrees.resolveCwd(request),

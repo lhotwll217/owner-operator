@@ -33,7 +33,7 @@ export function firstCwd(raw) {
 export function ownerOperatorProvenance(entry) {
   if (
     entry?.type !== "custom" || entry.customType !== "oo-provenance" ||
-    !["chat", "interactive", "schedule"].includes(entry.data?.surface) ||
+    !["chat", "interactive", "schedule", "widget"].includes(entry.data?.surface) ||
     !["owner", "agent", "scheduler"].includes(entry.data?.origin) ||
     typeof entry.data?.callerCwd !== "string" || !entry.data.callerCwd.trim() ||
     typeof entry.data?.callerRepo !== "string" || !entry.data.callerRepo.trim()
