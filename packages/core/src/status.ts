@@ -29,6 +29,9 @@ export type ThreadState = "needs-you" | "working" | "idle" | "done";
 export type ThreadSurface = "chat" | "interactive" | "schedule" | "widget";
 export const THREAD_SURFACES: readonly ThreadSurface[] = ["chat", "interactive", "schedule", "widget"];
 
+/** How a daemon-run widget chat turn ended. */
+export type ChatTurnEnd = "completed" | "stopped" | "error" | "interrupted";
+
 /** The explicit end event a session recorded for its latest turn. */
 export type TurnEnd = "completed" | "interrupted" | "failed";
 
@@ -64,6 +67,11 @@ export interface ScanRow {
   /** No owner turn, or a non-interactive transport such as the Claude or Codex SDK. */
   automated?: boolean;
   surface?: ThreadSurface | null;
+  /** A widget chat's latest assistant reply. */
+  lastReplyAt?: string;
+  lastReplyText?: string;
+  /** How a widget chat's latest turn ended; null while a started turn has no end entry. */
+  lastTurnState?: ChatTurnEnd | null;
 }
 
 /** One polled thread with continuity across polls — the unit session-state projections use. */

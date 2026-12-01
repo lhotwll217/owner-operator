@@ -67,6 +67,8 @@ async function scanTranscripts(since: string, limit: number, files: readonly str
     ...(typeof thread.diffDeleted === "number" ? { diffDeleted: thread.diffDeleted } : {}),
     automated: Boolean(thread.automated),
     surface: thread.surface ?? null,
+    ...(thread.lastReplyAt ? { lastReplyAt: thread.lastReplyAt, lastReplyText: thread.lastReplyText } : {}),
+    ...(thread.lastTurnState !== undefined ? { lastTurnState: thread.lastTurnState } : {}),
   }));
 }
 
@@ -105,7 +107,7 @@ export class SessionMonitor {
       const scan = this.options.scan ?? scanTranscripts;
       const rows = await scan(this.options.since ?? loadActiveWindow(), this.options.limit ?? 0, files);
       if (!files.length) {
-        const missedByWindow = this.state.visibleTranscriptPathsExcept(new Set(rows.flatMap((row) => row.transcriptPath ?? [])));
+        const missedByWindow = this.state.transcriptPathsToRevisitExcept(new Set(rows.flatMap((row) => row.transcriptPath ?? [])));
         if (missedByWindow.length) rows.push(...await scan(NO_CUTOFF, 0, missedByWindow));
       }
       const claudeIds = rows.filter((row) => row.source === "claude").map((row) => row.id);

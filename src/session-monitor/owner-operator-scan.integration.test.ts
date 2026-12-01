@@ -91,6 +91,59 @@ writeLines(emptyForkId, [
   { type: "custom", customType: "oo-provenance", timestamp: at(2.9), data: chatStamp },
   ...turn(2, "fresh fork"),
 ]);
+const followUpId = "widget-chat-follow-up";
+const followUpTurn = turn(6, "first ask");
+writeLines(followUpId, [
+  { type: "session", version: 3, id: followUpId, timestamp: at(7), cwd: "(unknown)" },
+  { type: "custom", customType: "oo-provenance", timestamp: at(6.5), data: widgetStamp },
+  ...followUpTurn,
+  { type: "message", timestamp: at(5), message: { role: "user", content: "a follow-up" } },
+]);
+const widgetHeader = (id: string) => [
+  { type: "session", version: 3, id, timestamp: at(7), cwd: "(unknown)" },
+  { type: "custom", customType: "oo-provenance", timestamp: at(6.9), data: widgetStamp },
+];
+const answer = (minutesAgo: number, text: string, stopReason = "stop") => ({
+  type: "message", timestamp: at(minutesAgo), message: { role: "assistant", content: [{ type: "text", text }], stopReason },
+});
+const ask = (minutesAgo: number, text: string) => ({ type: "message", timestamp: at(minutesAgo), message: { role: "user", content: text } });
+const toolStepId = "widget-chat-tool-step";
+const firstAnswer = answer(5.9, "Four o'clock.");
+writeLines(toolStepId, [
+  ...widgetHeader(toolStepId), ask(6, "when is it?"), firstAnswer,
+  ask(5, "check the calendar"), answer(4.9, "I'll check the calendar.", "toolUse"),
+]);
+const headingAnswerId = "widget-chat-heading-answer";
+const headingAnswer = answer(4.8, "# AGENTS.md\n\nThe draft.");
+writeLines(headingAnswerId, [...widgetHeader(headingAnswerId), ask(6, "when is it?"), firstAnswer, ask(5, "draft AGENTS.md"), headingAnswer]);
+// WC2's saved turn brackets (src/agent/agent.ts): the start carries the turn id and question.
+const turnStart = (minutesAgo: number, turnId: string, question: string) =>
+  ({ type: "custom", customType: "oo-chat-turn", timestamp: at(minutesAgo), data: { turnId, sendId: `send-${turnId}`, question } });
+const turnEnd = (minutesAgo: number, turnId: string, state: string) =>
+  ({ type: "custom", customType: "oo-chat-turn-end", timestamp: at(minutesAgo), data: { turnId, state } });
+const answeredTurn = [turnStart(6.1, "t1", "when is it?"), ask(6, "when is it?"), firstAnswer, turnEnd(5.8, "t1", "completed")];
+const turnEnds = ["completed", "stopped", "error"].map((end) => {
+  const id = `widget-chat-turn-${end}`;
+  writeLines(id, [
+    ...widgetHeader(id), ...answeredTurn,
+    ...(end === "completed" ? [] : [turnStart(5.1, "t2", "and tomorrow?"), ask(5, "and tomorrow?"), turnEnd(4.9, "t2", end)]),
+  ]);
+  return id;
+});
+const runningTurnId = "widget-chat-turn-running";
+writeLines(runningTurnId, [
+  ...widgetHeader(runningTurnId), ...answeredTurn, turnStart(5.1, "t2", "and tomorrow?"), ask(5, "and tomorrow?"),
+  turnEnd(4.9, "t1", "stopped"),
+]);
+const failedFirstSendId = "widget-chat-failed-first-send";
+writeLines(failedFirstSendId, [
+  ...widgetHeader(failedFirstSendId), turnStart(6.1, "t1", "when is it?"), ask(6, "when is it?"), turnEnd(5.9, "t1", "error"),
+]);
+const unbracketedId = "widget-chat-unbracketed-follow-up";
+writeLines(unbracketedId, [
+  ...widgetHeader(unbracketedId), turnStart(6.1, "t1", "when is it?"), ask(6, "when is it?"), turnEnd(5.9, "t1", "stopped"),
+  ask(5, "asked from the terminal"), answer(4.9, "Answered there."),
+]);
 const unverifiedId = "turn-before-first-stamp";
 writeLines(unverifiedId, [
   { type: "session", version: 3, id: unverifiedId, timestamp: at(10), cwd: "(unknown)" },
@@ -119,6 +172,10 @@ interface ScanThread {
   project: string;
   automated: boolean;
   surface: string | null;
+  lastMessageAt: string;
+  lastReplyAt?: string;
+  lastReplyText?: string;
+  lastTurnState?: string | null;
 }
 const run = (...args: string[]): { count: number; threads: ScanThread[] } => JSON.parse(execFileSync(
   process.execPath,
@@ -154,6 +211,31 @@ try {
     "a widget chat resumed from the terminal keeps surface widget; the latest stamp still attributes the task",
   );
   assert.ok(external.every(({ surface }) => surface === null), "other harnesses have no surface");
+
+  const followUp = visible.threads.find(({ id }) => id === followUpId)!;
+  assert.deepEqual(
+    { lastReplyAt: followUp.lastReplyAt, lastReplyText: followUp.lastReplyText, lastMessageAfterReply: followUp.lastMessageAt > followUp.lastReplyAt! },
+    { lastReplyAt: followUpTurn[1]!.timestamp, lastReplyText: "re: first ask", lastMessageAfterReply: true },
+    "a widget chat's owner follow-up moves its last message but not its latest reply",
+  );
+  assert.ok(visible.threads.filter(({ surface }) => surface !== "widget").every(({ lastReplyAt }) => lastReplyAt === undefined),
+    "only widget chats carry their latest reply");
+
+  const reply = (id: string) => (({ lastReplyAt, lastReplyText, lastTurnState }) => ({ lastReplyAt, lastReplyText, lastTurnState }))(
+    visible.threads.find((thread) => thread.id === id)!,
+  );
+  assert.deepEqual(reply(toolStepId), { lastReplyAt: firstAnswer.timestamp, lastReplyText: "Four o'clock.", lastTurnState: "completed" },
+    "tool-step narration in a running turn is not a reply");
+  assert.deepEqual(reply(headingAnswerId), { lastReplyAt: headingAnswer.timestamp, lastReplyText: "# AGENTS.md\n\nThe draft.", lastTurnState: "completed" },
+    "an answer that looks like injected boilerplate is still the reply");
+  assert.deepEqual(turnEnds.map((id) => reply(id)), ["completed", "stopped", "error"].map((end) => ({
+    lastReplyAt: firstAnswer.timestamp, lastReplyText: "Four o'clock.", lastTurnState: end,
+  })), "the latest turn's saved outcome rides beside the last actual reply");
+  assert.equal(reply(runningTurnId).lastTurnState, null,
+    "a started turn with no end of its own has no outcome yet; an older turn's late end does not close it");
+  assert.deepEqual(reply(failedFirstSendId), { lastReplyAt: undefined, lastReplyText: undefined, lastTurnState: "error" },
+    "a first send that failed before any reply reports its error");
+  assert.equal(reply(unbracketedId).lastTurnState, "completed", "a question asked outside a daemon turn reads as completed");
 
   const surfaceOf = (id: string) => visible.threads.find((thread) => thread.id === id)?.surface;
   assert.equal(surfaceOf(populatedForkId), null, "a populated fork does not inherit the parent's copied widget stamp");

@@ -28,7 +28,10 @@ import {
   type SurfaceFilter,
 } from "@owner-operator/core";
 import { randomUUID } from "node:crypto";
-import { PartialAgentRunSweepError, ThreadDb, type AgentRunInsert, type AgentRunLogEntry, type SessionStateRow } from "./database";
+import {
+  PartialAgentRunSweepError, ThreadDb, type AgentRunInsert, type AgentRunLogEntry, type SessionStateRow, type WidgetChatRow,
+  type ChatSeenOutcome,
+} from "./database";
 import { InMemoryEventBus } from "./event-bus";
 import { ownerOperatorHome } from "../shared/paths";
 
@@ -70,8 +73,10 @@ export class State {
   recordObservation(row: ScanRow): void {
     if (isBlacklisted(this.blacklist(), { cwd: row.project, repo: row.repo })) return;
     const previous = this.db.resolutionRow(row.id);
+    // An assessment made while working writes no state, so for an unchanged message the stored
+    // state still holds; rederiving it would drop a needs-you answer kept under a live child.
     const state = !row.working && previous?.lastMessageAt === row.lastMessageAt &&
-      previous.enrichedThroughMessageAt === row.lastMessageAt && !previous.enrichedWhileWorking && previous.state !== "working"
+      previous.enrichedThroughMessageAt === row.lastMessageAt && previous.state !== "working"
       ? previous.state
       : resolveState(
       previous?.lastMessageAt
@@ -96,6 +101,9 @@ export class State {
       diffDeleted: row.diffDeleted,
       link: row.link ?? null,
       surface: row.surface ?? null,
+      lastReplyAt: row.lastReplyAt ?? null,
+      lastReplyText: row.lastReplyText ?? null,
+      lastTurnState: row.lastTurnState ?? null,
     });
 
     if (result.added || result.stateChanged || changedMessage) {
@@ -138,8 +146,11 @@ export class State {
     return this.db.transcriptPaths(this.listCurrentSessionState().map((row) => row.id));
   }
 
-  visibleTranscriptPathsExcept(scanned: ReadonlySet<string>): string[] {
-    return this.visibleTranscriptPaths().filter((path) => !scanned.has(path));
+  /** Transcripts a full poll rereads past its time window: every visible row's, and every widget
+   * chat's whose reply was never read, so the Drawer gets older Done chats' replies too. */
+  transcriptPathsToRevisitExcept(scanned: ReadonlySet<string>): string[] {
+    const paths = new Set([...this.visibleTranscriptPaths(), ...this.db.widgetTranscriptPathsMissingReply()]);
+    return [...paths].filter((path) => !scanned.has(path));
   }
 
   listEnrichmentCandidates(): EnrichmentCandidate[] {
@@ -232,6 +243,29 @@ export class State {
       });
     }
     return true;
+  }
+
+  /** The widget Drawer's history: every widget chat, Done included. */
+  listWidgetChats(): WidgetChatRow[] {
+    return this.db.listWidgetChats();
+  }
+
+  /** The owner viewed a widget chat through `through`, its latest reply at the time. Clients
+   * refetch only when the watermark advanced. */
+  markChatSeen(chatId: string, through: string): ChatSeenOutcome {
+    const outcome = this.db.markChatSeen(chatId, new Date(through).toISOString());
+    if (outcome !== "advanced") return outcome;
+    const current = this.db.resolutionRow(chatId);
+    if (current) {
+      this.publish({
+        kind: DomainEventKind.ThreadChanged,
+        threadId: chatId,
+        state: current.state,
+        lastMessageAt: current.lastMessageAt,
+        needsEnrichment: false,
+      });
+    }
+    return outcome;
   }
 
   /** Set or clear (`null`) the owner snooze. A timed snooze must end after the current instant;

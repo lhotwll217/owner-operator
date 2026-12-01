@@ -43,6 +43,9 @@ import {
 import { loadActiveWindow, parseWindowMs } from "../../packages/core/src/settings.mjs";
 import { isInjectedOwnerText, isSessionBoilerplate } from "../../packages/core/src/session-text.mjs";
 import { ownerOperatorProvenance } from "../../packages/core/src/session-cwd.mjs";
+
+/** How a daemon-run widget chat turn ended, as its `oo-chat-turn-end` entry records it. */
+const CHAT_TURN_ENDS = ["completed", "stopped", "error", "interrupted"];
 import {
   listOpenCodeSessions,
   openCodeDatabasePath,
@@ -459,6 +462,10 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
   let ooProvenance = null;                 // latest valid product-owned invocation stamp
   let ooSurface;                           // creation surface: undefined until decided, null when unknown
   let piForkedAt = 0;                      // header time of a Pi fork; older entries were copied from the parent
+  // The latest widget chat turn, read by WC2's rules (agent.ts chatTurns): an end entry closes the
+  // turn its turnId started, and a question outside a start/end bracket is a completed turn.
+  let chatTurn = null;                     // {turnId, asked} while a started turn has no end
+  let chatTurnState = null;                // how the latest turn ended; null while a started one has no end
   let cursorTail = null;                   // cursor: {role, lastBlock} of the LAST record
   // posthog-code (ACP): assistant narration arrives as many small agent_message chunks per
   // turn — buffer and flush as ONE assistant turn on the next user prompt. Turn completion is
@@ -596,9 +603,21 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
         ooProvenance = stamp ?? ooProvenance;
         // A stamp copied into a fork, or one written after a turn, is not where this session began.
         if (stamp && ooSurface === undefined) ooSurface = ts >= piForkedAt ? stamp.surface : null;
+        if (o.customType === "oo-chat-turn" && o.data?.turnId) {
+          chatTurn = { turnId: o.data.turnId, asked: false };
+          chatTurnState = null;
+        } else if (o.customType === "oo-chat-turn-end" && chatTurn && o.data?.turnId === chatTurn.turnId
+          && CHAT_TURN_ENDS.includes(o.data.state)) {
+          chatTurn = null;
+          chatTurnState = o.data.state;
+        }
       } else if (o.type === "message") {
         if (ooSurface === undefined) ooSurface = null;
         const m = o.message || {};
+        if (m.role === "user") {
+          if (chatTurn && !chatTurn.asked) chatTurn.asked = true;
+          else { chatTurn = null; chatTurnState = "completed"; }
+        }
         if (m.role === "user" || m.role === "assistant") {
           const text = claudeText(m.content); // same shape: string or [{type:"text",text}] blocks
           if (text && text.trim()) msgs.push({ role: m.role, text, ts, stop: m.stopReason });
@@ -715,6 +734,12 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
   // last record ends on a tool_use block (no yield); Claude/pi → the last assistant message is
   // a tool-use step, not an end of turn.
   const lastAsst = [...convo].reverse().find((m) => m.role === "assistant");
+  const surface = namespace === "owner-operator" ? ooSurface ?? null : null;
+  // A reply ends a turn: tool-step narration is not one. Read unfiltered records, because the
+  // boilerplate filter targets injected owner text and also matches answers such as a `# AGENTS.md` draft.
+  const lastReply = surface === "widget"
+    ? [...msgs].reverse().find((m) => m.role === "assistant" && m.stop !== "toolUse")
+    : undefined;
   let working;
   switch (source) {
     case "codex": working = lastLifecycle === "task_started"; break;
@@ -777,7 +802,11 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
     ui: app ?? detectUi(source, project, entrypoint, { originator, srcHint }), // App the session came from
     entrypoint: entrypoint || (source === "codex" ? "codex" : null),
     // A resumed session is restamped with the resuming surface, so the first stamp is kept.
-    surface: namespace === "owner-operator" ? ooSurface ?? null : null,
+    surface,
+    // The Drawer's preview and unread mark read the latest reply, which an owner follow-up
+    // does not move. Only widget chats carry it, so other sessions' text stays in their transcripts.
+    ...(lastReply ? { lastReplyAt: iso(lastReply.ts || lastMsgTs), lastReplyText: lastReply.text } : {}),
+    ...(surface === "widget" ? { lastTurnState: chatTurnState } : {}),
     project,
     ...(diff ? { diffAdded: diff.added, diffDeleted: diff.deleted } : {}),
     // PostHog Code runs local or in a PostHog-owned cloud sandbox; a cloud run works while the
