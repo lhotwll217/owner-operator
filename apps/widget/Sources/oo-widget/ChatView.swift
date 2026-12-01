@@ -507,6 +507,17 @@ struct ChatListRow: View {
     private var canMarkDone: Bool { status == .needsYou || status == .idle }
 
     var body: some View {
+        Button(action: onOpen) { label }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .overlay(alignment: .topTrailing) {
+                if hovering && canMarkDone {
+                    IconButton(systemName: "checkmark", help: "Mark done", action: onDone).padding(.top, 6).padding(.trailing, 8)
+                }
+            }
+    }
+
+    private var label: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             mark.frame(width: 12)
             VStack(alignment: .leading, spacing: 1) {
@@ -527,13 +538,6 @@ struct ChatListRow: View {
         .padding(.vertical, 8).padding(.leading, 4).padding(.trailing, 10)
         .background(RoundedRectangle(cornerRadius: 10).fill(active ? ChatPalette.fill : hovering ? ChatPalette.hover : .clear))
         .contentShape(Rectangle())
-        .onTapGesture(perform: onOpen)
-        .onHover { hovering = $0 }
-        .overlay(alignment: .topTrailing) {
-            if hovering && canMarkDone {
-                IconButton(systemName: "checkmark", help: "Mark done", action: onDone).padding(.top, 6).padding(.trailing, 8)
-            }
-        }
     }
 
     @ViewBuilder private var mark: some View {

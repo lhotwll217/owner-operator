@@ -268,19 +268,24 @@ struct ChatProof {
         try shot("10-history")
         let rowsShown = groupChats(client.chatRows, running: client.runningChats).flatMap(\.rows).map(\.id)
         precondition(Set([chatA, chatB, chatC, chatE]).isSubset(of: rowsShown), "every chat is in the Drawer")
-        // The first row sits under the Drawer's search and its first group's label.
-        let firstRow = groupChats(client.chatRows, running: client.runningChats).first!.rows.first!.id
-        hover(200, top: 44 + 44 + 33 + 25)
-        try shot("11-row-hover")
-        click(346, top: 44 + 44 + 33 + 18)
-        wait("Done lands", 20) { client.chatRow(firstRow)?.done == true }
+        // Open the first Needs you chat, the first row under the Drawer's search and its group label,
+        // then use its thread's Mark done. Synthetic mouse moves never reach SwiftUI's hover
+        // tracking, so the row's hover control is left to a real cursor.
+        let waitingChat = groupChats(client.chatRows, running: client.runningChats).first { $0.kind == .needsYou }!.rows[0].id
+        click(200, top: 44 + 44 + 33 + 25)
+        settle(1)
+        try shot("11-waiting-chat")
+        click(203, bottom: 75)
+        wait("Done lands", 20) { client.chatRow(waitingChat)?.done == true }
         settle(0.5)
+        try shot("11-done")
+        click(24, top: 44 + 22)
         try shot("11-history-done")
-        let doneGroup = groupChats(client.chatRows, running: []).first { $0.rows.contains { $0.id == firstRow } }!
+        let doneGroup = groupChats(client.chatRows, running: []).first { $0.rows.contains { $0.id == waitingChat } }!
         precondition(doneGroup.kind == .today, "a Done chat stays in history")
         click(420, top: 300)
         precondition(window.firstResponder is NSTextView, "the scrim closes the Drawer back to the chat")
-        print("PASS done: \(firstRow) listed Done in \(doneGroup.kind.title)")
+        print("PASS done: \(waitingChat) marked Done from its thread, listed in \(doneGroup.kind.title)")
 
         // Reconnecting: kill the daemon mid-reply, then restart it.
         recording = true
