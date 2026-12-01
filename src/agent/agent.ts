@@ -37,7 +37,7 @@ import { createOwnerOperatorToolDisplayExtension } from "./tool-display";
 import { callerSessionId } from "../shared/caller-session";
 import { helpTree } from "../cli/help";
 import { schemaReference } from "../state/schema-docs";
-import type { ChatTurnOutcome } from "../gateway/server";
+import type { ChatTurnOutcome, RecordedChatTurn } from "../gateway/server";
 
 export { repoRoot };
 export {
@@ -350,10 +350,10 @@ export function openOoSession(path: string, provenance: OoProvenance): SessionMa
 
 export function lastAssistantText(session: OwnerOperatorSession["session"]): string {
   const msgs: any[] = (session as any).state?.messages ?? [];
-  return assistantText([...msgs].reverse().find((x) => x.role === "assistant"));
+  return messageText([...msgs].reverse().find((x) => x.role === "assistant"));
 }
 
-function assistantText(m: any): string {
+function messageText(m: any): string {
   const c = m?.content;
   if (typeof c === "string") return c;
   if (Array.isArray(c)) return c.filter((p: any) => p?.type === "text").map((p: any) => p.text).join("");
@@ -442,7 +442,7 @@ async function promptWidgetTurn(
     if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
       request.onText(message, event.assistantMessageEvent.delta);
     }
-    if (event.type === "message_end" && event.message.role === "assistant") text = assistantText(event.message);
+    if (event.type === "message_end" && event.message.role === "assistant") text = messageText(event.message);
   });
   try {
     if (signal.aborted) return { state: ended(), text: "" };
@@ -466,25 +466,33 @@ async function promptWidgetTurn(
   }
 }
 
-/** How a chat turn ended, read from its transcript; undefined when the chat has no such turn. */
-export function recordedWidgetChatTurn(chatId: string, turnId: string): ChatTurnOutcome | undefined {
+/** A widget chat's turns as its transcript recorded them; undefined when no such chat is saved.
+ * A turn with no end entry was cut off and reads as interrupted. Questions asked before turns
+ * were bracketed read as completed turns with no id. */
+export function recordedWidgetChat(chatId: string): RecordedChatTurn[] | undefined {
   const path = SessionManager.findById(sessionIdentityCwd(), chatId, ooSessionsDir());
   if (!path) return undefined;
-  const entries = SessionManager.open(path, ooSessionsDir()).getEntries();
   const turnEntry = (entry: SessionEntry, type: string): Partial<ChatTurnOutcome & { turnId: string }> | undefined =>
     entry.type === "custom" && entry.customType === type ? (entry.data ?? {}) : undefined;
-  const start = entries.findIndex((entry) => turnEntry(entry, CHAT_TURN_START)?.turnId === turnId);
-  if (start < 0) return undefined;
-  let text = "";
-  for (const entry of entries.slice(start + 1)) {
-    if (turnEntry(entry, CHAT_TURN_START)) break;
-    if (entry.type === "message" && entry.message.role === "assistant") text = assistantText(entry.message);
+  const turns: RecordedChatTurn[] = [];
+  for (const entry of SessionManager.open(path, ooSessionsDir()).getEntries()) {
+    const current = turns.at(-1);
+    const start = turnEntry(entry, CHAT_TURN_START);
     const end = turnEntry(entry, CHAT_TURN_END);
-    if (end?.turnId === turnId && end.state) {
-      return { state: end.state, text, ...(end.error ? { error: end.error } : {}) };
+    if (start?.turnId) {
+      turns.push({ turnId: start.turnId, question: "", answer: "", state: "interrupted" });
+    } else if (end?.state && current && end.turnId === current.turnId) {
+      current.state = end.state;
+      if (end.error) current.error = end.error;
+    } else if (entry.type === "message" && entry.message.role === "user") {
+      const question = messageText(entry.message);
+      if (current?.turnId && !current.question) current.question = question;
+      else turns.push({ turnId: null, question, answer: "", state: "completed" });
+    } else if (entry.type === "message" && entry.message.role === "assistant" && current) {
+      current.answer = messageText(entry.message);
     }
   }
-  return { state: "interrupted", text };
+  return turns;
 }
 
 /** Fresh persisted session per scheduled run; never attaches to an active Pi conversation. */

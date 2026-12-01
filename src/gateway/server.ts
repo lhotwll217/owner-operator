@@ -104,7 +104,25 @@ export interface ChatTurnFeed {
   subscribe(listener: () => void): () => void;
 }
 
+export interface RecordedChatTurn {
+  /** Null for a question asked before turns carried ids. */
+  turnId: string | null;
+  question: string;
+  answer: string;
+  state: ChatTurnEnd;
+  error?: string;
+}
+
+export interface ChatView {
+  chatId: string;
+  /** The running turn, to reattach to through its events. */
+  activeTurnId: string | null;
+  turns: Array<Omit<RecordedChatTurn, "state"> & { state: ChatTurnEnd | "running" }>;
+}
+
 export interface GatewayChats {
+  /** The chat's turns in order; undefined when the chat neither runs nor is saved. */
+  chat(chatId: string): Promise<ChatView | undefined>;
   /** Starts a turn without waiting for it. A repeated sendId returns its turn; a running turn makes the chat busy. */
   send(chatId: string, prompt: string, sendId?: string): { status: "started" | "repeated" | "busy"; turnId: string };
   /** The chat's turn, live or as its transcript recorded it; undefined when the chat has no such turn. */
@@ -198,7 +216,7 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
       const route = `${request.method} ${url.pathname}`;
       const scheduleId = /^\/schedules\/([^/]+)/.exec(url.pathname)?.[1];
       const agentRunId = /^\/agent-runs\/([^/]+)/.exec(url.pathname)?.[1];
-      const chatTurn = /^\/chats\/([^/]+)\/turns(?:\/([^/]+)\/(events|stop))?$/.exec(url.pathname);
+      const chatTurn = /^\/chats\/([^/]+)(\/turns(?:\/([^/]+)\/(events|stop))?)?$/.exec(url.pathname);
 
       if (route === "GET /health") return respond(200, options.health());
       if (route === "GET /ready") {
@@ -367,8 +385,13 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
       }
 
       if (chatTurn) {
-        const [, chatId, turnId, action] = chatTurn;
+        const [, chatId, turns, turnId, action] = chatTurn;
         if (!CHAT_ID.test(chatId!)) return respond(400, { error: "chat id must be a session id: letters, digits, '.', '_', '-'" });
+        if (!turns) {
+          if (request.method !== "GET") return respond(404, { error: "unknown route" });
+          const chat = await options.chats.chat(chatId!);
+          return chat ? respond(200, chat) : respond(404, { error: "no such chat" });
+        }
         if (!action && request.method === "POST") {
           const body = await readBody(request) as { prompt?: unknown; sendId?: unknown } | null;
           const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";

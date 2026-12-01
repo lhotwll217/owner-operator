@@ -7,6 +7,7 @@ import type { WidgetSessionOpener } from "./agent";
 
 interface Turn {
   turnId: string;
+  prompt: string;
   sendId?: string;
   events: ChatTurnEvent[];
   listeners: Set<() => void>;
@@ -45,6 +46,7 @@ export function createChatTurns(options: { openSession?: WidgetSessionOpener } =
       if (current && isRunning(current)) return { status: "busy", turnId: current.turnId };
       const turn: Turn = {
         turnId: randomUUID(),
+        prompt,
         sendId,
         events: [],
         listeners: new Set(),
@@ -74,11 +76,31 @@ export function createChatTurns(options: { openSession?: WidgetSessionOpener } =
       return { status: "started", turnId: turn.turnId };
     },
 
+    async chat(chatId) {
+      const recorded = (await import("./agent")).recordedWidgetChat(chatId);
+      const live = latest.get(chatId);
+      const running = live && isRunning(live) ? live : undefined;
+      if (!recorded && !running) return undefined;
+      const turns: NonNullable<Awaited<ReturnType<GatewayChats["chat"]>>>["turns"] = recorded ?? [];
+      if (running) {
+        // A new chat's transcript reaches disk only with its first message, so the turn may not be there yet.
+        const saved = turns.find((turn) => turn.turnId === running.turnId);
+        if (saved) saved.state = "running";
+        else turns.push({ turnId: running.turnId, question: running.prompt, answer: "", state: "running" });
+      }
+      return { chatId, activeTurnId: running?.turnId ?? null, turns };
+    },
+
     async turn(chatId, turnId) {
       const live = latest.get(chatId);
       if (live?.turnId === turnId) return feedOf(live.events, live.listeners);
-      const recorded = (await import("./agent")).recordedWidgetChatTurn(chatId, turnId);
-      return recorded && feedOf([{ type: "end", ...recorded }]);
+      const recorded = (await import("./agent")).recordedWidgetChat(chatId)?.find((turn) => turn.turnId === turnId);
+      return recorded && feedOf([{
+        type: "end",
+        state: recorded.state,
+        text: recorded.answer,
+        ...(recorded.error ? { error: recorded.error } : {}),
+      }]);
     },
 
     stop(chatId, turnId) {

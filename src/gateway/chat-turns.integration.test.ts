@@ -13,7 +13,7 @@ import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { createChatTurns, type ChatTurns } from "../agent/chat-turns";
 import { ooSessionsDir, sessionIdentityCwd, type WidgetSessionOpener } from "../agent/agent";
-import { startGateway, type ChatTurnEvent, type RunningGateway } from "./server";
+import { startGateway, type ChatTurnEvent, type ChatView, type RunningGateway } from "./server";
 import { tempOoHome } from "./test/helpers";
 
 const { dir, cleanup } = tempOoHome("oo-chat-turns");
@@ -81,6 +81,10 @@ const url = (path: string): string => `http://127.0.0.1:${gateway.port}${path}`;
 const send = async (chatId: string, body: { prompt: string; sendId?: string }) => {
   const response = await fetch(url(`/chats/${chatId}/turns`), { method: "POST", headers, body: JSON.stringify(body) });
   return { status: response.status, body: await response.json() as { chatId: string; turnId: string; error?: string } };
+};
+const openChat = async (chatId: string) => {
+  const response = await fetch(url(`/chats/${chatId}`), { headers });
+  return { status: response.status, body: await response.json() as ChatView };
 };
 const stop = async (chatId: string, turnId: string) =>
   (await fetch(url(`/chats/${chatId}/turns/${turnId}/stop`), { method: "POST", headers })).status;
@@ -224,11 +228,44 @@ try {
     const { status } = await follow(chatId, randomUUID());
     assert.equal(status, 404, "an unknown turn is not found");
 
-    faux.setResponses([fauxAssistantMessage("back again")]);
+    const reopened = await openChat(chatId);
+    assert.equal(reopened.status, 200, "a fresh daemon opens a saved chat by its id");
+    assert.equal(reopened.body.activeTurnId, null, "a reopened chat with nothing running has no active turn");
+    assert.deepEqual(
+      reopened.body.turns.map(({ question, state }) => [question, state]),
+      [
+        ["remember the word teal", "completed"],
+        ["which word?", "completed"],
+        ["say something long", "completed"],
+        ["talk for a while", "stopped"],
+        ["start something", "stopped"],
+        ["start the newer one", "completed"],
+        ["run until the daemon stops", "interrupted"],
+      ],
+      "the reopened chat lists every question with how its turn ended",
+    );
+    assert.deepEqual(
+      reopened.body.turns.slice(0, 2).map(({ answer }) => answer),
+      ["the first answer", "teal, as you said"],
+      "the reopened chat carries each saved answer",
+    );
+    assert.equal(reopened.body.turns.at(-1)!.turnId, interrupted, "each saved turn keeps its id");
+    assert.equal((await openChat(randomUUID())).status, 404, "an unknown chat is not found");
+
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    faux.setResponses([async () => { await held; return fauxAssistantMessage("back again"); }]);
     const next = await send(chatId, { prompt: "are you there?" });
     assert.equal(next.status, 202, "the chat accepts a new send after a restart");
-    const after = await follow(chatId, next.body.turnId);
-    assert.equal(endOf(after.events)?.type === "end" && endOf(after.events)!.text, "back again");
+    const running = await openChat(chatId);
+    assert.equal(running.body.activeTurnId, next.body.turnId, "an open chat names its running turn");
+    assert.deepEqual(running.body.turns.at(-1), {
+      turnId: next.body.turnId, question: "are you there?", answer: "", state: "running",
+    }, "the running turn reads as running");
+    release();
+    const after = await follow(chatId, running.body.activeTurnId!);
+    assert.equal(endOf(after.events)?.type === "end" && endOf(after.events)!.text, "back again", "a client reattaches to the running turn by the id the chat named");
+    const done = await openChat(chatId);
+    assert.deepEqual([done.body.activeTurnId, done.body.turns.at(-1)!.state, done.body.turns.at(-1)!.answer], [null, "completed", "back again"]);
   }
 
   {
@@ -265,7 +302,7 @@ try {
     assert.equal(response.status, 400, `rejects ${why}`);
   }
 
-  process.stdout.write("ok — chat turns: ids on send, streaming, continuation, reconnect, stop, stale stop, repeated and busy sends, restart, error\n");
+  process.stdout.write("ok — chat turns: ids on send, streaming, continuation, reconnect, stop, stale stop, repeated and busy sends, restart, reopen, error\n");
 } finally {
   release();
   await chats.close();

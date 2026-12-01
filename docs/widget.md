@@ -70,6 +70,10 @@ the connection never stops one.
   numbered by assistant message, and one `end` event carries the state (`completed`, `stopped`,
   `error`, `interrupted`) and the full final text, which replaces what streamed. Reconnecting with
   `Last-Event-ID` resumes after the last event received, so no text repeats.
+- `GET /chats/:id` reopens a chat from its id alone: `{ chatId, activeTurnId, turns }`, each turn
+  its `turnId`, `question`, `answer`, and `state` (an end state, or `running`). A client
+  reattaches to `activeTurnId` through its events. Questions asked before turns carried ids read
+  as completed turns with a null `turnId`.
 - `POST /chats/:id/turns/:turn/stop` stops that turn only while it is the chat's running turn; a
   stop naming any other turn gets `409`.
 
