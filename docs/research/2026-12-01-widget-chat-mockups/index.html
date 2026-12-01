@@ -1,0 +1,621 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Widget chat thread mockups</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Throwaway mockup. The page chrome uses the house theme; the panel copies the widget's own
+     SwiftUI metrics (UI.swift, AskView.swift) so it reads at the real size. -->
+<style>
+:root {
+  color-scheme: dark;
+  --background: #212830;
+  --foreground: #d1d7e0;
+  --card: #262c36;
+  --muted-foreground: #9198a1;
+  --accent: #2f3742;
+  --border: #3d444d;
+  --radius: 0;
+  --font-sans: Inter, "Helvetica Neue", system-ui, -apple-system, sans-serif;
+  --font-heading: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --desk: #4a525c;
+
+  /* Widget metrics and palette, from apps/widget/Sources/oo-widget/UI.swift. */
+  --w-width: 440px;
+  --w-sidebar: 232px;
+  --w-radius: 16px;
+  --w-bg: rgba(28, 28, 30, 0.94);
+  --w-stroke: rgba(255, 255, 255, 0.08);
+  --w-text: rgba(255, 255, 255, 0.92);
+  --w-secondary: rgba(235, 235, 245, 0.6);
+  --w-tertiary: rgba(235, 235, 245, 0.32);
+  --w-divider: rgba(255, 255, 255, 0.1);
+  --w-hover: rgba(255, 255, 255, 0.06);
+  --w-button: rgba(255, 255, 255, 0.08);
+  --w-bubble: rgba(255, 255, 255, 0.12);
+  --w-yellow: #ffd60a;
+  --w-green: #32d74b;
+  --w-blue: #64a8ff;
+  --w-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--background); color: var(--foreground); font-family: var(--font-sans); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+h1, h2, h3 { font-family: var(--font-heading); font-weight: 700; letter-spacing: -0.02em; margin: 0; }
+h1 { font-size: 1.125rem; }
+h2 { font-size: 1rem; margin-bottom: 0.5rem; }
+h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted-foreground); margin: 1rem 0 0.25rem; }
+a { color: var(--foreground); }
+.label { font-family: var(--font-heading); font-size: 0.6875rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted-foreground); }
+
+.page { display: grid; grid-template-columns: minmax(0, 1fr) 400px; min-height: 100vh; }
+.topbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 1rem; padding: 0.75rem 1.25rem; border-bottom: 1px solid var(--border); }
+.switcher { display: flex; gap: 0; }
+.switcher button { font-family: var(--font-heading); font-size: 0.8rem; background: transparent; color: var(--foreground); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.75rem; cursor: pointer; margin-left: -1px; }
+.switcher button[aria-pressed="true"] { background: var(--foreground); color: var(--background); }
+.topbar .hint { margin-left: auto; color: var(--muted-foreground); font-size: 0.8rem; }
+.topbar .reset { font-family: var(--font-heading); font-size: 0.75rem; background: transparent; color: var(--muted-foreground); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.3rem 0.6rem; cursor: pointer; }
+
+/* A flat stand-in for the desktop; the panel floats at its top right, as the widget does. */
+.desk { background: var(--desk); position: relative; min-height: 760px; overflow: hidden; }
+.desk .anchor { position: absolute; top: 28px; right: 28px; }
+.notes { border-left: 1px solid var(--border); padding: 1rem 1.25rem 2rem; overflow-y: auto; max-height: calc(100vh - 52px); }
+.notes p, .notes li { font-size: 0.85rem; color: var(--foreground); }
+.notes ul { padding-left: 1.1rem; margin: 0.25rem 0; }
+.notes .tag { font-family: var(--font-heading); font-size: 0.7rem; border: 1px solid var(--border); padding: 0 0.35rem; color: var(--muted-foreground); }
+.try { border: 1px solid var(--border); padding: 0.5rem 0.75rem; background: var(--card); }
+.try ol { margin: 0.25rem 0; padding-left: 1.1rem; }
+
+/* ---------- The widget panel ---------- */
+.panel { width: var(--w-width); background: var(--w-bg); border: 1px solid var(--w-stroke); border-radius: var(--w-radius); color: var(--w-text); font-family: var(--w-font); font-size: 13px; line-height: 1.38; box-shadow: 0 18px 50px rgba(0,0,0,0.45); overflow: hidden; transition: width 0.22s ease; display: flex; flex-direction: column; }
+.panel.wide { width: calc(var(--w-width) + var(--w-sidebar)); }
+.panel button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.bar { height: 44px; display: flex; align-items: center; padding: 0 14px; flex: none; }
+.count { display: flex; align-items: center; gap: 5px; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.count.idle { color: rgba(255,255,255,0.45); }
+.count.yellow { color: var(--w-yellow); }
+.count.green { color: var(--w-green); margin-left: 14px; }
+.count .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--w-green); box-shadow: 0 0 0 3px rgba(50,215,75,0.22); margin: 0 3px; }
+.ticker { margin-left: 12px; padding-left: 12px; border-left: 1px solid rgba(255,255,255,0.16); font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+.ticker .arrow { color: rgba(255,255,255,0.55); }
+.spacer { flex: 1; }
+.barbtn { width: 24px; height: 24px; display: grid; place-items: center; color: rgba(255,255,255,0.6); border-radius: 6px; }
+.barbtn.on { color: rgba(255,255,255,0.9); }
+.barbtn:hover { background: var(--w-hover); }
+.barbtn + .barbtn { margin-left: 2px; }
+.barbtn.first { margin-left: 8px; }
+svg { display: block; }
+
+.body { display: flex; min-height: 0; position: relative; border-top: 1px solid transparent; }
+.body.open { border-top-color: var(--w-divider); }
+.main { width: var(--w-width); flex: none; display: flex; flex-direction: column; min-width: 0; position: relative; }
+
+/* Chat */
+.chathead { height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 8px; border-bottom: 1px solid var(--w-divider); flex: none; }
+.chathead .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-size: 12.5px; color: var(--w-secondary); }
+.chathead .title.fresh { font-weight: 400; color: var(--w-tertiary); }
+.chathead .back { display: flex; align-items: center; gap: 2px; color: var(--w-blue); font-size: 13px; padding: 2px 4px; border-radius: 6px; }
+.chathead .back:hover { background: var(--w-hover); }
+.iconbtn { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; background: var(--w-button); color: rgba(255,255,255,0.8); flex: none; }
+.iconbtn:hover { background: rgba(255,255,255,0.18); }
+.iconbtn.ghost { background: none; }
+.iconbtn.ghost:hover { background: var(--w-hover); }
+.iconbtn.on { background: rgba(255,255,255,0.16); }
+.iconbtn:disabled { opacity: 0.4; cursor: default; }
+.scroll { overflow-y: auto; max-height: 430px; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+.scroll.empty { display: none; }
+.q { align-self: flex-end; max-width: calc(100% - 56px); background: var(--w-bubble); border-radius: 12px; padding: 7px 10px; white-space: pre-wrap; }
+.a { white-space: pre-wrap; line-height: 1.5; }
+.a code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; background: rgba(255,255,255,0.08); padding: 0 3px; border-radius: 3px; }
+.working { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--w-secondary); }
+.working i, .gdot { width: 6px; height: 6px; border-radius: 50%; background: var(--w-green); display: inline-block; flex: none; }
+.stopped { font-size: 12px; color: var(--w-tertiary); }
+.composer { display: flex; align-items: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--w-divider); flex: none; }
+.composer.top { border-top: 0; }
+.composer textarea { flex: 1; resize: none; background: none; border: 0; outline: 0; color: var(--w-text); font: inherit; font-size: 13px; padding: 4px 0; max-height: 108px; line-height: 18px; }
+.composer textarea::placeholder { color: var(--w-tertiary); }
+
+/* Thread list, shared by the drawer, the side column, and the stack page. */
+.threads { display: flex; flex-direction: column; min-height: 0; }
+.threads .head { height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--w-divider); flex: none; }
+.threads .head .t { flex: 1; font-size: 11px; font-weight: 600; letter-spacing: 0.6px; text-transform: uppercase; color: var(--w-secondary); }
+.threads .list { overflow-y: auto; padding: 4px 6px 8px; max-height: 470px; }
+.grp { font-size: 10.5px; font-weight: 600; color: var(--w-tertiary); text-transform: uppercase; letter-spacing: 0.5px; padding: 8px 8px 3px; }
+.trow { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+.trow:hover { background: var(--w-hover); }
+.trow.active { background: rgba(255,255,255,0.1); }
+.trow .tt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+.trow .tt.unread { font-weight: 600; }
+.trow .ta { font-size: 11px; color: var(--w-secondary); display: flex; align-items: center; gap: 5px; }
+.trow .ta.unread { color: var(--w-yellow); font-weight: 600; }
+.trow .tp { grid-column: 1 / -1; font-size: 12px; color: var(--w-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Variant 1: the drawer slides over the chat inside the 440 column. */
+.scrim { position: absolute; inset: 0; background: rgba(0,0,0,0.35); opacity: 0; pointer-events: none; transition: opacity 0.18s; z-index: 1; }
+.scrim.show { opacity: 1; pointer-events: auto; }
+.drawer { position: absolute; top: 0; bottom: 0; left: 0; width: 280px; background: #232325; border-right: 1px solid var(--w-divider); transform: translateX(-102%); transition: transform 0.2s ease; z-index: 2; }
+.drawer.show { transform: none; }
+/* Variant 2: the side column the panel widens into. */
+.side { width: var(--w-sidebar); flex: none; border-right: 1px solid var(--w-divider); background: rgba(255,255,255,0.025); }
+
+/* Session list */
+.sessions { overflow-y: auto; max-height: 520px; padding: 0 6px 10px; }
+.tabs { display: flex; gap: 2px; margin: 10px 8px 0; padding: 2px; background: rgba(255,255,255,0.06); border-radius: 7px; }
+.tabs button { flex: 1; padding: 3px 0; border-radius: 5px; font-size: 12px; font-weight: 500; color: var(--w-secondary); display: flex; align-items: center; justify-content: center; gap: 6px; }
+.tabs button[aria-pressed="true"] { background: rgba(255,255,255,0.14); color: var(--w-text); }
+.tabs .ydot { width: 6px; height: 6px; border-radius: 50%; background: var(--w-yellow); }
+.sechead { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--w-secondary); padding: 14px 8px 6px; border-bottom: 1px solid var(--w-divider); cursor: pointer; letter-spacing: 0.6px; }
+.sechead.closed { border-bottom-color: transparent; }
+.sechead .n { color: var(--w-tertiary); }
+.sechead .chev { transition: transform 0.15s; }
+.sechead:not(.closed) .chev { transform: rotate(90deg); }
+.empty-note { font-size: 12px; color: var(--w-secondary); padding: 6px 8px 6px 30px; }
+.row { display: flex; gap: 10px; padding: 8px 8px 8px 30px; border-radius: 8px; cursor: default; position: relative; }
+.row.clickable { cursor: pointer; }
+.row:hover { background: var(--w-hover); }
+.row + .row::before { content: ""; position: absolute; top: 0; left: 56px; right: 0; border-top: 1px solid var(--w-divider); }
+.badge { width: 16px; height: 16px; flex: none; margin-top: 1px; border-radius: 4px; display: grid; place-items: center; font-size: 10px; font-weight: 700; color: #fff; position: relative; }
+.badge.claude { background: #d97757; }
+.badge.codex { background: #3a3a3c; border: 1px solid rgba(255,255,255,0.25); }
+.badge.oo { background: #f2f2f7; color: #1c1c1e; border-radius: 50%; font-size: 9px; }
+.badge .mark { position: absolute; right: -5px; bottom: -5px; width: 11px; height: 11px; border-radius: 50%; background: var(--w-bg); display: grid; place-items: center; color: #fff; }
+.rmain { flex: 1; min-width: 0; }
+.l1 { display: flex; gap: 6px; align-items: baseline; }
+.rt { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+.rt.bold { font-weight: 600; }
+.l2 { font-size: 13px; color: var(--w-secondary); margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.l2 .repo { color: var(--w-blue); }
+.l2 .kind { color: var(--w-secondary); }
+.rcol { display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; font-size: 12px; color: var(--w-secondary); flex: none; }
+.rcol .age { display: flex; align-items: center; gap: 5px; }
+.rcol .age.y { color: var(--w-yellow); font-weight: 600; }
+.diff { font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.diff .p { color: var(--w-green); } .diff .m { color: #ff453a; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="topbar">
+    <h1>Widget chat thread</h1>
+    <div class="switcher" id="switcher"></div>
+    <span class="hint">Keys 1 2 3 switch variants. Each variant keeps its own threads.</span>
+    <button class="reset" id="reset">Reset</button>
+  </div>
+  <div class="desk"><div class="anchor" id="anchor"></div></div>
+  <aside class="notes" id="notes"></aside>
+</div>
+
+<script>
+const ICON = {
+  bubble: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2.5 3.5h11v7.5h-6.5l-3.5 2.5v-2.5h-1z" stroke-linejoin="round"/></svg>',
+  bubbleFill: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" stroke="currentColor" stroke-width="1.6"><path d="M2.5 3.5h11v7.5h-6.5l-3.5 2.5v-2.5h-1z" stroke-linejoin="round"/></svg>',
+  up: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 7.5 6 4l3.5 3.5"/></svg>',
+  down: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>',
+  right: '<svg class="chev" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.5 2 6.5 5l-3 3"/></svg>',
+  back: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7.5 2 3.5 6l4 4"/></svg>',
+  sidebar: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6.5 3v10"/></svg>',
+  compose: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 9v3.5a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1H7"/><path d="M11.5 2.2l2.3 2.3-5.6 5.6-2.8.5.5-2.8z"/></svg>',
+  send: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 10V2.5M2.5 5.5 6 2l3.5 3.5"/></svg>',
+  stop: '<svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor"><rect x="1.5" y="1.5" width="7" height="7" rx="1.5"/></svg>',
+  check: '<svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.8 8.2 7 10.3l4.2-4.6" fill="none" stroke="#1c1c1e" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  excl: '<svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M8 4.2v4.6M8 11.2v.4" stroke="#1c1c1e" stroke-width="1.9" stroke-linecap="round"/></svg>',
+  miniBubble: '<svg width="7" height="7" viewBox="0 0 16 16" fill="currentColor"><path d="M1.5 2.5h13v9h-7.5l-4.5 3v-3h-1z"/></svg>',
+};
+
+const VARIANTS = {
+  drawer: {
+    key: '1', name: 'Drawer',
+    sidebar: 'drawer', listing: 'section',
+    notes: `
+      <h2>1. Drawer over the chat</h2>
+      <p>The panel never changes width. The sidebar button in the chat's header slides the thread list over the chat, behind a scrim. Picking a thread, Escape, or a click on the scrim closes it.</p>
+      <h3>Widget chats in the list</h3>
+      <p>Their own <b>Chats</b> section, below Idle and above Snoozed. A chat whose answer landed while you were elsewhere shows its age in yellow and counts in the bar's needs-you number.</p>
+      <h3>Decisions</h3>
+      <ul>
+        <li>440pt stays fixed, so the panel never moves or covers more of the screen than it does today.</li>
+        <li>The drawer is 280pt, so the chat stays visible at its edge and the thread you came from is never out of mind.</li>
+        <li>Prior art for a floating chat card: aparté keeps the sidebar a drawer inside the card at any window width (<a href="https://apartejs.dev/components/sidebar/">sidebar</a>). PatternFly overlays history in its docked mode and inlines it only when fullscreen (<a href="https://www.patternfly.org/extensions/chatbot/ui/">ChatBot UI</a>).</li>
+      </ul>
+      <h3>Tradeoffs</h3>
+      <ul>
+        <li>You see the list or the chat, never both at once. Hopping between two threads takes two clicks each way.</li>
+        <li>A separate Chats section keeps coding sessions and chats apart, but an unread chat sits below Working and Idle, far from the Needs you header, even though it counts in the bar.</li>
+      </ul>`,
+  },
+  widen: {
+    key: '2', name: 'Widen',
+    sidebar: 'widen', listing: 'mixed',
+    notes: `
+      <h2>2. Panel widens into a column</h2>
+      <p>The sidebar button grows the panel leftward by 232pt and shows the thread list as a column beside the chat. The chat keeps its exact width and place, so nothing reflows under your eye. The same button folds it back.</p>
+      <h3>Widget chats in the list</h3>
+      <p>Mixed into Needs you, Working, and Idle like any root thread. Each carries the Owner Operator logo with a bubble mark, the same corner-mark idea as a delegated run's origin mark. A chat whose answer you have not read sits in Needs you, so attention has one place.</p>
+      <h3>Decisions</h3>
+      <ul>
+        <li>The column is the desktop pattern: Raycast's AI Chat keeps a history sidebar beside the chat (<a href="https://manual.raycast.com/ai/ai-chat">manual</a>). aparté turns its drawer into a column once the chat has room (<a href="https://apartejs.dev/components/launcher/">launcher</a>).</li>
+        <li>Growing leftward assumes the panel sits near the right edge, which is where it starts. Near the left edge it would grow rightward instead.</li>
+        <li>One section order for everything means a widget chat follows the same needs-you rules the owner already knows.</li>
+      </ul>
+      <h3>Tradeoffs</h3>
+      <ul>
+        <li>Widened, the panel is 672pt and covers more of whatever is behind it.</li>
+        <li>Mixing chats into the coding-session sections makes the list longer. The bubble mark is the only cue that a row opens here instead of in a harness.</li>
+        <li>It changes the widget's one fixed width (<code>UI.swift</code>, <code>.frame(width: 440)</code>), so the floating panel has to resize and keep its anchor.</li>
+      </ul>`,
+  },
+  stack: {
+    key: '3', name: 'Stack',
+    sidebar: 'stack', listing: 'tabs',
+    notes: `
+      <h2>3. Stack with a back button</h2>
+      <p>The phone pattern. The chat's header has <b>‹ Chats</b>, which swaps the chat for the thread list in the same 440pt column. Picking a thread swaps back. There is never a sidebar, only a page under the chat.</p>
+      <h3>Widget chats in the list</h3>
+      <p>The session list gets a <b>Sessions | Chats</b> switch at its top. The Chats side is the same thread list the back button reaches. A yellow dot on the Chats tab means a chat has an answer you have not read, and it also counts in the bar.</p>
+      <h3>Decisions</h3>
+      <ul>
+        <li>The PR #260 write-up found the narrow single-column phone patterns suit this 440pt panel (<code>docs/research/2026-12-01-widget-ask-design.md</code>). This variant takes that the furthest: list and thread never split.</li>
+        <li>Coding sessions stay exactly as today. Chats get a home of their own instead of crowding the triage list.</li>
+      </ul>
+      <h3>Tradeoffs</h3>
+      <ul>
+        <li>Least progressive of the three. The list is a full page, not a reveal beside the chat.</li>
+        <li>Two lists with a switch means two places to look. An unread chat is a dot on a tab, not a row in Needs you.</li>
+      </ul>`,
+  },
+};
+
+const SHARED_NOTES = `
+  <h3>Same in every variant</h3>
+  <ul>
+    <li>The bubble opens a new, empty thread with the composer focused. An empty thread is reused rather than piling up, and an unsent draft survives hiding the panel, as in PR #260.</li>
+    <li>Replies continue the thread. Only the final answer shows; while the Operator works you see the green dot and elapsed time.</li>
+    <li>Hide the panel while a reply is pending and the answer lands as unread: yellow in the bar, the ticker, and the list.</li>
+    <li>The thread title is the first question until the summarizer names it.</li>
+  </ul>
+  <h3>Left out</h3>
+  <ul>
+    <li>Search, pin, rename, and delete in the thread list. Raycast and the React chat kits all have them, but nothing here asked for them yet.</li>
+    <li>An icon rail. Every widget chat has the same Operator avatar, so a rail of icons tells threads apart only by position.</li>
+  </ul>
+  <h3>Changes this implies</h3>
+  <ul>
+    <li><code>docs/widget.md#ask</code> keeps a widget ask out of <code>/session-state</code> because its answer is already on screen. A thread whose answer can land while the panel is hidden needs a row, so that rule flips.</li>
+    <li>Each thread is one Operator session that keeps its history, unlike today's fresh session per ask.</li>
+  </ul>
+  <div class="try">
+    <span class="label">Try</span>
+    <ol>
+      <li>Click the bubble. Ask something, then a follow-up.</li>
+      <li>Open the sidebar or Chats, pick an older thread, continue it.</li>
+      <li>Send, then collapse with the chevron before the answer lands.</li>
+      <li>Open the session list with the chevron to see chats as rows.</li>
+    </ol>
+  </div>`;
+
+const SESSIONS = [
+  { app: 'claude', title: 'Fix snooze wake ordering in session state', repo: 'owner-operator', summary: 'Needs a decision on whether a wake reorders Needs you.', section: 'needsYou', age: '4m', diff: [42, 7] },
+  { app: 'codex', title: 'Gateway: close replies sent during shutdown', repo: 'owner-operator', summary: 'Tests pass. Waiting on the second review round.', section: 'needsYou', age: '22m', diff: [18, 3] },
+  { app: 'claude', title: 'Widget chat thread mockups', repo: 'owner-operator', summary: 'Building three variants behind one switcher.', section: 'working', age: '1m' },
+  { app: 'codex', title: 'Migrate scheduler tests to node:test', repo: 'owner-operator', summary: 'Ported 14 of 22 files.', section: 'working', age: '9m', diff: [311, 290] },
+  { app: 'claude', title: 'CV Studio export to PDF', repo: 'cv-studio', summary: 'Shipped. Template fonts embedded.', section: 'idle', age: '3h' },
+  { app: 'codex', title: 'Severa hours backfill', repo: 'scripts', summary: 'Backfilled November.', section: 'idle', age: '1d' },
+];
+
+const REPLIES = [
+  q => /why|how/i.test(q) ? 'Because the widget is a pure Gateway client. It renders `/session-state` and never spawns a process, so the daemon runs the turn and the panel only shows its answer.' : null,
+  q => /review|pr\b|#\d+/i.test(q) ? 'PR #260 has five review rounds. The last one had no blocking findings; one product call is open on what the chevron does from the ask.' : null,
+  q => /run|deleg/i.test(q) ? 'Two runs are live: the scheduler test migration (Codex, 9m) and the mockup build (Claude, 1m). Neither is blocked.' : null,
+];
+const FALLBACK = [
+  'Done. Nothing else needs you right now.',
+  'The snooze session is waiting on you. It wants a yes or no on reordering Needs you after a wake.',
+  'Yes. `oo runs list` shows delegated runs; add `--json` for the full ledger rows.',
+  'Short answer: no. The thread keeps its own Operator session, so it remembers the earlier turns.',
+];
+
+const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+function seedThreads(now) {
+  return [
+    { id: 't1', title: 'What did the scheduler migration change?', updated: now - 2 * HOUR, unread: false,
+      turns: [
+        { q: 'What did the scheduler migration change?', a: 'It moved 14 scheduler test files from tap to `node:test`. Behavior is unchanged; the remaining 8 files wait on a fake-timer helper.', state: 'answered', sent: now - 2 * HOUR },
+        { q: 'Who owns the fake-timer helper?', a: 'Nobody yet. The Codex run flagged it as its next step.', state: 'answered', sent: now - 2 * HOUR + 3 * MIN },
+      ] },
+    { id: 't2', title: 'Remind me what Done does to a child row', updated: now - 5 * HOUR, unread: false,
+      turns: [
+        { q: 'Remind me what Done does to a child row', a: 'A finished child projects as done on its own once every run that issued it is terminal. A newer message brings it back.', state: 'answered', sent: now - 5 * HOUR },
+      ] },
+    { id: 't3', title: 'Which oo noun lists delegated runs?', updated: now - DAY - 3 * HOUR, unread: false,
+      turns: [
+        { q: 'Which oo noun lists delegated runs? One sentence.', a: 'The `runs` noun lists delegated runs with `oo runs list`.', state: 'answered', sent: now - DAY - 3 * HOUR },
+      ] },
+  ];
+}
+
+function freshState() {
+  const now = Date.now();
+  return { content: 'collapsed', threadId: null, sidebar: false, listTab: 'sessions', closedSections: new Set(['snoozed']), threads: seedThreads(now), drafts: {}, nextId: 4 };
+}
+
+const states = {};
+let variant = 'drawer';
+const S = () => (states[variant] ??= freshState());
+const V = () => VARIANTS[variant];
+
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const md = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+function age(t) {
+  const d = Date.now() - t;
+  if (d < MIN) return 'now';
+  if (d < HOUR) return `${Math.floor(d / MIN)}m`;
+  if (d < DAY) return `${Math.floor(d / HOUR)}h`;
+  return `${Math.floor(d / DAY)}d`;
+}
+const lastTurn = t => t.turns[t.turns.length - 1];
+const isWorking = t => t.turns.some(x => x.state === 'pending');
+const thread = id => S().threads.find(t => t.id === id);
+const visibleThreads = () => S().threads.filter(t => t.turns.length).sort((a, b) => b.updated - a.updated);
+const chatSection = t => isWorking(t) ? 'working' : t.unread ? 'needsYou' : 'idle';
+const unreadChats = () => visibleThreads().filter(t => t.unread);
+const viewing = id => S().content === 'chat' && S().threadId === id;
+
+/* ---------- Actions ---------- */
+function newThread() {
+  const s = S();
+  const reusable = s.threads.find(t => !t.turns.length);
+  if (reusable) return reusable.id;
+  const t = { id: `t${s.nextId++}`, title: '', updated: Date.now(), unread: false, turns: [] };
+  s.threads.push(t);
+  return t.id;
+}
+function openBubble() {
+  const s = S();
+  if (s.content === 'chat') { s.content = 'collapsed'; s.sidebar = false; }
+  else { s.content = 'chat'; s.threadId = newThread(); s.sidebar = false; }
+  render({ focus: true });
+}
+function toggleChevron() {
+  const s = S();
+  s.content = s.content === 'collapsed' ? 'list' : 'collapsed';
+  s.sidebar = false;
+  render();
+}
+function openThread(id) {
+  const s = S();
+  s.content = 'chat'; s.threadId = id;
+  if (V().sidebar !== 'widen') s.sidebar = false;
+  thread(id).unread = false;
+  render({ focus: true });
+}
+function send() {
+  const s = S(), t = thread(s.threadId);
+  const q = (s.drafts[t.id] || '').trim();
+  if (!q || isWorking(t)) return;
+  s.drafts[t.id] = '';
+  const turn = { q, a: null, state: 'pending', sent: Date.now() };
+  t.turns.push(turn);
+  if (!t.title) t.title = q.split('\n')[0];
+  t.updated = Date.now();
+  const delay = 2200 + Math.random() * 1800;
+  turn.timer = setTimeout(() => land(variant, t, turn), delay);
+  render({ focus: true });
+}
+function land(v, t, turn) {
+  turn.a = REPLIES.map(f => f(turn.q)).find(Boolean) ?? FALLBACK[t.turns.length % FALLBACK.length];
+  turn.state = 'answered';
+  t.updated = Date.now();
+  const prev = variant; variant = v;
+  if (!viewing(t.id)) t.unread = true;
+  variant = prev;
+  if (v === variant) render();
+}
+function stop() {
+  const s = S(), t = thread(s.threadId), turn = lastTurn(t);
+  clearTimeout(turn.timer);
+  t.turns.pop();
+  if (!(s.drafts[t.id] || '').trim()) s.drafts[t.id] = turn.q;
+  if (!t.turns.length) t.title = '';
+  render({ focus: true });
+}
+function toggleSidebar() { S().sidebar = !S().sidebar; render(); }
+function backToChats() { const s = S(); s.content = 'list'; s.listTab = 'chats'; render(); }
+
+/* ---------- Rendering ---------- */
+function bar() {
+  const s = S();
+  const needs = SESSIONS.filter(x => x.section === 'needsYou').length + unreadChats().length;
+  const working = SESSIONS.filter(x => x.section === 'working').length + visibleThreads().filter(isWorking).length;
+  const fresh = unreadChats();
+  return `<div class="bar">
+    <span class="count ${needs ? 'yellow' : 'idle'}">${needs ? ICON.excl : ICON.check}${needs}</span>
+    ${working ? `<span class="count green"><span class="dot"></span>${working}</span>` : ''}
+    ${fresh.length ? `<span class="ticker"><span class="arrow">↳ </span>${esc(fresh[0].title)}</span>` : '<span class="spacer"></span>'}
+    <button class="barbtn first ${s.content === 'chat' ? 'on' : ''}" data-act="bubble" title="${s.content === 'chat' ? 'Close the chat' : 'New chat with Owner Operator'}">${s.content === 'chat' ? ICON.bubbleFill : ICON.bubble}</button>
+    <button class="barbtn" data-act="chevron" title="${s.content === 'collapsed' ? 'Expand the panel' : 'Collapse the panel'}">${s.content === 'collapsed' ? ICON.down : ICON.up}</button>
+  </div>`;
+}
+
+function chatView() {
+  const s = S(), v = V(), t = thread(s.threadId);
+  const pending = isWorking(t);
+  const draft = s.drafts[t.id] || '';
+  const left = v.sidebar === 'stack'
+    ? `<button class="back" data-act="backToChats">${ICON.back}Chats</button>`
+    : `<button class="iconbtn ghost ${s.sidebar ? 'on' : ''}" data-act="sidebar" title="${s.sidebar ? 'Hide chats' : 'Show chats'}">${ICON.sidebar}</button>`;
+  const turns = t.turns.map(x => `
+    <div class="q">${esc(x.q)}</div>
+    ${x.state === 'pending' ? `<div class="working" data-since="${x.sent}"><i></i><span>Working · ${elapsed(x.sent)}</span></div>` : `<div class="a">${md(x.a)}</div>`}`).join('');
+  return `<div class="chathead">
+      ${left}
+      <span class="title ${t.title ? '' : 'fresh'}">${t.title ? esc(t.title) : 'New chat'}</span>
+      <button class="iconbtn ghost" data-act="new" title="New chat">${ICON.compose}</button>
+    </div>
+    <div class="scroll ${t.turns.length ? '' : 'empty'}" id="scroll">${turns}</div>
+    <div class="composer ${t.turns.length ? '' : 'top'}">
+      <textarea id="composer" rows="1" placeholder="${t.turns.length ? 'Reply to Owner Operator' : 'Ask Owner Operator'}">${esc(draft)}</textarea>
+      ${pending
+        ? `<button class="iconbtn" data-act="stop" title="Stop the Operator">${ICON.stop}</button>`
+        : `<button class="iconbtn" data-act="send" title="Send" ${draft.trim() ? '' : 'disabled'}>${ICON.send}</button>`}
+    </div>`;
+}
+
+function threadList({ withHead = true } = {}) {
+  const s = S();
+  const ts = visibleThreads();
+  const today = ts.filter(t => Date.now() - t.updated < DAY);
+  const earlier = ts.filter(t => Date.now() - t.updated >= DAY);
+  const row = t => {
+    const last = lastTurn(t);
+    const preview = last.state === 'pending' ? 'Working…' : (last.a || '').replace(/`/g, '');
+    const active = s.content === 'chat' && s.threadId === t.id;
+    return `<div class="trow ${active ? 'active' : ''}" data-open="${t.id}">
+      <span class="tt ${t.unread ? 'unread' : ''}">${esc(t.title)}</span>
+      <span class="ta ${t.unread ? 'unread' : ''}">${isWorking(t) ? '<span class="gdot"></span>' : ''}${age(t.updated)}</span>
+      <span class="tp">${esc(preview)}</span>
+    </div>`;
+  };
+  const group = (name, list) => list.length ? `<div class="grp">${name}</div>${list.map(row).join('')}` : '';
+  return `<div class="threads">
+    ${withHead ? `<div class="head"><span class="t">Chats</span><button class="iconbtn ghost" data-act="new" title="New chat">${ICON.compose}</button></div>` : ''}
+    <div class="list">${group('Today', today)}${group('Earlier', earlier)}${ts.length ? '' : '<div class="empty-note" style="padding-left:8px">No chats yet</div>'}</div>
+  </div>`;
+}
+
+function sessionRow(x) {
+  return `<div class="row">
+    <span class="badge ${x.app}">${x.app === 'claude' ? '✳' : '⌘'}</span>
+    <div class="rmain">
+      <div class="l1"><span class="rt ${x.section === 'needsYou' ? 'bold' : ''}">${esc(x.title)}</span></div>
+      <div class="l2"><span class="repo">${x.repo}</span>  ${esc(x.summary)}</div>
+    </div>
+    <div class="rcol">
+      <span class="age ${x.section === 'needsYou' ? 'y' : ''}">${x.section === 'working' ? '<span class="gdot"></span>' : ''}${x.age}</span>
+      ${x.diff ? `<span class="diff"><span class="p">+${x.diff[0]}</span> <span class="m">−${x.diff[1]}</span></span>` : ''}
+    </div>
+  </div>`;
+}
+function chatRow(t, section) {
+  const last = lastTurn(t);
+  const summary = last.state === 'pending' ? 'Working on your question.' : (last.a || '').replace(/`/g, '');
+  return `<div class="row clickable" data-open="${t.id}">
+    <span class="badge oo">oo<span class="mark">${ICON.miniBubble}</span></span>
+    <div class="rmain">
+      <div class="l1"><span class="rt ${section === 'needsYou' ? 'bold' : ''}">${esc(t.title)}</span></div>
+      <div class="l2"><span class="kind">${t.turns.length} ${t.turns.length === 1 ? 'turn' : 'turns'} ·</span> ${esc(summary)}</div>
+    </div>
+    <div class="rcol"><span class="age ${section === 'needsYou' ? 'y' : ''}">${isWorking(t) ? '<span class="gdot"></span>' : ''}${age(t.updated)}</span></div>
+  </div>`;
+}
+
+function section(kind, title, rowsHtml, count) {
+  const closed = S().closedSections.has(kind);
+  return `<div class="sechead ${closed ? 'closed' : ''}" data-section="${kind}">${ICON.right}${title.toUpperCase()} <span class="n">${count}</span></div>
+    ${closed ? '' : (rowsHtml || (kind === 'needsYou' ? '<div class="empty-note">Nothing needs you</div>' : ''))}`;
+}
+
+function listView() {
+  const s = S(), v = V();
+  const kinds = [['needsYou', 'Needs you'], ['working', 'Working'], ['idle', 'Idle']];
+  const chats = visibleThreads();
+  if (v.listing === 'tabs') {
+    const tabs = `<div class="tabs">
+      <button data-tab="sessions" aria-pressed="${s.listTab === 'sessions'}">Sessions</button>
+      <button data-tab="chats" aria-pressed="${s.listTab === 'chats'}">Chats${unreadChats().length ? '<span class="ydot"></span>' : ''}</button>
+    </div>`;
+    if (s.listTab === 'chats') return `${tabs}${threadList({ withHead: false })}`;
+    return `${tabs}<div class="sessions">${kinds.map(([k, n]) => {
+      const rows = SESSIONS.filter(x => x.section === k);
+      return section(k, n, rows.map(sessionRow).join(''), rows.length);
+    }).join('')}</div>`;
+  }
+  let html = kinds.map(([k, n]) => {
+    const rows = SESSIONS.filter(x => x.section === k).map(x => ({ html: sessionRow(x) }));
+    if (v.listing === 'mixed') chats.filter(t => chatSection(t) === k).forEach(t => rows.unshift({ html: chatRow(t, k) }));
+    return section(k, n, rows.map(r => r.html).join(''), rows.length);
+  }).join('');
+  if (v.listing === 'section') html += section('chats', 'Chats', chats.map(t => chatRow(t, t.unread ? 'needsYou' : 'idle')).join(''), chats.length);
+  html += section('snoozed', 'Snoozed', '', 0);
+  return `<div class="sessions">${html}</div>`;
+}
+
+function panel() {
+  const s = S(), v = V();
+  const wide = s.content === 'chat' && v.sidebar === 'widen' && s.sidebar;
+  let body = '';
+  if (s.content === 'chat') {
+    if (v.sidebar === 'widen') {
+      body = `${wide ? `<div class="side">${threadList()}</div>` : ''}<div class="main">${chatView()}</div>`;
+    } else if (v.sidebar === 'drawer') {
+      body = `<div class="main">${chatView()}
+        <div class="scrim ${s.sidebar ? 'show' : ''}" data-act="sidebar"></div>
+        <div class="drawer ${s.sidebar ? 'show' : ''}">${threadList()}</div></div>`;
+    } else {
+      body = `<div class="main">${chatView()}</div>`;
+    }
+  } else if (s.content === 'list') {
+    body = `<div class="main">${listView()}</div>`;
+  }
+  return `<div class="panel ${wide ? 'wide' : ''}">${bar()}<div class="body ${s.content !== 'collapsed' ? 'open' : ''}">${body}</div></div>`;
+}
+
+function elapsed(since) {
+  const sec = Math.max(0, Math.floor((Date.now() - since) / 1000));
+  return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
+}
+
+function render({ focus = false } = {}) {
+  const active = document.activeElement;
+  const hadFocus = active && active.id === 'composer';
+  const caret = hadFocus ? active.selectionStart : null;
+  document.getElementById('anchor').innerHTML = panel();
+  document.getElementById('notes').innerHTML = V().notes + SHARED_NOTES;
+  document.getElementById('switcher').innerHTML = Object.entries(VARIANTS).map(([id, x]) =>
+    `<button data-variant="${id}" aria-pressed="${id === variant}">${x.key} ${x.name}</button>`).join('');
+  const c = document.getElementById('composer');
+  if (c) {
+    grow(c);
+    if (focus || hadFocus) { c.focus(); const p = caret ?? c.value.length; c.setSelectionRange(p, p); }
+  }
+  const sc = document.getElementById('scroll');
+  if (sc) sc.scrollTop = sc.scrollHeight;
+}
+function grow(c) { c.style.height = 'auto'; c.style.height = `${Math.min(c.scrollHeight, 108)}px`; }
+
+setInterval(() => document.querySelectorAll('.working[data-since]').forEach(el => {
+  el.querySelector('span').textContent = `Working · ${elapsed(+el.dataset.since)}`;
+}), 1000);
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act],[data-open],[data-variant],[data-section],[data-tab]');
+  if (!el) return;
+  if (el.dataset.variant) { variant = el.dataset.variant; render(); return; }
+  if (el.dataset.open) { openThread(el.dataset.open); return; }
+  if (el.dataset.section) { const c = S().closedSections; c.has(el.dataset.section) ? c.delete(el.dataset.section) : c.add(el.dataset.section); render(); return; }
+  if (el.dataset.tab) { S().listTab = el.dataset.tab; render(); return; }
+  ({
+    bubble: openBubble, chevron: toggleChevron, send, stop, sidebar: toggleSidebar, backToChats,
+    new: () => { S().threadId = newThread(); S().content = 'chat'; if (V().sidebar !== 'widen') S().sidebar = false; render({ focus: true }); },
+  })[el.dataset.act]?.();
+});
+document.addEventListener('input', e => {
+  if (e.target.id !== 'composer') return;
+  const s = S();
+  s.drafts[s.threadId] = e.target.value;
+  grow(e.target);
+  const btn = document.querySelector('[data-act="send"]');
+  if (btn) btn.disabled = !e.target.value.trim();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && S().sidebar && V().sidebar === 'drawer') { toggleSidebar(); return; }
+  if (e.target.id === 'composer') {
+    if (e.key === 'Enter' && !e.shiftKey && !e.altKey) { e.preventDefault(); send(); }
+    return;
+  }
+  const v = Object.entries(VARIANTS).find(([, x]) => x.key === e.key);
+  if (v) { variant = v[0]; render(); }
+});
+document.getElementById('reset').addEventListener('click', () => { delete states[variant]; render(); });
+render();
+</script>
+</body>
+</html>
