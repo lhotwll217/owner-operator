@@ -16,7 +16,7 @@ const ask: GatewayAsk = {
     if (prompt === "hang") {
       await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
       hungUp += 1;
-      // A stopped Pi turn resolves with its partial text rather than throwing.
+      // An ask may resolve after its abort; the Gateway must still close promptly.
       return { text: "partial narration", sessionId: "stopped-session" };
     }
     return { text: `answer to ${prompt}`, sessionId: "ask-session" };

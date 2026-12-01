@@ -35,21 +35,17 @@ struct AskView: View {
                 .font(.system(size: 13))
                 .lineLimit(1...6)
                 .focused($focused)
-                .onSubmit(send)
+                .onSubmit(client.sendDraft)
                 .padding(.vertical, 4)
             if pending {
                 IconButton(systemName: "stop.fill", help: "Stop the Operator") { client.stopAsk() }
             } else {
-                IconButton(systemName: "arrow.up", help: "Send", action: send)
+                IconButton(systemName: "arrow.up", help: "Send", action: client.sendDraft)
                     .disabled(!canSend)
                     .opacity(canSend ? 1 : 0.4)
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
-    }
-
-    private func send() {
-        client.sendDraft()
     }
 }
 

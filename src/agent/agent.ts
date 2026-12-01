@@ -400,7 +400,8 @@ export async function promptOnce(
     signal.throwIfAborted();
     signal.addEventListener("abort", abort, { once: true });
     // Pi latches an abort only once the run is active, and a stop during its input hooks or auth
-    // check lands before that; "started" is the first moment the abort holds.
+    // check lands before that; "started" is the first moment the abort holds. preflightResult is
+    // Pi's internal RPC hook, so prompt-once.integration.test.ts pins this against the real runtime.
     await session.prompt(prompt, {
       preflightResult: (disposition) => { if (disposition === "started" && signal.aborted) void session.abort(); },
     });
