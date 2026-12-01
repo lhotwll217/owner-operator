@@ -233,8 +233,9 @@ export interface WidgetChatRow {
   lastMessageAt: string | null;
   /** The `through` a seen mark sends once the owner has viewed this reply. */
   lastReplyAt: string | null;
-  /** How the latest daemon-run turn ended; null while one runs or before any. A stopped or failed
-   * follow-up leaves `preview` on the previous reply, so the Drawer reads the outcome here. */
+  /** How the latest turn ended; null while a started turn has no end entry, whether it runs or the
+   * daemon lost it. A stopped or failed follow-up leaves `preview` on the previous reply, so the
+   * Drawer reads the outcome here. A question asked outside a daemon turn reads as completed. */
   lastTurnState: ChatTurnEnd | null;
 }
 

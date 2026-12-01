@@ -462,7 +462,10 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
   let ooProvenance = null;                 // latest valid product-owned invocation stamp
   let ooSurface;                           // creation surface: undefined until decided, null when unknown
   let piForkedAt = 0;                      // header time of a Pi fork; older entries were copied from the parent
-  let chatTurnState = null;                // how the latest widget chat turn ended; null while one runs or before any
+  // The latest widget chat turn, read by WC2's rules (agent.ts chatTurns): an end entry closes the
+  // turn its turnId started, and a question outside a start/end bracket is a completed turn.
+  let chatTurn = null;                     // {turnId, asked} while a started turn has no end
+  let chatTurnState = null;                // how the latest turn ended; null while a started one has no end
   let cursorTail = null;                   // cursor: {role, lastBlock} of the LAST record
   // posthog-code (ACP): assistant narration arrives as many small agent_message chunks per
   // turn — buffer and flush as ONE assistant turn on the next user prompt. Turn completion is
@@ -600,11 +603,21 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
         ooProvenance = stamp ?? ooProvenance;
         // A stamp copied into a fork, or one written after a turn, is not where this session began.
         if (stamp && ooSurface === undefined) ooSurface = ts >= piForkedAt ? stamp.surface : null;
-        if (o.customType === "oo-chat-turn") chatTurnState = null;
-        else if (o.customType === "oo-chat-turn-end" && CHAT_TURN_ENDS.includes(o.data?.state)) chatTurnState = o.data.state;
+        if (o.customType === "oo-chat-turn" && o.data?.turnId) {
+          chatTurn = { turnId: o.data.turnId, asked: false };
+          chatTurnState = null;
+        } else if (o.customType === "oo-chat-turn-end" && chatTurn && o.data?.turnId === chatTurn.turnId
+          && CHAT_TURN_ENDS.includes(o.data.state)) {
+          chatTurn = null;
+          chatTurnState = o.data.state;
+        }
       } else if (o.type === "message") {
         if (ooSurface === undefined) ooSurface = null;
         const m = o.message || {};
+        if (m.role === "user") {
+          if (chatTurn && !chatTurn.asked) chatTurn.asked = true;
+          else { chatTurn = null; chatTurnState = "completed"; }
+        }
         if (m.role === "user" || m.role === "assistant") {
           const text = claudeText(m.content); // same shape: string or [{type:"text",text}] blocks
           if (text && text.trim()) msgs.push({ role: m.role, text, ts, stop: m.stopReason });

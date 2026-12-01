@@ -15,7 +15,7 @@ const start = async (): Promise<RunningGateway> => await startGateway({
   authToken: "token",
   state,
   monitor: { poll: async () => undefined },
-  scheduler: {} as never, agentRuns: {} as never, worktrees: {} as never,
+  scheduler: {} as never, agentRuns: {} as never, worktrees: {} as never, chats: {} as never,
   query: {} as never, harness: {} as never, search: {} as never,
   health: () => ({ ok: true, port: 0, pid: process.pid, startedAt: "now", fingerprint: "chats", stale: false, repoRoot: "/test" }),
   ready: () => ({ ready: true, setupRequired: false, modules: { state: true, sessionMonitor: true, scheduler: true, gateway: true } }),

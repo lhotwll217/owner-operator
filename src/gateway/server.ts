@@ -19,6 +19,7 @@ import {
   type DaemonReady,
   type DatabaseQueryRequest,
   type AgentRunEffort,
+  type ChatTurnEnd,
   type GatewayEvent,
   type HarnessDetailsRequest,
   type SessionSearchRequest,
@@ -83,8 +84,6 @@ export interface GatewayWorktrees {
   use(request: UseWorktreeRequest): Promise<UseWorktreeResult>;
   resolveCwd(request: ResolveWorktreeCwdRequest): Promise<ResolveWorktreeCwdResult>;
 }
-
-export type ChatTurnEnd = "completed" | "stopped" | "error" | "interrupted";
 
 export interface ChatTurnOutcome {
   state: ChatTurnEnd;

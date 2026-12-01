@@ -70,7 +70,7 @@ export interface ScanRow {
   /** A widget chat's latest assistant reply. */
   lastReplyAt?: string;
   lastReplyText?: string;
-  /** How a widget chat's latest daemon-run turn ended; null while one runs or before any. */
+  /** How a widget chat's latest turn ended; null while a started turn has no end entry. */
   lastTurnState?: ChatTurnEnd | null;
 }
 

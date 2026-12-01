@@ -107,9 +107,6 @@ const answer = (minutesAgo: number, text: string, stopReason = "stop") => ({
   type: "message", timestamp: at(minutesAgo), message: { role: "assistant", content: [{ type: "text", text }], stopReason },
 });
 const ask = (minutesAgo: number, text: string) => ({ type: "message", timestamp: at(minutesAgo), message: { role: "user", content: text } });
-const turnMark = (minutesAgo: number, end?: string) => end
-  ? { type: "custom", customType: "oo-chat-turn-end", timestamp: at(minutesAgo), data: { turnId: "t", state: end } }
-  : { type: "custom", customType: "oo-chat-turn", timestamp: at(minutesAgo), data: { turnId: "t", sendId: "s" } };
 const toolStepId = "widget-chat-tool-step";
 const firstAnswer = answer(5.9, "Four o'clock.");
 writeLines(toolStepId, [
@@ -119,16 +116,34 @@ writeLines(toolStepId, [
 const headingAnswerId = "widget-chat-heading-answer";
 const headingAnswer = answer(4.8, "# AGENTS.md\n\nThe draft.");
 writeLines(headingAnswerId, [...widgetHeader(headingAnswerId), ask(6, "when is it?"), firstAnswer, ask(5, "draft AGENTS.md"), headingAnswer]);
+// WC2's saved turn brackets (src/agent/agent.ts): the start carries the turn id and question.
+const turnStart = (minutesAgo: number, turnId: string, question: string) =>
+  ({ type: "custom", customType: "oo-chat-turn", timestamp: at(minutesAgo), data: { turnId, sendId: `send-${turnId}`, question } });
+const turnEnd = (minutesAgo: number, turnId: string, state: string) =>
+  ({ type: "custom", customType: "oo-chat-turn-end", timestamp: at(minutesAgo), data: { turnId, state } });
+const answeredTurn = [turnStart(6.1, "t1", "when is it?"), ask(6, "when is it?"), firstAnswer, turnEnd(5.8, "t1", "completed")];
 const turnEnds = ["completed", "stopped", "error"].map((end) => {
   const id = `widget-chat-turn-${end}`;
   writeLines(id, [
-    ...widgetHeader(id), turnMark(6.1), ask(6, "when is it?"), firstAnswer, turnMark(5.8, "completed"),
-    ...(end === "completed" ? [] : [turnMark(5.1), ask(5, "and tomorrow?"), turnMark(4.9, end)]),
+    ...widgetHeader(id), ...answeredTurn,
+    ...(end === "completed" ? [] : [turnStart(5.1, "t2", "and tomorrow?"), ask(5, "and tomorrow?"), turnEnd(4.9, "t2", end)]),
   ]);
   return id;
 });
 const runningTurnId = "widget-chat-turn-running";
-writeLines(runningTurnId, [...widgetHeader(runningTurnId), turnMark(6.1), ask(6, "when is it?"), firstAnswer, turnMark(5.8, "completed"), turnMark(5.1), ask(5, "and tomorrow?")]);
+writeLines(runningTurnId, [
+  ...widgetHeader(runningTurnId), ...answeredTurn, turnStart(5.1, "t2", "and tomorrow?"), ask(5, "and tomorrow?"),
+  turnEnd(4.9, "t1", "stopped"),
+]);
+const failedFirstSendId = "widget-chat-failed-first-send";
+writeLines(failedFirstSendId, [
+  ...widgetHeader(failedFirstSendId), turnStart(6.1, "t1", "when is it?"), ask(6, "when is it?"), turnEnd(5.9, "t1", "error"),
+]);
+const unbracketedId = "widget-chat-unbracketed-follow-up";
+writeLines(unbracketedId, [
+  ...widgetHeader(unbracketedId), turnStart(6.1, "t1", "when is it?"), ask(6, "when is it?"), turnEnd(5.9, "t1", "stopped"),
+  ask(5, "asked from the terminal"), answer(4.9, "Answered there."),
+]);
 const unverifiedId = "turn-before-first-stamp";
 writeLines(unverifiedId, [
   { type: "session", version: 3, id: unverifiedId, timestamp: at(10), cwd: "(unknown)" },
@@ -209,14 +224,18 @@ try {
   const reply = (id: string) => (({ lastReplyAt, lastReplyText, lastTurnState }) => ({ lastReplyAt, lastReplyText, lastTurnState }))(
     visible.threads.find((thread) => thread.id === id)!,
   );
-  assert.deepEqual(reply(toolStepId), { lastReplyAt: firstAnswer.timestamp, lastReplyText: "Four o'clock.", lastTurnState: null },
+  assert.deepEqual(reply(toolStepId), { lastReplyAt: firstAnswer.timestamp, lastReplyText: "Four o'clock.", lastTurnState: "completed" },
     "tool-step narration in a running turn is not a reply");
-  assert.deepEqual(reply(headingAnswerId), { lastReplyAt: headingAnswer.timestamp, lastReplyText: "# AGENTS.md\n\nThe draft.", lastTurnState: null },
+  assert.deepEqual(reply(headingAnswerId), { lastReplyAt: headingAnswer.timestamp, lastReplyText: "# AGENTS.md\n\nThe draft.", lastTurnState: "completed" },
     "an answer that looks like injected boilerplate is still the reply");
   assert.deepEqual(turnEnds.map((id) => reply(id)), ["completed", "stopped", "error"].map((end) => ({
     lastReplyAt: firstAnswer.timestamp, lastReplyText: "Four o'clock.", lastTurnState: end,
   })), "the latest turn's saved outcome rides beside the last actual reply");
-  assert.equal(reply(runningTurnId).lastTurnState, null, "a turn that started and has not ended has no outcome yet");
+  assert.equal(reply(runningTurnId).lastTurnState, null,
+    "a started turn with no end of its own has no outcome yet; an older turn's late end does not close it");
+  assert.deepEqual(reply(failedFirstSendId), { lastReplyAt: undefined, lastReplyText: undefined, lastTurnState: "error" },
+    "a first send that failed before any reply reports its error");
+  assert.equal(reply(unbracketedId).lastTurnState, "completed", "a question asked outside a daemon turn reads as completed");
 
   const surfaceOf = (id: string) => visible.threads.find((thread) => thread.id === id)?.surface;
   assert.equal(surfaceOf(populatedForkId), null, "a populated fork does not inherit the parent's copied widget stamp");
