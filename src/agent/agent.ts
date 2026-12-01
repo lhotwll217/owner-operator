@@ -377,14 +377,30 @@ export async function runWidgetAsk(prompt: string, signal: AbortSignal): Promise
     callerRepo: basename(paths.workspace),
     ppid: process.ppid,
   });
-  const { session } = await createOwnerOperatorSession("widget", { cwd: paths.workspace, sessionManager });
+  const { text, error } = await promptOnce(
+    async () => (await createOwnerOperatorSession("widget", { cwd: paths.workspace, sessionManager })).session,
+    prompt,
+    signal,
+  );
+  if (error) throw new Error(error);
+  return { text, sessionId: sessionManager.getSessionId() };
+}
+
+/** One headless turn in the session `open` creates, then its teardown. An abort that lands while
+ * the session is still opening stops the turn before it prompts. */
+export async function promptOnce(
+  open: () => Promise<OwnerOperatorSession["session"]>,
+  prompt: string,
+  signal: AbortSignal,
+): Promise<{ text: string; error: string | null }> {
+  signal.throwIfAborted();
+  const session = await open();
   const abort = (): void => { void session.abort(); };
-  signal.addEventListener("abort", abort, { once: true });
   try {
+    signal.throwIfAborted();
+    signal.addEventListener("abort", abort, { once: true });
     await session.prompt(prompt);
-    const error = lastAssistantError(session);
-    if (error) throw new Error(error);
-    return { text: lastAssistantText(session), sessionId: sessionManager.getSessionId() };
+    return { text: lastAssistantText(session), error: lastAssistantError(session) };
   } finally {
     signal.removeEventListener("abort", abort);
     await shutdownSessionExtensions(session);
@@ -413,28 +429,22 @@ export async function runScheduledPrompt(request: ScheduledPromptRunRequest): Pr
     },
   };
   stampProvenance(sessionManager, provenance);
-  const { session } = await createOwnerOperatorSession("schedule", {
-    cwd: request.cwd,
-    sessionManager,
-    toolsAllow: request.payload.toolsAllow,
-  });
-  const abort = (): void => { void session.abort(); };
-  request.signal.addEventListener("abort", abort, { once: true });
-  try {
-    const prompt = request.triggerContext === undefined
-      ? request.payload.prompt
-      : `${request.payload.prompt}\n\nTrigger context:\n${JSON.stringify(request.triggerContext, null, 2)}`;
-    await session.prompt(prompt);
-    const error = lastAssistantError(session);
-    return {
-      exitCode: error ? 1 : 0,
-      stdout: lastAssistantText(session),
-      stderr: error ?? "",
-      transcriptId: sessionManager.getSessionId(),
-    };
-  } finally {
-    request.signal.removeEventListener("abort", abort);
-    await shutdownSessionExtensions(session);
-    session.dispose();
-  }
+  const prompt = request.triggerContext === undefined
+    ? request.payload.prompt
+    : `${request.payload.prompt}\n\nTrigger context:\n${JSON.stringify(request.triggerContext, null, 2)}`;
+  const { text, error } = await promptOnce(
+    async () => (await createOwnerOperatorSession("schedule", {
+      cwd: request.cwd,
+      sessionManager,
+      toolsAllow: request.payload.toolsAllow,
+    })).session,
+    prompt,
+    request.signal,
+  );
+  return {
+    exitCode: error ? 1 : 0,
+    stdout: text,
+    stderr: error ?? "",
+    transcriptId: sessionManager.getSessionId(),
+  };
 }
