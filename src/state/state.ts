@@ -73,8 +73,10 @@ export class State {
   recordObservation(row: ScanRow): void {
     if (isBlacklisted(this.blacklist(), { cwd: row.project, repo: row.repo })) return;
     const previous = this.db.resolutionRow(row.id);
+    // An assessment made while working writes no state, so for an unchanged message the stored
+    // state still holds; rederiving it would drop a needs-you answer kept under a live child.
     const state = !row.working && previous?.lastMessageAt === row.lastMessageAt &&
-      previous.enrichedThroughMessageAt === row.lastMessageAt && !previous.enrichedWhileWorking && previous.state !== "working"
+      previous.enrichedThroughMessageAt === row.lastMessageAt && previous.state !== "working"
       ? previous.state
       : resolveState(
       previous?.lastMessageAt
@@ -101,6 +103,7 @@ export class State {
       surface: row.surface ?? null,
       lastReplyAt: row.lastReplyAt ?? null,
       lastReplyText: row.lastReplyText ?? null,
+      lastTurnState: row.lastTurnState ?? null,
     });
 
     if (result.added || result.stateChanged || changedMessage) {
@@ -143,8 +146,11 @@ export class State {
     return this.db.transcriptPaths(this.listCurrentSessionState().map((row) => row.id));
   }
 
-  visibleTranscriptPathsExcept(scanned: ReadonlySet<string>): string[] {
-    return this.visibleTranscriptPaths().filter((path) => !scanned.has(path));
+  /** Transcripts a full poll rereads past its time window: every visible row's, and every widget
+   * chat's whose reply was never read, so the Drawer gets older Done chats' replies too. */
+  transcriptPathsToRevisitExcept(scanned: ReadonlySet<string>): string[] {
+    const paths = new Set([...this.visibleTranscriptPaths(), ...this.db.widgetTranscriptPathsMissingReply()]);
+    return [...paths].filter((path) => !scanned.has(path));
   }
 
   listEnrichmentCandidates(): EnrichmentCandidate[] {

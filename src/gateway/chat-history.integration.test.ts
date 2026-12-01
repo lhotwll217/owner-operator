@@ -72,6 +72,11 @@ try {
   assert.equal(state.listSessionState().find((row) => row.id === "middle")?.state, "working",
     "the session list shows the chat working on its pending child");
   assert.equal((await byId("middle"))?.attention, "needs-you", "a pending delegated child keeps the chat's Needs you");
+  assert.equal(state.appendEnrichment("middle",
+    { attention: "needs-you", topic: "Pick a date", statusSummary: "Checking the calendar." }, "2026-06-10T10:00:00.000Z"), true,
+    "the chat is assessed while its child works");
+  state.recordObservation(chat("middle", "2026-06-10T10:00:00.000Z"));
+  assert.equal((await byId("middle"))?.attention, "needs-you", "Needs you survives that assessment and the next rescan");
 
   const frames: string[] = [];
   const events = new AbortController();
@@ -122,6 +127,15 @@ try {
     (({ unread, preview }) => ({ unread, preview }))((await byId("newest"))!),
     { unread: true, preview: "the follow-up answer" },
     "the next reply reads unread and becomes the preview",
+  );
+
+  state.recordObservation(chat("newest", "2026-06-11T11:10:00.000Z", {
+    lastRole: "user", lastReplyAt: "2026-06-11T11:05:00.000Z", lastReplyText: "the follow-up answer", lastTurnState: "stopped",
+  }));
+  assert.deepEqual(
+    (({ preview, lastTurnState }) => ({ preview, lastTurnState }))((await byId("newest"))!),
+    { preview: "the follow-up answer", lastTurnState: "stopped" },
+    "a stopped follow-up reports its outcome beside the previous reply",
   );
 
   await seen("middle", { through: "2026-06-30T00:00:00.000Z" });
