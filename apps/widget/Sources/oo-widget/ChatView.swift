@@ -485,6 +485,7 @@ private struct MessageEditor: NSViewRepresentable {
         editor.drawsBackground = false
         editor.isRichText = false
         editor.allowsUndo = true
+        editor.writingToolsBehavior = .none // its affordance badge sits at the caret of the empty field
         editor.isVerticallyResizable = true
         editor.autoresizingMask = [.width]
         editor.textContainer?.widthTracksTextView = true
