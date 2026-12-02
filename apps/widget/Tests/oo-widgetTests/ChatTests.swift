@@ -619,7 +619,7 @@ struct NativeChatTests {
         #expect(client.drafts[chat] == "")
     }
 
-    @Test func theComposerPastesAndCopiesWithCommandKeys() async throws {
+    @Test func theComposerPastesAndCopiesWithCommandKeysAndShowsNoCaretBadge() async throws {
         let client = ChatTests().client(StubChatGateway())
         await client.refresh()
         let chat = client.newChat()
@@ -651,6 +651,8 @@ struct NativeChatTests {
         try await Task.sleep(for: .milliseconds(100))
         #expect(NSApp.keyWindow === panel)
         #expect(panel.firstResponder is NSTextView)
+        try await Task.sleep(for: .milliseconds(2000))
+        #expect((panel.childWindows ?? []).isEmpty, "no Writing Tools badge window beside the empty composer")
 
         pasteboard.clearContents()
         pasteboard.setString("Pasted question", forType: .string)
