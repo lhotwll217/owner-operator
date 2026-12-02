@@ -619,6 +619,60 @@ struct NativeChatTests {
         #expect(client.drafts[chat] == "")
     }
 
+    @Test func theComposerPastesAndCopiesWithCommandKeys() async throws {
+        let client = ChatTests().client(StubChatGateway())
+        await client.refresh()
+        let chat = client.newChat()
+        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApp.mainMenu = makeMainMenu()
+        let host = NSHostingController(rootView: ChatPanel(chatId: .constant(chat)).environmentObject(client).frame(width: 440, height: 716))
+        let panel = FloatingPanel(contentViewController: host, panelScreen: PanelScreen())
+        panel.showTopRight()
+        defer {
+            panel.close()
+            NSApp.mainMenu = nil
+        }
+        let pasteboard = NSPasteboard.general
+        let saved: [NSPasteboardItem] = pasteboard.pasteboardItems?.map { item in
+            let copy = NSPasteboardItem()
+            for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
+            return copy
+        } ?? []
+        defer {
+            pasteboard.clearContents()
+            pasteboard.writeObjects(saved)
+        }
+        try await Task.sleep(for: .milliseconds(250))
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            panel.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 90, y: 30), modifierFlags: [],
+                                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                                               context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(NSApp.keyWindow === panel)
+        #expect(panel.firstResponder is NSTextView)
+
+        pasteboard.clearContents()
+        pasteboard.setString("Pasted question", forType: .string)
+        command("v", code: 9, in: panel)
+        #expect(client.drafts[chat] == "Pasted question")
+
+        command("a", code: 0, in: panel)
+        pasteboard.clearContents()
+        command("c", code: 8, in: panel)
+        #expect(pasteboard.string(forType: .string) == "Pasted question")
+    }
+
+    /// Routes through the application, as a real keystroke does, so menu key equivalents apply.
+    private func command(_ character: String, code: UInt16, in window: NSWindow) {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            NSApp.sendEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: .command,
+                                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                             context: nil, characters: character, charactersIgnoringModifiers: character,
+                                             isARepeat: false, keyCode: code)!)
+        }
+    }
+
     @Test func tabReachesMarkDoneOnAnIdleDrawerRow() async throws {
         let stub = StubChatGateway()
         await stub.set(chats: #"[{"id":"c9","title":"Idle chat"}]"#)

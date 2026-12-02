@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.setActivationPolicy(.accessory) // agent: no Dock icon, lives only as the floating HUD
+        NSApp.mainMenu = makeMainMenu()
 
         let client = DaemonClient.shared
         client.start()

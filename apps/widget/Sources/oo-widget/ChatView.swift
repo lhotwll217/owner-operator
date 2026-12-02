@@ -522,6 +522,13 @@ private struct MessageEditor: NSViewRepresentable {
             }
         }
 
+        // AppKit enables Start Dictation only in the active app, and the panel never activates it.
+        override func becomeFirstResponder() -> Bool {
+            guard super.becomeFirstResponder() else { return false }
+            NSApp.activate()
+            return true
+        }
+
         override func keyDown(with event: NSEvent) {
             guard (event.keyCode == 36 || event.keyCode == 76), !hasMarkedText() else {
                 super.keyDown(with: event)
