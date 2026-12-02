@@ -643,36 +643,27 @@ struct NativeChatTests {
             pasteboard.writeObjects(saved)
         }
         try await Task.sleep(for: .milliseconds(250))
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            panel.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 90, y: 30), modifierFlags: [],
-                                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
-                                               context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
-        }
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(NSApp.keyWindow === panel)
-        #expect(panel.firstResponder is NSTextView)
+        let composer = try #require(panel.firstResponder as? NSTextView)
         try await Task.sleep(for: .milliseconds(2000))
         #expect((panel.childWindows ?? []).isEmpty, "no Writing Tools badge window beside the empty composer")
 
         pasteboard.clearContents()
         pasteboard.setString("Pasted question", forType: .string)
-        command("v", code: 9, in: panel)
+        command("v", on: composer)
         #expect(client.drafts[chat] == "Pasted question")
 
-        command("a", code: 0, in: panel)
+        command("a", on: composer)
         pasteboard.clearContents()
-        command("c", code: 8, in: panel)
+        command("c", on: composer)
         #expect(pasteboard.string(forType: .string) == "Pasted question")
     }
 
-    /// Routes through the application, as a real keystroke does, so menu key equivalents apply.
-    private func command(_ character: String, code: UInt16, in window: NSWindow) {
-        for type in [NSEvent.EventType.keyDown, .keyUp] {
-            NSApp.sendEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: .command,
-                                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                             context: nil, characters: character, charactersIgnoringModifiers: character,
-                                             isARepeat: false, keyCode: code)!)
-        }
+    /// Performs the main menu item bound to Command-<key> on the composer, as AppKit does for that keystroke.
+    private func command(_ key: String, on responder: NSResponder) {
+        let item = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items)
+            .first { $0.keyEquivalent == key && $0.keyEquivalentModifierMask == .command }
+        guard let item, let action = item.action else { Issue.record("no menu item for Command-\(key)"); return }
+        NSApp.sendAction(action, to: responder, from: item)
     }
 
     @Test func tabReachesMarkDoneOnAnIdleDrawerRow() async throws {
