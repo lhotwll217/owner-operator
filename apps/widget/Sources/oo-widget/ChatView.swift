@@ -524,10 +524,17 @@ private struct MessageEditor: NSViewRepresentable {
         }
 
         // AppKit enables Start Dictation only in the active app, and the panel never activates it.
+        // The cooperative activate() left the widget inactive after a click; this call activates it.
         override func becomeFirstResponder() -> Bool {
             guard super.becomeFirstResponder() else { return false }
-            NSApp.activate()
+            NSApp.activate(ignoringOtherApps: true)
             return true
+        }
+
+        // Clicking back into the composer after using another app keeps it first responder.
+        override func mouseDown(with event: NSEvent) {
+            NSApp.activate(ignoringOtherApps: true)
+            super.mouseDown(with: event)
         }
 
         override func keyDown(with event: NSEvent) {
