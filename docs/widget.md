@@ -62,9 +62,8 @@ are left out of that read ([thread surface](sessions.md)).
 The bar's bubble opens a chat with the Operator in a 440 × 760 panel, shorter on a short screen so
 the composer stays in view ([`ChatView.swift`](../apps/widget/Sources/oo-widget/ChatView.swift)).
 The bubble starts a new chat, reusing an empty one, and a chat's unsent draft survives hiding the
-panel. Return sends and Shift-Return inserts a newline. The composer takes the standard Edit commands, so
-voice tools that paste their transcript can insert it. It opts out of Writing Tools, whose badge
-otherwise sits at its caret. During onboarding the bubble opens setup
+panel. Return sends and Shift-Return inserts a newline. The composer takes the standard Edit commands and
+opts out of Writing Tools, whose badge otherwise sits at its caret. During onboarding the bubble opens setup
 instructions. The chevron collapses whatever is open and always reopens to the session list, so a chat
 opens only from the bubble or the Drawer. The chat answers in plain text; tool and skill activity
 stays out of it.
