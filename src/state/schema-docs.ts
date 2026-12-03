@@ -149,6 +149,7 @@ export const SCHEMA_DOCS: TableDoc[] = [
       { name: "resume_of_run_id", description: "Exact terminal run after which this row sends a required new task. Resume requires a reloadable saved child conversation and is mutually exclusive with retry_of_run_id." },
       { name: "completion_run_ids", description: "JSON array of terminal child run IDs carried by this follow-up. prompt_submitted confirms delivery; pending rows retain the scheduled evidence without acknowledging it." },
       { name: "timeout_seconds", description: "Per-run timeout the executor enforced." },
+      { name: "wake_schedule_id", description: "ID of the run-finished schedule that can claim the run. NULL uses origin matching. Retry and resume copy it." },
       { name: "origin", description: "Name of the outside caller that started the run, such as grok-bot. New delegations must use one of the owner's allowedRunOrigins (settings.json); stored values from before that check stay as written. NULL for an ordinary delegation. A run with an origin shows as a top-level session-state row. Retry and resume copy it." },
       { name: "role", description: "Role the caller fixed at launch: implementor | worker. NULL is a plain run whose prompt is the task alone. Values are defined by AgentRunRole in packages/core/src/agent-runs.ts. Retry and resume copy it." },
     ],

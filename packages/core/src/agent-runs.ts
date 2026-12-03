@@ -172,6 +172,7 @@ export interface AgentRunCreateInput {
   parentThreadId?: string | null;
   /** Free-form name of the outside caller that started the run, such as `grok-bot`. */
   origin?: string | null;
+  wakeScheduleId?: string | null;
   /** Role fixed at launch; omitted or null starts a plain run. */
   role?: AgentRunRole | null;
   /** Model the child should run, when the owner pins one; null lets the harness pick. */
@@ -248,6 +249,7 @@ export interface AgentRun {
   timeoutSeconds: number;
   /** Outside caller that started the run, normalized at launch; null for an ordinary delegation. */
   origin: string | null;
+  wakeScheduleId: string | null;
   /** Role fixed at launch; null for a plain run. */
   role: AgentRunRole | null;
 }

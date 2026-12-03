@@ -435,38 +435,33 @@ async function verifyRunFinished(ooHome, harness) {
   ]);
 
   const a = await create("a");
-  const legacy = await delegate("legacy");
-  const legacyWake = await waitFor(async () => {
-    const [row] = await sql(`SELECT stdout_tail AS context FROM schedule_runs
-      WHERE schedule_id = ${quote(a)} AND trigger = 'run-finished' AND status = 'completed'`);
-    return row && JSON.parse(row.context).runId === legacy.id ? row : undefined;
-  }, 90_000, 1000);
-  if (!legacyWake) {
-    record("run-finished", "caller-isolation", harness, false, `legacy wake missing for run ${legacy.id}`);
-    return;
-  }
   const b = await create("b");
   const runA = await delegate("a", a);
   const runB = await delegate("b", b);
-  const expected = { [a]: [legacy.id, runA.id].sort(), [b]: [runB.id] };
+  const terminal = await waitFor(async () => {
+    const runs = await sql(`SELECT status FROM agent_runs WHERE id IN (${quote(runA.id)}, ${quote(runB.id)})`);
+    return runs.length === 2 && runs.every(({ status }) => TERMINAL.has(status)) ? runs : undefined;
+  }, 90_000, 1000);
+  if (!terminal) {
+    record("run-finished", "caller-isolation", harness, false, "targeted runs did not reach terminal status");
+    return;
+  }
 
-  const readWakes = () => sql(`SELECT schedule_id AS scheduleId, stdout_tail AS context
-    FROM schedule_runs WHERE schedule_id IN (${quote(a)}, ${quote(b)})
-      AND trigger = 'run-finished' AND status = 'completed' ORDER BY rowid`);
-  const rows = await waitFor(async () => {
-    const rows = await readWakes();
-    const seen = new Set(rows.map(({ context }) => JSON.parse(context).runId));
-    return [legacy, runA, runB].every(({ id }) => seen.has(id)) ? rows : undefined;
+  const legacy = await delegate("legacy");
+  const expected = { [a]: [runA.id, legacy.id].sort(), [b]: [runB.id, legacy.id].sort() };
+  const readWakes = async () => {
+    const rows = await sql(`SELECT schedule_id AS scheduleId, stdout_tail AS context
+      FROM schedule_runs WHERE schedule_id IN (${quote(a)}, ${quote(b)})
+        AND trigger = 'run-finished' AND status = 'completed'`);
+    return Object.fromEntries([a, b].map((id) => [
+      id, rows.filter(({ scheduleId }) => scheduleId === id).map(({ context }) => JSON.parse(context).runId).sort(),
+    ]));
+  };
+  const actual = await waitFor(async () => {
+    const wakes = await readWakes();
+    return wakes[a].includes(legacy.id) && wakes[b].includes(legacy.id) ? wakes : undefined;
   }, 90_000, 1000) ?? await readWakes();
-  const drained = await waitFor(async () => {
-    const [row] = await sql(`SELECT count(*) AS pending FROM schedule_runs
-      WHERE schedule_id IN (${quote(a)}, ${quote(b)}) AND status = 'running'`);
-    return row.pending === 0 ? await readWakes() : undefined;
-  }, 5_000, 500) ?? rows;
-  const actual = Object.fromEntries([a, b].map((id) => [
-    id, drained.filter(({ scheduleId }) => scheduleId === id).map(({ context }) => JSON.parse(context).runId).sort(),
-  ]));
-  save("run-finished.json", { expected, actual, rows: drained });
+  save("run-finished.json", { expected, actual });
   record("run-finished", "caller-isolation", harness, JSON.stringify(actual) === JSON.stringify(expected),
     `expected ${JSON.stringify(expected)}; observed ${JSON.stringify(actual)}`);
 }

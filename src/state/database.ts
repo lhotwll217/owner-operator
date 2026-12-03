@@ -61,6 +61,7 @@ const WORKING_REASSESS_MS = 4 * 60 * 1_000;
  * (`AGENT_RUN_TERMINAL_STATUSES`). One list keeps the active and finished predicates below from
  * drifting apart. */
 const LIVE_AGENT_RUN_STATUS_SQL = `('${AgentRunStatus.Pending}', '${AgentRunStatus.Running}')`;
+const RUN_FINISHED_MATCH_SQL = "run.origin = :origin AND (run.wake_schedule_id IS NULL OR run.wake_schedule_id = :scheduleId)";
 
 /** When one run's delegated work ended. `finished_at` is that moment for a status the run
  * reached through its own lifecycle. For `interrupted` and `lost` it is instead the clock of the
@@ -383,6 +384,7 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   completion_run_ids TEXT NOT NULL DEFAULT '[]',
   timeout_seconds INTEGER NOT NULL,
   origin TEXT,
+  wake_schedule_id TEXT,
   role TEXT CHECK (role IS NULL OR role IN (${AGENT_RUN_ROLE_SQL})),
   CHECK (retry_of_run_id IS NULL OR resume_of_run_id IS NULL)
 );
@@ -446,7 +448,7 @@ const AGENT_RUN_COLUMNS = `
   acpx_record_id AS acpxRecordId, prompt_submitted AS promptSubmitted, result_tail AS resultTail, error,
   retry_of_run_id AS retryOfRunId,
   resume_of_run_id AS resumeOfRunId, completion_run_ids AS completionRunIds,
-  timeout_seconds AS timeoutSeconds, origin, role`;
+  timeout_seconds AS timeoutSeconds, origin, wake_schedule_id AS wakeScheduleId, role`;
 
 /** A sweep that failed part way; `committed` lists the runs it had already finalized. */
 export class PartialAgentRunSweepError extends Error {
@@ -478,6 +480,7 @@ export interface AgentRunInsert {
   childSessionId?: string | null;
   acpxRecordId?: string | null;
   origin?: string | null;
+  wakeScheduleId?: string | null;
   role?: AgentRunRole | null;
 }
 
@@ -544,6 +547,7 @@ export class ThreadDb {
     this.migrateAgentRunPromptSubmission();
     this.migrateAgentRunCompletionReceipts();
     this.migrateAgentRunOrigin();
+    this.migrateAgentRunWakeSchedule();
     this.migrateAgentRunRole();
     this.migrateScheduleRunCommandPid();
     this.migrateRetiredScheduleTools();
@@ -653,6 +657,13 @@ export class ThreadDb {
     const columns = this.db.prepare("PRAGMA table_info(agent_runs)").all() as Array<{ name: string }>;
     if (!columns.some(({ name }) => name === "origin")) {
       this.db.exec("ALTER TABLE agent_runs ADD COLUMN origin TEXT");
+    }
+  }
+
+  private migrateAgentRunWakeSchedule(): void {
+    const columns = this.db.prepare("PRAGMA table_info(agent_runs)").all() as Array<{ name: string }>;
+    if (!columns.some(({ name }) => name === "wake_schedule_id")) {
+      this.db.exec("ALTER TABLE agent_runs ADD COLUMN wake_schedule_id TEXT");
     }
   }
 
@@ -1334,7 +1345,7 @@ export class ThreadDb {
     }
   }
 
-  /** Saving a run-finished schedule claims every run of its origin already terminal, in the same
+  /** Saving a run-finished schedule claims every matching run already terminal, in the same
    * transaction, so creating, editing, or re-enabling it never replays history. */
   saveSchedule(schedule: ScheduleDefinition): void {
     this.db.exec("BEGIN IMMEDIATE");
@@ -1343,8 +1354,9 @@ export class ThreadDb {
       if (schedule.trigger.kind === ScheduleKind.RunFinished) {
         this.db.prepare(
           `INSERT OR IGNORE INTO schedule_run_finished_claims (schedule_id, agent_run_id, claimed_at)
-           SELECT ?, id, ? FROM agent_runs WHERE origin = ? AND status NOT IN ${LIVE_AGENT_RUN_STATUS_SQL}`,
-        ).run(schedule.id, schedule.updatedAt, schedule.trigger.origin);
+           SELECT :scheduleId, run.id, :updatedAt FROM agent_runs run
+           WHERE ${RUN_FINISHED_MATCH_SQL} AND run.status NOT IN ${LIVE_AGENT_RUN_STATUS_SQL}`,
+        ).run({ scheduleId: schedule.id, updatedAt: schedule.updatedAt, origin: schedule.trigger.origin });
       }
       this.db.exec("COMMIT");
     } catch (error) {
@@ -1527,15 +1539,15 @@ export class ThreadDb {
       `INSERT INTO agent_runs (
          id, harness, task, cwd, parent_thread_id, model, effort, depth, status, created_at,
          child_session_id, acpx_record_id, retry_of_run_id, resume_of_run_id, completion_run_ids, timeout_seconds,
-         origin, role
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         origin, wake_schedule_id, role
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       insert.id, insert.harness, insert.task, insert.cwd, insert.parentThreadId ?? null,
       insert.model ?? null, insert.effort ?? null, insert.depth, AgentRunStatus.Pending, this.now(),
       insert.childSessionId ?? null, insert.acpxRecordId ?? null,
       insert.retryOfRunId ?? null, insert.resumeOfRunId ?? null,
       JSON.stringify(insert.completionRunIds ?? []), insert.timeoutSeconds, insert.origin ?? null,
-      insert.role ?? null,
+      insert.wakeScheduleId ?? null, insert.role ?? null,
     );
     return this.agentRunById(insert.id)!;
   }
@@ -1957,7 +1969,7 @@ export class ThreadDb {
     }
   }
 
-  /** The oldest unclaimed terminal run from `origin`, claimed together with its schedule run. A claim
+  /** The oldest unclaimed terminal run that matches the schedule, claimed together with its schedule run. A claim
    * holds unless its schedule run ended `interrupted` (stopped or killed mid-wake); then the run is
    * claimed again, so delivery is at least once. A claim with no schedule run is history from
    * `saveSchedule` and always holds. The revision check ends a flush that outlived an edit, disable,
@@ -1973,13 +1985,13 @@ export class ThreadDb {
       const finished = current && this.db.prepare(
         `SELECT run.id AS runId, run.status, run.origin, run.finished_at AS finishedAt
          FROM agent_runs run
-         WHERE run.origin = ? AND run.status NOT IN ${LIVE_AGENT_RUN_STATUS_SQL}
+         WHERE ${RUN_FINISHED_MATCH_SQL} AND run.status NOT IN ${LIVE_AGENT_RUN_STATUS_SQL}
            AND NOT EXISTS (SELECT 1 FROM schedule_run_finished_claims claim
              LEFT JOIN schedule_runs wake ON wake.id = claim.schedule_run_id
-             WHERE claim.schedule_id = ? AND claim.agent_run_id = run.id
+             WHERE claim.schedule_id = :scheduleId AND claim.agent_run_id = run.id
                AND (wake.status IS NULL OR wake.status != '${ScheduleRunStatus.Interrupted}'))
          ORDER BY run.finished_at ASC, run.created_at ASC LIMIT 1`,
-      ).get(params.origin, params.schedule.id) as RunFinishedTriggerContext | undefined;
+      ).get({ origin: params.origin, scheduleId: params.schedule.id }) as RunFinishedTriggerContext | undefined;
       if (!finished) { this.db.exec("COMMIT"); return null; }
       const context = { ...finished };
       const createdAt = this.now();

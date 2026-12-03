@@ -6,6 +6,7 @@ import {
   AgentRunStatus,
   DEFAULT_AGENT_RUN_TIMEOUT_SECONDS,
   MAX_AGENT_RUN_TIMEOUT_SECONDS,
+  ScheduleKind,
   agentRunTurnIntent,
   isAgentRunEffort,
   isAgentRunRole,
@@ -162,6 +163,15 @@ export class AgentRunExecutor {
     }
     const origin = input.origin == null ? null : typeof input.origin === "string" ? input.origin.trim() : "";
     if (origin === "") throw new Error("delegation origin must be a non-empty string");
+    const wakeScheduleId = input.wakeScheduleId == null ? null
+      : typeof input.wakeScheduleId === "string" ? input.wakeScheduleId.trim() : "";
+    if (wakeScheduleId === "") throw new Error("wakeScheduleId must be a non-empty schedule ID");
+    if (wakeScheduleId !== null) {
+      const wake = this.state.scheduleById(wakeScheduleId);
+      if (!wake?.enabled || wake.trigger.kind !== ScheduleKind.RunFinished || wake.trigger.origin !== origin) {
+        throw new Error("wakeScheduleId must identify an enabled run-finished schedule for the run's origin");
+      }
+    }
     const depth = this.depthFor(input.parentThreadId ?? null);
     if (depth > AGENT_RUN_MAX_DEPTH) {
       throw new Error(`delegation depth ${depth} exceeds the cap of ${AGENT_RUN_MAX_DEPTH}`);
@@ -181,6 +191,7 @@ export class AgentRunExecutor {
       depth,
       timeoutSeconds,
       origin,
+      wakeScheduleId,
       role: input.role ?? null,
     });
     this.pump();

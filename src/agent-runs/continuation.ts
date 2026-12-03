@@ -16,7 +16,7 @@ import {
 } from "@owner-operator/core/agent-state";
 import { ownerOperatorHome } from "../shared/paths";
 
-type Inherited = Pick<AgentRun, "harness" | "cwd" | "parentThreadId" | "model" | "effort" | "depth" | "timeoutSeconds" | "origin" | "role">;
+type Inherited = Pick<AgentRun, "harness" | "cwd" | "parentThreadId" | "model" | "effort" | "depth" | "timeoutSeconds" | "origin" | "wakeScheduleId" | "role">;
 
 /** A Retry successor is fully determined by its predecessor: same task, same carried completions. */
 export type RetrySuccessor = Inherited & {
@@ -170,6 +170,7 @@ const inherited = (run: AgentRun): Inherited => ({
   depth: run.depth,
   timeoutSeconds: run.timeoutSeconds,
   origin: run.origin,
+  wakeScheduleId: run.wakeScheduleId,
   role: run.role,
 });
 

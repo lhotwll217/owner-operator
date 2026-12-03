@@ -35,5 +35,6 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Search](./search.md) covers `oo search` discovery of each harness's reply.
 - [Roles](./roles.md) covers implementor and worker role prompts reaching the child's task message.
 - [Run origin](./run-origin.md) covers `--origin` accepted from the owner's allowed set and refused outside it.
+- [Run-finished wakes](./run-finished.md) covers caller isolation and legacy origin matching.
 
 The script's `doctor` check is the Baseline's first precondition. Its `daemon-e2e` check (`--e2e`) runs the hermetic `npm run test:e2e` and appears only to track the known gap.

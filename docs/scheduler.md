@@ -41,9 +41,12 @@ from coding-session monitoring, preventing automation loops.
 ## Waking an outside caller
 
 A run started with `oo runs delegate --origin <name>` has no local parent to wake
-([delegated-runs.md](delegated-runs.md)). Both sides trim the origin before matching. A
-`run-finished` schedule for that origin fires at least once for
-each of its runs that reaches a terminal status: `completed`, `failed`, `cancelled`,
+([delegated-runs.md](delegated-runs.md)). If several callers share an origin, each creates its
+own `run-finished` schedule and passes its ID as `--wake-schedule <id>` on every launch.
+The schedule must be enabled and match the run's origin. Retry and resume keep the schedule ID.
+A launch without a schedule ID matches all schedules for its origin.
+
+A matching schedule fires at least once when a run reaches a terminal status: `completed`, `failed`, `cancelled`,
 `interrupted`, or `lost`. The same `runId` can arrive twice, so dedupe by it. The context is `{ "runId", "status", "origin", "finishedAt" }`; the
 command reads the rest with `oo runs get <runId>`. Create one with
 `oo schedules create --from <file>`:
@@ -98,7 +101,7 @@ file or keychain, never from argv, because `payload_json` is stored and queryabl
   same context. That includes a crash after the command exited but before its outcome was saved.
   A wake whose recorded outcome is `completed` or `failed`, including a timeout, is not retried;
   retrying a failed delivery, such as an HTTP error, is the command's job.
-- Saving a run-finished schedule claims every run of its origin that is already terminal, in the
+- Saving a run-finished schedule claims every matching run that is already terminal, in the
   same transaction, so creating, editing, or re-enabling a schedule never replays history.
 
 Failures and output are inspectable through read-only `oo db query`

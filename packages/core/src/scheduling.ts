@@ -63,7 +63,7 @@ export type ScheduleTrigger =
   | { kind: ScheduleKind.Every; everyMs: number; anchorMs: number }
   | { kind: ScheduleKind.Cron; expression: string; timeZone: string }
   | { kind: ScheduleKind.NeedsYou }
-  /** Fires once per delegated run started with this `--origin` that reaches a terminal status. */
+  /** Matches terminal runs of this origin that target this schedule or have no wake schedule. */
   | { kind: ScheduleKind.RunFinished; origin: string };
 
 export interface ScheduledPromptPayload {
