@@ -63,8 +63,7 @@ export type ScheduleTrigger =
   | { kind: ScheduleKind.Every; everyMs: number; anchorMs: number }
   | { kind: ScheduleKind.Cron; expression: string; timeZone: string }
   | { kind: ScheduleKind.NeedsYou }
-  /** Fires once per delegated run started with this `--origin` that reaches a terminal status. */
-  | { kind: ScheduleKind.RunFinished; origin: string };
+  | { kind: ScheduleKind.RunFinished };
 
 export interface ScheduledPromptPayload {
   kind: ScheduledPayloadKind.Prompt;
@@ -132,7 +131,7 @@ export interface ScheduledTimeTriggerContext {
 export interface RunFinishedTriggerContext {
   runId: string;
   status: Exclude<AgentRunStatus, AgentRunStatus.Pending | AgentRunStatus.Running>;
-  origin: string;
+  origin: string | null;
   finishedAt: string;
 }
 

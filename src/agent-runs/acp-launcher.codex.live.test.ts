@@ -44,6 +44,7 @@ if (process.env.OO_CODEX_ACP_LIVE_WORKER === "1") {
     completionRunIds: [],
     timeoutSeconds: 180,
     origin: null,
+    wakeScheduleId: null,
     role: null,
   };
   const controller = new AbortController();

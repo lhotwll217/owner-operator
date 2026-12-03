@@ -126,9 +126,7 @@ export const runs: Noun = {
     + "From the Operator, `delegate` returns the pending row and completion arrives automatically;\n"
     + "an ACP parent continues automatically in its saved conversation after nested children finish.\n"
     + "Any other session learns a run's end by waiting on `delegate`, or on `logs --follow <id>` after\n"
-    + "`--no-wait`; `oo runs delegate --help` says how. A caller that passed --origin can instead be\n"
-    + "woken by a run-finished schedule:\n"
-    + "https://github.com/lhotwll217/owner-operator/blob/main/docs/scheduler.md#waking-an-outside-caller",
+    + "`--no-wait`. See `oo runs delegate --help` to request a run-finished schedule wake.",
   verbs: {
     delegate: {
       args: "<task>",
@@ -149,6 +147,18 @@ export const runs: Noun = {
         + `--origin accepts only the owner's allowed origins, by default ${DEFAULT_ALLOWED_RUN_ORIGINS.join(" and ")}.\n`
         + "The owner replaces that list with an allowedRunOrigins array in $OO_HOME/settings.json\n"
         + "(default ~/.owner-operator/settings.json); a refused origin's error names the allowed ones.\n"
+        + "\nIf you need a schedule to notify you when this run ends, pass --wake-schedule <id> on launch.\n"
+        + "Run `oo schedules list --json` and find your enabled schedule by its name and payload.\n"
+        + "Check that `trigger.kind` is `run-finished` and copy its `id`.\n"
+        + "If you need a schedule, save this example as wake.json and set the name, cwd, and command.\n"
+        + "The command receives the run result context as JSON on stdin.\n"
+        + '  {"name":"My wake","enabled":true,"trigger":{"kind":"run-finished"},\n'
+        + '   "payload":{"kind":"command","argv":["/absolute/path/to/notify"]},\n'
+        + '   "cwd":"/absolute/path/to/work","timeoutSeconds":60}\n'
+        + "Run `oo schedules create --from wake.json --json` and copy the returned `id`.\n"
+        + "Use --no-wait to return the run ID immediately and let the schedule notify you.\n"
+        + "Omit --wake-schedule to send no schedule wake. --origin identifies an outside caller.\n"
+        + "The schedule ID alone controls wake delivery.\n\n"
         + "Without --role the child receives the task alone. --role implementor adds the owner's implementor\n"
         + "instructions and lets it delegate; --role worker adds the owner's worker instructions and tells\n"
         + "it to work directly.",
@@ -161,6 +171,7 @@ export const runs: Noun = {
         timeout: { type: "string", help: `seconds before the run is stopped (1..${MAX_AGENT_RUN_TIMEOUT_SECONDS}; default ${DEFAULT_AGENT_RUN_TIMEOUT_SECONDS})` },
         "from-session": { type: "string", help: "the run's parent session (default: the Operator session running this bash, else the calling session)" },
         origin: { type: "string", help: `required for a caller outside this Mac: its name, one of the owner's allowedRunOrigins (default: ${DEFAULT_ALLOWED_RUN_ORIGINS.join(", ")}); the run shows as its own row with that caller's mark` },
+        "wake-schedule": { type: "string", help: "ID of the enabled run-finished schedule to wake. Find it with oo schedules list --json" },
         role: { type: "string", help: `${AGENT_RUN_ROLES.join(" or ")}; omitted: a plain run whose prompt is the task alone` },
         "no-wait": { type: "boolean", help: "print the pending row and return; `logs --follow <id>` waits for the end (default for the Operator and ACP children, which the daemon wakes)" },
       },
@@ -168,7 +179,7 @@ export const runs: Noun = {
         'oo runs delegate --harness codex "Fix the failing lint in src/cli and report what changed"',
         'oo runs delegate --harness claude-code --effort high --cwd ../other-repo --json "Review the open diff against the repo standards"',
         'oo runs delegate --harness claude-code --role worker "Add a test for the parser edge case and report the diff"',
-        'oo runs delegate --harness codex --origin grok-bot --no-wait "Triage the new issue and report back"',
+        'oo runs delegate --harness codex --origin grok-bot --wake-schedule <id> --no-wait "Triage the new issue and report back"',
       ],
       async run({ values, positionals: [task], json }) {
         const harness = values.harness;
@@ -199,6 +210,7 @@ export const runs: Noun = {
           ...(effort !== undefined ? { effort } : {}),
           ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
           ...(typeof values.origin === "string" ? { origin: values.origin } : {}),
+          ...(typeof values["wake-schedule"] === "string" ? { wakeScheduleId: values["wake-schedule"] } : {}),
           ...(values.role !== undefined ? { role: values.role } : {}),
           onMissingBaseline: agentCaller() ? AgentRunMissingBaseline.Ask : AgentRunMissingBaseline.HarnessChoice,
         });

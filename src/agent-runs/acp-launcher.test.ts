@@ -167,6 +167,7 @@ const run: AgentRun = {
   completionRunIds: [],
   timeoutSeconds: 3_600,
   origin: null,
+  wakeScheduleId: null,
   role: "implementor",
 };
 

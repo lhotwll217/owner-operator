@@ -13,8 +13,7 @@ execution history, needs-you watermarks, and run-finished claims persist through
 scheduler owns calendar evaluation, wakeups, and execution. The typed vocabulary
 is:
 
-- Trigger: `at`, `every`, `cron` with an explicit IANA time zone, `needs-you`, or `run-finished`
-  with an `origin`.
+- Trigger: `at`, `every`, `cron` with an explicit IANA time zone, `needs-you`, or `run-finished`.
 - Payload: `prompt` or direct `argv` command.
 - Prompt tools: concrete `AgentToolId[]`; presets are resolved upstream.
 - Run context: absolute `cwd`, timeout, immutable payload snapshot, and trigger context.
@@ -40,19 +39,22 @@ from coding-session monitoring, preventing automation loops.
 
 ## Waking an outside caller
 
-A run started with `oo runs delegate --origin <name>` has no local parent to wake
-([delegated-runs.md](delegated-runs.md)). Both sides trim the origin before matching. A
-`run-finished` schedule for that origin fires at least once for
-each of its runs that reaches a terminal status: `completed`, `failed`, `cancelled`,
-`interrupted`, or `lost`. The same `runId` can arrive twice, so dedupe by it. The context is `{ "runId", "status", "origin", "finishedAt" }`; the
-command reads the rest with `oo runs get <runId>`. Create one with
+To receive a wake when a delegated run ends, pass `--wake-schedule <id>` to `oo runs delegate`.
+Use `oo schedules list --json` to find your enabled `run-finished` schedule and copy its ID.
+The scheduler uses that ID as the only destination. A launch without an ID sends no schedule wake.
+Retry and resume keep the ID. Deleting the schedule ends delivery for runs bound to it.
+The name is a display label. Any `origin` field in an older schedule definition is ignored.
+
+A matching schedule fires at least once when a run reaches a terminal status: `completed`, `failed`, `cancelled`,
+`interrupted`, or `lost`. The same `runId` can arrive twice, so dedupe by it. The context is `{ "runId", "status", "origin", "finishedAt" }`. The
+origin is run metadata and can be null. The command reads the rest with `oo runs get <runId>`. Create one with
 `oo schedules create --from <file>`:
 
 ```json
 {
   "name": "wake my-caller",
   "enabled": true,
-  "trigger": { "kind": "run-finished", "origin": "my-caller" },
+  "trigger": { "kind": "run-finished" },
   "payload": { "kind": "command", "argv": ["/bin/sh", "/absolute/path/to/your-wake-script.sh"] },
   "cwd": "/absolute/path/to/a/working/directory",
   "timeoutSeconds": 60
@@ -98,7 +100,7 @@ file or keychain, never from argv, because `payload_json` is stored and queryabl
   same context. That includes a crash after the command exited but before its outcome was saved.
   A wake whose recorded outcome is `completed` or `failed`, including a timeout, is not retried;
   retrying a failed delivery, such as an HTTP error, is the command's job.
-- Saving a run-finished schedule claims every run of its origin that is already terminal, in the
+- Saving a run-finished schedule claims every matching run that is already terminal, in the
   same transaction, so creating, editing, or re-enabling a schedule never replays history.
 
 Failures and output are inspectable through read-only `oo db query`

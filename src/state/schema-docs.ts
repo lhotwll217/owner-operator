@@ -110,10 +110,10 @@ export const SCHEMA_DOCS: TableDoc[] = [
   },
   {
     name: "schedule_run_finished_claims",
-    description: "Internal durable dedupe for run-finished event jobs: one row per terminal origin run a schedule has fired for, written with its schedule_runs row, or that was already terminal when the schedule was saved. A row whose schedule run ended interrupted is claimed again. Not a delivery queue.",
+    description: "Internal durable dedupe for run-finished event jobs: one row per terminal targeted run a schedule has fired for, written with its schedule_runs row, or that was already terminal when the schedule was saved. A row whose schedule run ended interrupted is claimed again. Not a delivery queue.",
     columns: [
       { name: "schedule_id", description: "Run-finished schedule id." },
-      { name: "agent_run_id", description: "agent_runs.id of the terminal origin run this schedule fired for or skipped as history." },
+      { name: "agent_run_id", description: "agent_runs.id of the terminal targeted run this schedule fired for or skipped as history." },
       { name: "schedule_run_id", description: "schedule_runs.id of the latest wake for this run; null for history skipped at save." },
       { name: "claimed_at", description: "ISO time the schedule run was created, equal to its schedule_runs.created_at; for history skipped at save, the schedule's updated_at." },
     ],
@@ -149,6 +149,7 @@ export const SCHEMA_DOCS: TableDoc[] = [
       { name: "resume_of_run_id", description: "Exact terminal run after which this row sends a required new task. Resume requires a reloadable saved child conversation and is mutually exclusive with retry_of_run_id." },
       { name: "completion_run_ids", description: "JSON array of terminal child run IDs carried by this follow-up. prompt_submitted confirms delivery; pending rows retain the scheduled evidence without acknowledging it." },
       { name: "timeout_seconds", description: "Per-run timeout the executor enforced." },
+      { name: "wake_schedule_id", description: "ID of the run-finished schedule that can claim the run. NULL sends no schedule wake. Retry and resume copy it." },
       { name: "origin", description: "Name of the outside caller that started the run, such as grok-bot. New delegations must use one of the owner's allowedRunOrigins (settings.json); stored values from before that check stay as written. NULL for an ordinary delegation. A run with an origin shows as a top-level session-state row. Retry and resume copy it." },
       { name: "role", description: "Role the caller fixed at launch: implementor | worker. NULL is a plain run whose prompt is the task alone. Values are defined by AgentRunRole in packages/core/src/agent-runs.ts. Retry and resume copy it." },
     ],

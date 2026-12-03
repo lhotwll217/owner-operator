@@ -50,6 +50,7 @@ try {
     childSessionId: "native-child",
     acpxRecordId: "acpx-record",
     origin: "grok-bot",
+    wakeScheduleId: "bot-schedule",
     role: "worker",
   });
   const cancelled = { ...completed, id: "cancelled", status: AgentRunStatus.Cancelled, promptSubmitted: true };
@@ -64,6 +65,7 @@ try {
       depth: 1,
       timeoutSeconds: 3_600,
       origin: "grok-bot",
+      wakeScheduleId: "bot-schedule",
       role: "worker",
       resumeOfRunId: "cancelled",
       childSessionId: "native-child",
@@ -96,6 +98,8 @@ try {
 
   const failedForRetry = run("failed-for-retry", AgentRunStatus.Failed, {
     childSessionId: "retry-child",
+    origin: "grok-bot",
+    wakeScheduleId: "bot-schedule",
   });
   const retrySuccessor = {
     harness: AgentRunHarness.ClaudeCode,
@@ -105,7 +109,8 @@ try {
     effort: null,
     depth: 1,
     timeoutSeconds: 3_600,
-    origin: null,
+    origin: "grok-bot",
+    wakeScheduleId: "bot-schedule",
     role: null,
     task: "task failed-for-retry",
     retryOfRunId: "failed-for-retry",

@@ -36,7 +36,7 @@ const TURN_KINDS = {
   implementor: { role: "implementor", task: reply },
   widget: { role: null, task: (nonce) => `This is an Owner Operator verification turn. Run the shell command \`python3 -c "import time; time.sleep(45)"\` in the foreground and wait for it to exit, then reply with exactly ${nonce} and nothing else.` },
 };
-const FEATURES = ["doctor", "harness-turn", "session-tracking", "widget", "search", "roles", "run-origin", "daemon-e2e"];
+const FEATURES = ["doctor", "harness-turn", "session-tracking", "widget", "search", "roles", "run-origin", "run-finished", "daemon-e2e"];
 
 /** Breakage the owner already knows about (Luke, 2026-11-23). A failing check that matches one,
  * including its `evidence` pattern when set, reports `known-gap` instead of `fail`; a passing one
@@ -417,6 +417,64 @@ async function verifyRunOrigins(ooHome) {
   }
 }
 
+async function verifyRunFinished(ooHome, harness) {
+  const origin = "grok-bot";
+  const create = async (label) => {
+    const path = join(ooHome, `wake-${label}.json`);
+    writeFileSync(path, JSON.stringify({
+      name: `verify wake ${label}`, enabled: true, cwd: tmpdir(), timeoutSeconds: 10,
+      trigger: { kind: "run-finished" },
+      payload: { kind: "command", argv: ["/bin/cat"] },
+    }));
+    await ooJson(["schedules", "create", "--from", path]);
+  };
+  const delegate = (label, runOrigin, scheduleId) => ooJson([
+    "runs", "delegate", "--harness", harness, "--no-wait", "--timeout", "60", "--cwd", tmpdir(),
+    ...(runOrigin ? ["--origin", runOrigin] : []),
+    ...(scheduleId ? ["--wake-schedule", scheduleId] : []),
+    reply(`OOV_wake_${stamp}_${label}`),
+  ]);
+
+  await create("a");
+  await create("b");
+  const schedules = (await ooJson(["schedules", "list"])).filter(({ enabled, trigger }) =>
+    enabled && trigger.kind === "run-finished");
+  const a = schedules.find(({ name }) => name === "verify wake a")?.id;
+  const b = schedules.find(({ name }) => name === "verify wake b")?.id;
+  if (!a || !b) throw new Error("could not find the wake schedules in oo schedules list --json");
+
+  const untargeted = await delegate("untargeted", origin);
+  const terminal = await waitFor(async () => {
+    const run = await ooJson(["runs", "get", untargeted.id]);
+    return TERMINAL.has(run.status) ? run : undefined;
+  }, 90_000, 1000);
+  if (!terminal) {
+    record("run-finished", "caller-isolation", harness, false, "untargeted run did not reach terminal status");
+    return;
+  }
+
+  const runA = await delegate("a", origin, a);
+  const runB = await delegate("b", origin, b);
+  const runWithoutOrigin = await delegate("no-origin", null, b);
+  const expected = { [a]: [runA.id], [b]: [runB.id, runWithoutOrigin.id].sort() };
+  const readWakes = async () => {
+    const rows = await sql(`SELECT schedule_id AS scheduleId, stdout_tail AS context
+      FROM schedule_runs WHERE schedule_id IN (${quote(a)}, ${quote(b)})
+        AND trigger = 'run-finished' AND status = 'completed'`);
+    return Object.fromEntries([a, b].map((id) => [
+      id, rows.filter(({ scheduleId }) => scheduleId === id).map(({ context }) => JSON.parse(context).runId).sort(),
+    ]));
+  };
+  const actual = await waitFor(async () => {
+    const wakes = await readWakes();
+    return Object.entries(expected).every(([id, runs]) => runs.every((runId) => wakes[id].includes(runId)))
+      ? wakes : undefined;
+  }, 90_000, 1000) ?? await readWakes();
+  save("run-finished.json", { expected, actual, untargetedRunId: untargeted.id });
+  record("run-finished", "caller-isolation", harness, JSON.stringify(actual) === JSON.stringify(expected),
+    `expected ${JSON.stringify(expected)}; observed ${JSON.stringify(actual)}`);
+}
+
 async function verifyE2e() {
   const repo = target.repo ?? process.cwd();
   const result = await execFileAsync("npm", ["run", "test:e2e"], { cwd: repo, env: process.env, maxBuffer: 64 << 20, timeout: 1_200_000 })
@@ -497,6 +555,8 @@ async function main(checkout) {
     }
     const roleHarness = opts["role-harness"];
     const roleHarnessReady = installed.includes(roleHarness);
+    if (checkout.ooHome && roleHarnessReady) await verifyRunFinished(checkout.ooHome, roleHarness);
+    else record("run-finished", "caller-isolation", roleHarness, null, "requires a checkout daemon and the selected role harness");
     if (!roleHarnessReady) {
       const why = `role harness ${roleHarness} is ${wanted.includes(roleHarness) ? "not installed" : "outside --harness"}; pass --role-harness`;
       for (const role of Object.keys(ROLES)) record("roles", "delivered", `${roleHarness}+${role}`, null, why);
