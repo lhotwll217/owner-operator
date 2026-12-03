@@ -6,6 +6,7 @@
 //
 //   { "activeWindow": "36h" }   // how far back "active" looks — session-state inclusion
 //   { "agentRunEventLogMaxBytes": 67108864 }   // per-run delegated-run event-log retention
+//   { "allowedRunOrigins": ["grok-bot"] }   // the --origin names a new delegation may carry
 //
 // Plain ESM (not TS) so the zero-install scan skill runs the exact code the gateway uses
 // (re-exported via @owner-operator/core). Types: settings.d.mts.
@@ -79,4 +80,29 @@ export function loadAgentRunEventLogMaxBytes(
     }
   } catch { /* missing/invalid file → default */ }
   return DEFAULT_AGENT_RUN_EVENT_LOG_MAX_BYTES;
+}
+
+/** The `--origin` names a new delegation may carry until the owner sets `allowedRunOrigins`. */
+export const DEFAULT_ALLOWED_RUN_ORIGINS = Object.freeze(["grok-bot", "oo-widget-chat"]);
+
+/**
+ * The owner's allowed run origins from <ooHome>/settings.json `allowedRunOrigins`, each trimmed.
+ * Missing → DEFAULT_ALLOWED_RUN_ORIGINS. A present value that is not an array of non-empty strings
+ * also falls back, and is reported through `onRejected`. Never throws.
+ */
+export function loadAllowedRunOrigins(
+  ooHome = process.env.OO_HOME ?? join(homedir(), ".owner-operator"),
+  onRejected = () => undefined,
+) {
+  try {
+    const cfg = JSON.parse(readFileSync(join(ooHome, "settings.json"), "utf8")) || {};
+    if (Object.hasOwn(cfg, "allowedRunOrigins")) {
+      const value = cfg.allowedRunOrigins;
+      if (Array.isArray(value) && value.every((origin) => typeof origin === "string" && origin.trim())) {
+        return value.map((origin) => origin.trim());
+      }
+      onRejected(value);
+    }
+  } catch { /* missing/invalid file → default */ }
+  return DEFAULT_ALLOWED_RUN_ORIGINS;
 }

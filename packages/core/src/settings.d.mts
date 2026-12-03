@@ -22,3 +22,10 @@ export function isEventLogMaxBytes(value: unknown): value is number;
 /** The owner's `agentRunEventLogMaxBytes` from <ooHome>/settings.json, else the default;
  * a present but unusable value is passed to `onRejected`. */
 export function loadAgentRunEventLogMaxBytes(ooHome?: string, onRejected?: (value: unknown) => void): number;
+
+/** The `--origin` names a new delegation may carry by default: grok-bot and oo-widget-chat. */
+export const DEFAULT_ALLOWED_RUN_ORIGINS: readonly string[];
+
+/** The owner's `allowedRunOrigins` from <ooHome>/settings.json, else the default;
+ * a present but unusable value is passed to `onRejected`. */
+export function loadAllowedRunOrigins(ooHome?: string, onRejected?: (value: unknown) => void): readonly string[];

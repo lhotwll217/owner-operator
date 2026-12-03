@@ -67,6 +67,8 @@ export {
   DEFAULT_AGENT_RUN_EVENT_LOG_MAX_BYTES,
   isEventLogMaxBytes,
   loadAgentRunEventLogMaxBytes,
+  DEFAULT_ALLOWED_RUN_ORIGINS,
+  loadAllowedRunOrigins,
 } from "./settings.mjs";
 
 export {

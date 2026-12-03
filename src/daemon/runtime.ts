@@ -7,6 +7,7 @@ import {
   type DaemonReady,
   ensureOwnerOperatorWorkspace,
   isOnboarded,
+  loadAllowedRunOrigins,
 } from "@owner-operator/core";
 import { startGateway, type GatewayHarness, type RunningGateway } from "../gateway/server";
 import { SessionMonitor, SessionMonitorLogEvent, type SessionMonitorOptions } from "../session-monitor/monitor";
@@ -161,6 +162,23 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
       ),
       get: (id) => state.agentRunById(id),
       launch: async (input) => {
+        if (typeof input.origin === "string") {
+          const allowed = loadAllowedRunOrigins(ownerOperatorHome(), (value) => {
+            process.stderr.write(`${JSON.stringify({
+              component: "daemon",
+              event: "setting-rejected",
+              setting: "allowedRunOrigins",
+              value,
+              reason: "must be an array of non-empty strings; using the default",
+            })}\n`);
+          });
+          if (!allowed.includes(input.origin.trim())) {
+            throw new Error(
+              `origin ${input.origin.trim()} is not allowed. Allowed origins: ${allowed.join(", ") || "none"}. `
+              + "The owner sets them as allowedRunOrigins in $OO_HOME/settings.json.",
+            );
+          }
+        }
         const parent = input.parentThreadId;
         if (parent && input.origin == null && !state.knowsSession(parent)
           && !await (options.transcriptExists ?? transcriptExists)(parent)) {
