@@ -377,22 +377,25 @@ async function verifyWidget() {
     `${target.widgetBin} --once ${rendered.ok ? "exit 0" : "failed"}; ${rendered.stdout.split("\n").length} lines saved to widget.txt`);
 }
 
-/** Delegates with --origin under the default allowed set and then under an owner-set one. Accepted
- * runs are cancelled while pending, so the check spends no model turn. Checkout only: it rewrites
- * the temp home's settings.json, which on the installed target is the owner's. */
+/** Delegates with --origin under the default allowed set and then under an owner-set one. The
+ * executor starts an accepted run at once, so each may spend one short reply turn before the cancel.
+ * Checkout only: it rewrites the temp home's settings.json, which on the installed target is the owner's. */
 async function verifyRunOrigins(ooHome) {
   const settingsPath = join(ooHome, "settings.json");
   const { allowedRunOrigins: _owner, ...settings } = JSON.parse(readFileSync(settingsPath, "utf8"));
-  const delegate = (origin, label) => oo(["runs", "delegate", "--harness", opts["role-harness"], "--no-wait", "--cwd", tmpdir(),
-    "--origin", origin, "--json", `Owner Operator origin verification (${label}); this run is cancelled before it starts.`], { allowFail: true });
+  const delegate = (origin, label) => oo(["runs", "delegate", "--harness", opts["role-harness"], "--no-wait", "--timeout", "60", "--cwd", tmpdir(),
+    "--origin", origin, "--json", reply(`OOV_origin_${label}`)], { allowFail: true });
   const accepted = async (origin, label) => {
     const result = await delegate(origin, label);
     if (result.code !== 0) return record("run-origin", label, origin, false, `delegate refused: ${result.stderr.trim().slice(0, 300)}`);
     const run = JSON.parse(result.stdout);
-    const [row] = await sql(`SELECT origin FROM agent_runs WHERE id = ${quote(run.id)}`);
-    const shown = (await ooJson(["session-state", "list"])).some((entry) => entry.origin === origin);
-    await oo(["runs", "cancel", run.id], { allowFail: true });
-    record("run-origin", label, origin, row?.origin === origin && shown, `run ${run.id}: agent_runs.origin=${row?.origin ?? "missing"}; session-state row with origin: ${shown}`);
+    try {
+      const [row] = await sql(`SELECT origin FROM agent_runs WHERE id = ${quote(run.id)}`);
+      const shown = (await ooJson(["session-state", "list"])).some((entry) => entry.origin === origin);
+      record("run-origin", label, origin, row?.origin === origin && shown, `run ${run.id}: agent_runs.origin=${row?.origin ?? "missing"}; session-state row with origin: ${shown}`);
+    } finally {
+      await oo(["runs", "cancel", run.id], { allowFail: true });
+    }
   };
   const refused = async (origin, allowed, label) => {
     const before = (await sql(`SELECT count(*) AS n FROM agent_runs WHERE origin = ${quote(origin)}`))[0].n;

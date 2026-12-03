@@ -20,7 +20,7 @@ Preconditions:
 
 - A checkout target. The check rewrites the temp home's `settings.json`. On the installed target it reports `skip`, so the owner's file is never touched.
 
-- **Launch.** Run `oo runs delegate --harness <role-harness> --no-wait --json --cwd $TMPDIR --origin <name> "<task>"`, then `oo runs cancel <id>` while the run is pending, so no model turn is spent.
+- **Launch.** Run `oo runs delegate --harness <role-harness> --no-wait --timeout 60 --json --cwd $TMPDIR --origin <name> "<reply-with-nonce task>"`, then `oo runs cancel <id>` after the reads. The executor starts an accepted run at once, so each of the two accepted runs may spend one short reply turn.
 - **Read.** Run `oo db query "SELECT origin FROM agent_runs WHERE id = '<id>'"` and `oo session-state list --json`.
 
 ## Gotchas
