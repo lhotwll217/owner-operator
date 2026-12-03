@@ -126,9 +126,7 @@ export const runs: Noun = {
     + "From the Operator, `delegate` returns the pending row and completion arrives automatically;\n"
     + "an ACP parent continues automatically in its saved conversation after nested children finish.\n"
     + "Any other session learns a run's end by waiting on `delegate`, or on `logs --follow <id>` after\n"
-    + "`--no-wait`; `oo runs delegate --help` says how. A caller can request a\n"
-    + "run-finished schedule wake when it delegates:\n"
-    + "https://github.com/lhotwll217/owner-operator/blob/main/docs/scheduler.md#waking-an-outside-caller",
+    + "`--no-wait`. See `oo runs delegate --help` to request a run-finished schedule wake.",
   verbs: {
     delegate: {
       args: "<task>",
@@ -151,10 +149,16 @@ export const runs: Noun = {
         + "(default ~/.owner-operator/settings.json); a refused origin's error names the allowed ones.\n"
         + "\nIf you need a schedule to notify you when this run ends, pass --wake-schedule <id> on launch.\n"
         + "Run `oo schedules list --json` and find your enabled schedule by its name and payload.\n"
-        + "Copy its `id` and check that `trigger.kind` is `run-finished`. If you need to create one, see\n"
-        + "https://github.com/lhotwll217/owner-operator/blob/main/docs/scheduler.md#waking-an-outside-caller\n"
+        + "Check that `trigger.kind` is `run-finished` and copy its `id`.\n"
+        + "If you need a schedule, save this example as wake.json and set the name, cwd, and command.\n"
+        + "The command receives the run result context as JSON on stdin.\n"
+        + '  {"name":"My wake","enabled":true,"trigger":{"kind":"run-finished"},\n'
+        + '   "payload":{"kind":"command","argv":["/absolute/path/to/notify"]},\n'
+        + '   "cwd":"/absolute/path/to/work","timeoutSeconds":60}\n'
+        + "Run `oo schedules create --from wake.json --json` and copy the returned `id`.\n"
         + "Use --no-wait to return the run ID immediately and let the schedule notify you.\n"
-        + "Omit --wake-schedule to send no schedule wake. --origin labels the run in the widget.\n\n"
+        + "Omit --wake-schedule to send no schedule wake. --origin identifies an outside caller.\n"
+        + "The schedule ID alone controls wake delivery.\n\n"
         + "Without --role the child receives the task alone. --role implementor adds the owner's implementor\n"
         + "instructions and lets it delegate; --role worker adds the owner's worker instructions and tells\n"
         + "it to work directly.",
