@@ -24,16 +24,16 @@ const pause = (ms = 100) => new Promise((resolve) => setTimeout(resolve, ms));
 const ok: ScheduleExecutionResult = { exitCode: 0, stdout: "", stderr: "" };
 type Runner = (request: CommandExecutionRequest) => Promise<ScheduleExecutionResult>;
 
-const wake = (name: string, origin: string, enabled = true): ScheduleCreateInput => ({
+const wake = (name: string, enabled = true): ScheduleCreateInput => ({
   name,
   enabled,
-  trigger: { kind: ScheduleKind.RunFinished, origin },
+  trigger: { kind: ScheduleKind.RunFinished },
   payload: { kind: ScheduledPayloadKind.Command, argv: ["/bin/true", name] },
   cwd: dir,
   timeoutSeconds: 30,
 });
 
-const finishRun = (state: State, origin: string, wakeScheduleId?: string): AgentRun => {
+const finishRun = (state: State, wakeScheduleId: string | null, origin: string | null = null): AgentRun => {
   const run = state.createAgentRun({
     harness: AgentRunHarness.Codex, task: "outside task", cwd: dir, depth: 1, timeoutSeconds: 60, origin, wakeScheduleId,
   });
@@ -91,45 +91,40 @@ async function scenario(
 }
 
 try {
-  await scenario("same-origin callers receive only their targeted runs and legacy wakes", async (open) => {
+  await scenario("only the schedule named at launch receives a wake", async (open) => {
     const calls = recorder();
     const { state, scheduler } = open(calls.runner);
-    const origin = "grok-bot";
-    const a = scheduler.createSchedule(wake("bot a", origin));
-    const b = scheduler.createSchedule(wake("bot b", origin));
-    finishRun(state, origin, a.id);
-    const history = finishRun(state, origin);
-    scheduler.updateSchedule(a.id, wake("bot a", origin));
+    const a = scheduler.createSchedule(wake("bot a"));
+    const b = scheduler.createSchedule(wake("bot b"));
+    const olderTrigger = { ...b.trigger, origin: "grok-bot" };
+    state.saveSchedule({ ...b, trigger: olderTrigger });
+    finishRun(state, a.id, "grok-bot");
+    scheduler.updateSchedule(a.id, wake("bot a"));
 
-    const runA = finishRun(state, origin, a.id);
-    const runB = finishRun(state, origin, b.id);
+    finishRun(state, null, "grok-bot");
+    const runA = finishRun(state, a.id);
+    const runB = finishRun(state, b.id, "other-origin");
     scheduler.start();
     await waitFor(
       () => calls.of("bot a").includes(contextOf(runA)) && calls.of("bot b").includes(contextOf(runB)),
       5_000,
-      "both targeted runs wake their own schedules",
+      "both targeted runs wake their own schedules regardless of origin",
     );
-    const legacy = finishRun(state, origin);
-    await waitFor(
-      () => calls.of("bot a").includes(contextOf(legacy)) && calls.of("bot b").includes(contextOf(legacy)),
-      5_000,
-      "the later legacy run wakes both schedules",
-    );
-    assert.deepEqual([...calls.of("bot a")].sort(), [contextOf(runA), contextOf(legacy)].sort());
-    assert.deepEqual([...calls.of("bot b")].sort(), [contextOf(history), contextOf(runB), contextOf(legacy)].sort());
+    assert.deepEqual(calls.of("bot a"), [contextOf(runA)]);
+    assert.deepEqual(calls.of("bot b"), [contextOf(runB)]);
   });
 
   await scenario("a hung command delays no other schedule", async (open) => {
     const calls = recorder();
     const { state, scheduler } = open(calls.runner);
     const past = (ms: number) => ({ kind: ScheduleKind.At, at: new Date(Date.now() - ms).toISOString() }) as const;
-    scheduler.createSchedule({ ...wake("a hung", "unused"), trigger: past(2_000) });
-    scheduler.createSchedule({ ...wake("b timer", "unused"), trigger: past(1_000) });
-    scheduler.createSchedule(wake("c target", "target-origin"));
+    scheduler.createSchedule({ ...wake("a hung"), trigger: past(2_000) });
+    scheduler.createSchedule({ ...wake("b timer"), trigger: past(1_000) });
+    const target = scheduler.createSchedule(wake("c target"));
     calls.blocked.set("a hung", () => undefined);
     scheduler.start();
     await waitFor(() => calls.of("a hung").length === 1, 1_000, "the hung command is running");
-    const run = finishRun(state, "target-origin");
+    const run = finishRun(state, target.id);
     await waitFor(() => calls.of("b timer").length === 1, 1_000, "a due timer runs beside the hung command");
     await waitFor(() => calls.of("c target").length === 1, 1_000, "a wake fires beside the hung command");
     assert.equal(calls.of("c target")[0], contextOf(run));
@@ -138,14 +133,14 @@ try {
   await scenario("a wake waits for its schedule's own run", async (open) => {
     const calls = recorder();
     const { state, scheduler } = open(calls.runner);
-    const target = scheduler.createSchedule(wake("target", "target-origin"));
+    const target = scheduler.createSchedule(wake("target"));
     scheduler.start();
     calls.blocked.set("target", () => undefined);
     await scheduler.runNow(target.id);
     await waitFor(() => calls.of("target").length === 1, 1_000, "manual run is running");
     const release = calls.blocked.get("target")!;
     calls.blocked.delete("target");
-    const run = finishRun(state, "target-origin");
+    const run = finishRun(state, target.id);
     await scheduler.tick();
     await pause();
     assert.deepStrictEqual(calls.of("target"), [undefined], "the schedule never overlaps itself");
@@ -157,12 +152,12 @@ try {
   await scenario("clean stop mid-command", async (open) => {
     const first = recorder();
     const { state, scheduler } = open(first.runner);
-    scheduler.createSchedule(wake("target", "target-origin"));
+    const target = scheduler.createSchedule(wake("target"));
     scheduler.start();
-    finishRun(state, "target-origin");
+    finishRun(state, target.id);
     await waitFor(() => first.of("target").length === 1, 1_000, "the first wake completes");
     first.blocked.set("target", () => undefined);
-    const run = finishRun(state, "target-origin");
+    const run = finishRun(state, target.id);
     await waitFor(() => first.of("target").length === 2, 1_000, "the second wake's command is running");
     await scheduler.stop();
     state.close();
@@ -180,16 +175,16 @@ try {
     const busy = open(async ({ argv }) => {
       if (argv[1] === "a") {
         aWakes += 1;
-        if (aWakes < 20) finishRun(busy.state, "a-origin");
+        if (aWakes < 20) finishRun(busy.state, a.id);
       } else {
         aWakesWhenZFired ??= aWakes;
       }
       return ok;
     });
-    busy.scheduler.createSchedule(wake("a", "a-origin"));
-    busy.scheduler.createSchedule(wake("z", "z-origin"));
-    finishRun(busy.state, "a-origin");
-    finishRun(busy.state, "z-origin");
+    const a = busy.scheduler.createSchedule(wake("a"));
+    const z = busy.scheduler.createSchedule(wake("z"));
+    finishRun(busy.state, a.id);
+    finishRun(busy.state, z.id);
     busy.scheduler.start();
     await waitFor(() => aWakesWhenZFired !== undefined, 5_000, "z fires");
     assert.ok(aWakesWhenZFired! <= 2, `z waited behind ${aWakesWhenZFired} of a's wakes, not a's backlog`);
@@ -198,41 +193,41 @@ try {
   await scenario("same-millisecond history", async (open) => {
     const calls = recorder();
     const { state, scheduler } = open(calls.runner, Date.parse("2026-11-20T12:00:00.000Z"));
-    finishRun(state, "created");
-    scheduler.createSchedule(wake("created", "created"));
-    const disabled = scheduler.createSchedule(wake("reenabled", "reenabled", false));
-    finishRun(state, "reenabled");
-    scheduler.updateSchedule(disabled.id, wake("reenabled", "reenabled"));
+    finishRun(state, null);
+    const created = scheduler.createSchedule(wake("created"));
+    const disabled = scheduler.createSchedule(wake("reenabled", false));
+    finishRun(state, disabled.id);
+    scheduler.updateSchedule(disabled.id, wake("reenabled"));
     scheduler.start();
     await pause();
     await scheduler.tick();
     await pause();
     assert.deepStrictEqual([...calls.wakes.keys()], [], "a run that finished before create or re-enable, in the same millisecond, never fires");
-    const after = finishRun(state, "created");
-    const afterReenable = finishRun(state, "reenabled");
+    const after = finishRun(state, created.id);
+    const afterReenable = finishRun(state, disabled.id);
     await waitFor(() => calls.of("created").length === 1 && calls.of("reenabled").length === 1, 1_000, "same-millisecond later runs fire");
     assert.deepStrictEqual([calls.of("created")[0], calls.of("reenabled")[0]], [contextOf(after), contextOf(afterReenable)]);
   });
 
-  await scenario("padded origin", async (open) => {
+  await scenario("delegate without an origin", async (open) => {
     const calls = recorder();
     const { state, scheduler } = open(calls.runner);
-    scheduler.createSchedule(wake("padded", " caller "));
+    const target = scheduler.createSchedule(wake("target"));
     scheduler.start();
     const executor = new AgentRunExecutor(state, { launcher: async () => { throw new Error("never launched"); } });
-    const run = executor.launch({ harness: AgentRunHarness.Codex, model: "controlled", task: "outside task", cwd: dir, origin: " caller " });
-    await waitFor(() => calls.of("padded").length === 1, 2_000, "a padded origin matches the same padded value given to delegate");
-    assert.equal(JSON.parse(calls.of("padded")[0]!).runId, run.id);
+    const run = executor.launch({ harness: AgentRunHarness.Codex, model: "controlled", task: "outside task", cwd: dir, wakeScheduleId: target.id });
+    await waitFor(() => calls.of("target").length === 1, 2_000, "a terminal delegated run wakes its schedule without an origin");
+    assert.equal(JSON.parse(calls.of("target")[0]!).runId, run.id);
     await executor.stop();
   });
 
   await scenario("daemon SIGKILLed as the wake command starts", async () => {
     const dbPath = join(dir, "crash.db");
     const setup = new State(dbPath);
-    new Scheduler(setup).createSchedule({ ...wake("target", "target-origin"), payload: {
+    const target = new Scheduler(setup).createSchedule({ ...wake("target"), payload: {
       kind: ScheduledPayloadKind.Command, argv: ["/bin/sh", "-c", "kill -9 $PPID"],
     } });
-    const run = finishRun(setup, "target-origin");
+    const run = finishRun(setup, target.id);
     setup.close();
     const daemon = spawn(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./test/wake-daemon.ts", import.meta.url)), dbPath], { stdio: "inherit" });
     const [, signal] = await once(daemon, "exit");
@@ -255,11 +250,11 @@ try {
     const dbPath = join(dir, "orphan.db");
     const log = join(dir, "orphan.log");
     const setup = new State(dbPath);
-    new Scheduler(setup).createSchedule({ ...wake("target", "target-origin"), payload: {
+    const target = new Scheduler(setup).createSchedule({ ...wake("target"), payload: {
       kind: ScheduledPayloadKind.Command,
       argv: ["/bin/sh", "-c", `echo "start $$" >> "$0"; sleep 3; echo "end $$" >> "$0"`, log],
     } });
-    finishRun(setup, "target-origin");
+    finishRun(setup, target.id);
     setup.close();
     const daemon = spawn(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./test/wake-daemon.ts", import.meta.url)), dbPath], { stdio: "inherit" });
     const events = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
@@ -283,7 +278,7 @@ try {
   });
 
   assert.deepStrictEqual(failures, [], "every scenario passes");
-  process.stdout.write("ok — run-finished wakes survive stop and SIGKILL, never wait on other schedules, round-robin across callers, skip same-ms history, and match origins as delegate does\n");
+  process.stdout.write("ok — run-finished wakes survive stop and SIGKILL, never wait on other schedules, round-robin across callers, skip same-ms history, and route by schedule ID\n");
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

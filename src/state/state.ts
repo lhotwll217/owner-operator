@@ -417,9 +417,8 @@ export class State {
 
   claimRunFinishedScheduleRun(
     schedule: ScheduleDefinition,
-    origin: string,
   ): { run: ScheduleRun; context: RunFinishedTriggerContext } | null {
-    const claimed = this.db.claimRunFinishedScheduleRun({ id: randomUUID(), schedule, origin });
+    const claimed = this.db.claimRunFinishedScheduleRun({ id: randomUUID(), schedule });
     if (claimed) {
       this.publish({
         kind: DomainEventKind.ScheduleRunChanged,

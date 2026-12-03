@@ -29,21 +29,21 @@ const recordStdin = async ({ stdin }: CommandExecutionRequest): Promise<Schedule
 };
 const pause = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const wake = (name: string, origin: string, argv: [string, ...string[]]): ScheduleCreateInput => ({
+const wake = (name: string, argv: [string, ...string[]]): ScheduleCreateInput => ({
   name,
   enabled: true,
-  trigger: { kind: ScheduleKind.RunFinished, origin },
+  trigger: { kind: ScheduleKind.RunFinished },
   payload: { kind: ScheduledPayloadKind.Command, argv },
   cwd: dir,
   timeoutSeconds: 30,
 });
 
-const startRun = (state: State, origin: string | null): AgentRun => state.createAgentRun({
-  harness: AgentRunHarness.Codex, task: "outside task", cwd: dir, depth: 1, timeoutSeconds: 60, origin,
+const startRun = (state: State, wakeScheduleId: string | null, origin: string | null = null): AgentRun => state.createAgentRun({
+  harness: AgentRunHarness.Codex, task: "outside task", cwd: dir, depth: 1, timeoutSeconds: 60, origin, wakeScheduleId,
 });
 
-const finishRun = (state: State, origin: string | null, status: AgentRunFinalStatus): AgentRun =>
-  state.finishAgentRun(startRun(state, origin).id, { status, resultTail: null, error: null })!;
+const finishRun = (state: State, wakeScheduleId: string | null, status: AgentRunFinalStatus, origin: string | null = null): AgentRun =>
+  state.finishAgentRun(startRun(state, wakeScheduleId, origin).id, { status, resultTail: null, error: null })!;
 
 const contextOf = (run: AgentRun) => ({
   runId: run.id, status: run.status, origin: run.origin, finishedAt: run.finishedAt,
@@ -53,16 +53,8 @@ let state = new State(dbPath);
 let scheduler = new Scheduler(state, { tickMs: 60_000, commandRunner: recordStdin });
 
 try {
-  for (const origin of [undefined, "", "  ", 7]) {
-    assert.throws(
-      () => scheduler.createSchedule(wake("no origin", origin as never, ["/bin/true"])),
-      /origin/,
-      `run-finished schedule with origin ${JSON.stringify(origin)} is rejected`,
-    );
-  }
-
-  finishRun(state, ORIGIN, AgentRunStatus.Completed);
-  const job = scheduler.createSchedule(wake("wake outside caller", ORIGIN, ["/bin/sh", "/absolute/wake.sh"]));
+  finishRun(state, null, AgentRunStatus.Completed, ORIGIN);
+  const job = scheduler.createSchedule(wake("wake outside caller", ["/bin/sh", "/absolute/wake.sh"]));
   assert.equal(job.nextRunAt, null, "an event trigger has no timer occurrence");
   scheduler.start();
   await pause();
@@ -70,32 +62,32 @@ try {
 
   const statuses = [AgentRunStatus.Completed, AgentRunStatus.Failed, AgentRunStatus.Cancelled, AgentRunStatus.Interrupted] as const;
   for (const [index, status] of statuses.entries()) {
-    const run = finishRun(state, ORIGIN, status);
-    await waitFor(() => stdins.length === index + 1, 1_000, `${status} origin run fires`);
+    const run = finishRun(state, job.id, status, ORIGIN);
+    await waitFor(() => stdins.length === index + 1, 1_000, `${status} targeted run fires`);
     assert.deepStrictEqual(JSON.parse(stdins[index]!), contextOf(run), `${status} run context reaches stdin`);
   }
 
-  finishRun(state, "someone-else", AgentRunStatus.Completed);
+  finishRun(state, null, AgentRunStatus.Completed, ORIGIN);
   finishRun(state, null, AgentRunStatus.Completed);
   await pause();
   await scheduler.tick();
   await pause();
-  assert.equal(stdins.length, 4, "another origin's run and a local run fire nothing");
+  assert.equal(stdins.length, 4, "untargeted runs fire nothing");
 
-  const lost = startRun(state, ORIGIN);
+  const lost = startRun(state, job.id, ORIGIN);
   assert.equal(state.claimNextPendingAgentRun(10)?.id, lost.id);
   await pause(5);
   new AgentRunExecutor(state, { launcher: async () => { throw new Error("never launched"); }, lostGraceMs: 0 })
     .sweepLostRuns();
-  await waitFor(() => stdins.length === 5, 1_000, "lost origin run fires");
+  await waitFor(() => stdins.length === 5, 1_000, "lost targeted run fires");
   assert.deepStrictEqual(JSON.parse(stdins[4]!), contextOf(state.agentRunById(lost.id)!));
   assert.equal(JSON.parse(stdins[4]!).status, AgentRunStatus.Lost);
 
   const history = state.listScheduleRuns(job.id);
-  assert.equal(history.length, 5, "one schedule run per finished origin run");
+  assert.equal(history.length, 5, "one schedule run per finished targeted run");
   assert.ok(history.every((run) => run.trigger === ScheduleRunTrigger.RunFinished && run.status === ScheduleRunStatus.Completed));
 
-  const downtime = startRun(state, ORIGIN);
+  const downtime = startRun(state, job.id, ORIGIN);
   assert.equal(state.claimNextPendingAgentRun(10)?.id, downtime.id);
   await scheduler.stop();
   state.close();
@@ -121,9 +113,10 @@ try {
   assert.equal(state.listScheduleRuns(job.id).length, 6, "a second restart fires nothing more");
 
   const out = join(dir, "context.json");
-  const reader = scheduler.createSchedule(wake("shell reads stdin", "shell-caller", ["/bin/sh", "-c", `cat > '${out}'`]));
-  const ignorer = scheduler.createSchedule(wake("shell ignores stdin", "shell-caller", ["/bin/sh", "-c", "exit 0"]));
-  const spawned = finishRun(state, "shell-caller", AgentRunStatus.Completed);
+  const reader = scheduler.createSchedule(wake("shell reads stdin", ["/bin/sh", "-c", `cat > '${out}'`]));
+  const ignorer = scheduler.createSchedule(wake("shell ignores stdin", ["/bin/sh", "-c", "exit 0"]));
+  const spawned = finishRun(state, reader.id, AgentRunStatus.Completed);
+  finishRun(state, ignorer.id, AgentRunStatus.Completed);
   await waitFor(
     () => [reader, ignorer].every((schedule) => state.listScheduleRuns(schedule.id)[0]?.status === ScheduleRunStatus.Completed),
     5_000,
@@ -132,7 +125,7 @@ try {
   assert.ok(existsSync(out));
   assert.deepStrictEqual(JSON.parse(readFileSync(out, "utf8")), contextOf(spawned), "real command reads context JSON on stdin");
   assert.equal(state.listScheduleRuns(ignorer.id)[0]?.exitCode, 0, "a command that never reads stdin still succeeds");
-  assert.equal(state.listScheduleRuns(job.id).length, 6, "another origin's schedule stays quiet");
+  assert.equal(state.listScheduleRuns(job.id).length, 6, "another schedule stays quiet");
 
   const manual = await scheduler.runNow(reader.id);
   await waitFor(
@@ -141,7 +134,7 @@ try {
     "manual run of a stdin reader finishes",
   );
   assert.equal(readFileSync(out, "utf8"), "", "a run without trigger context gives the command an empty stdin");
-  process.stdout.write("ok — run-finished fires once per terminal origin run across restart and lost, with context on stdin\n");
+  process.stdout.write("ok — run-finished fires once per terminal targeted run across restart and lost, with context on stdin\n");
 } finally {
   await scheduler.stop();
   state.close();

@@ -126,8 +126,8 @@ export const runs: Noun = {
     + "From the Operator, `delegate` returns the pending row and completion arrives automatically;\n"
     + "an ACP parent continues automatically in its saved conversation after nested children finish.\n"
     + "Any other session learns a run's end by waiting on `delegate`, or on `logs --follow <id>` after\n"
-    + "`--no-wait`; `oo runs delegate --help` says how. A caller that passed --origin can instead be\n"
-    + "woken by a run-finished schedule:\n"
+    + "`--no-wait`; `oo runs delegate --help` says how. A caller can request a\n"
+    + "run-finished schedule wake when it delegates:\n"
     + "https://github.com/lhotwll217/owner-operator/blob/main/docs/scheduler.md#waking-an-outside-caller",
   verbs: {
     delegate: {
@@ -149,6 +149,12 @@ export const runs: Noun = {
         + `--origin accepts only the owner's allowed origins, by default ${DEFAULT_ALLOWED_RUN_ORIGINS.join(" and ")}.\n`
         + "The owner replaces that list with an allowedRunOrigins array in $OO_HOME/settings.json\n"
         + "(default ~/.owner-operator/settings.json); a refused origin's error names the allowed ones.\n"
+        + "\nIf you need a schedule to notify you when this run ends, pass --wake-schedule <id> on launch.\n"
+        + "Run `oo schedules list --json` and find your enabled schedule by its name and payload.\n"
+        + "Copy its `id` and check that `trigger.kind` is `run-finished`. If you need to create one, see\n"
+        + "https://github.com/lhotwll217/owner-operator/blob/main/docs/scheduler.md#waking-an-outside-caller\n"
+        + "Use --no-wait to return the run ID immediately and let the schedule notify you.\n"
+        + "Omit --wake-schedule to send no schedule wake. --origin labels the run in the widget.\n\n"
         + "Without --role the child receives the task alone. --role implementor adds the owner's implementor\n"
         + "instructions and lets it delegate; --role worker adds the owner's worker instructions and tells\n"
         + "it to work directly.",
@@ -161,7 +167,7 @@ export const runs: Noun = {
         timeout: { type: "string", help: `seconds before the run is stopped (1..${MAX_AGENT_RUN_TIMEOUT_SECONDS}; default ${DEFAULT_AGENT_RUN_TIMEOUT_SECONDS})` },
         "from-session": { type: "string", help: "the run's parent session (default: the Operator session running this bash, else the calling session)" },
         origin: { type: "string", help: `required for a caller outside this Mac: its name, one of the owner's allowedRunOrigins (default: ${DEFAULT_ALLOWED_RUN_ORIGINS.join(", ")}); the run shows as its own row with that caller's mark` },
-        "wake-schedule": { type: "string", help: "ID of the enabled run-finished schedule to wake for this run. Requires the schedule's origin" },
+        "wake-schedule": { type: "string", help: "ID of the enabled run-finished schedule to wake. Find it with oo schedules list --json" },
         role: { type: "string", help: `${AGENT_RUN_ROLES.join(" or ")}; omitted: a plain run whose prompt is the task alone` },
         "no-wait": { type: "boolean", help: "print the pending row and return; `logs --follow <id>` waits for the end (default for the Operator and ACP children, which the daemon wakes)" },
       },
@@ -169,7 +175,7 @@ export const runs: Noun = {
         'oo runs delegate --harness codex "Fix the failing lint in src/cli and report what changed"',
         'oo runs delegate --harness claude-code --effort high --cwd ../other-repo --json "Review the open diff against the repo standards"',
         'oo runs delegate --harness claude-code --role worker "Add a test for the parser edge case and report the diff"',
-        'oo runs delegate --harness codex --origin grok-bot --no-wait "Triage the new issue and report back"',
+        'oo runs delegate --harness codex --origin grok-bot --wake-schedule <id> --no-wait "Triage the new issue and report back"',
       ],
       async run({ values, positionals: [task], json }) {
         const harness = values.harness;

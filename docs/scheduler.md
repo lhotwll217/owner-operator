@@ -13,8 +13,7 @@ execution history, needs-you watermarks, and run-finished claims persist through
 scheduler owns calendar evaluation, wakeups, and execution. The typed vocabulary
 is:
 
-- Trigger: `at`, `every`, `cron` with an explicit IANA time zone, `needs-you`, or `run-finished`
-  with an `origin`.
+- Trigger: `at`, `every`, `cron` with an explicit IANA time zone, `needs-you`, or `run-finished`.
 - Payload: `prompt` or direct `argv` command.
 - Prompt tools: concrete `AgentToolId[]`; presets are resolved upstream.
 - Run context: absolute `cwd`, timeout, immutable payload snapshot, and trigger context.
@@ -40,23 +39,22 @@ from coding-session monitoring, preventing automation loops.
 
 ## Waking an outside caller
 
-A run started with `oo runs delegate --origin <name>` has no local parent to wake
-([delegated-runs.md](delegated-runs.md)). If several callers share an origin, each creates its
-own `run-finished` schedule and passes its ID as `--wake-schedule <id>` on every launch.
-The schedule must be enabled and match the run's origin. Retry and resume keep the schedule ID.
-Deleting the schedule or changing its origin ends delivery for runs already bound to it.
-A launch without a schedule ID matches all schedules for its origin.
+To receive a wake when a delegated run ends, pass `--wake-schedule <id>` to `oo runs delegate`.
+Use `oo schedules list --json` to find your enabled `run-finished` schedule and copy its ID.
+The scheduler uses that ID as the only destination. A launch without an ID sends no schedule wake.
+Retry and resume keep the ID. Deleting the schedule ends delivery for runs bound to it.
+The name is a display label. Any `origin` field in an older schedule definition is ignored.
 
 A matching schedule fires at least once when a run reaches a terminal status: `completed`, `failed`, `cancelled`,
-`interrupted`, or `lost`. The same `runId` can arrive twice, so dedupe by it. The context is `{ "runId", "status", "origin", "finishedAt" }`; the
-command reads the rest with `oo runs get <runId>`. Create one with
+`interrupted`, or `lost`. The same `runId` can arrive twice, so dedupe by it. The context is `{ "runId", "status", "origin", "finishedAt" }`. The
+origin is run metadata and can be null. The command reads the rest with `oo runs get <runId>`. Create one with
 `oo schedules create --from <file>`:
 
 ```json
 {
   "name": "wake my-caller",
   "enabled": true,
-  "trigger": { "kind": "run-finished", "origin": "my-caller" },
+  "trigger": { "kind": "run-finished" },
   "payload": { "kind": "command", "argv": ["/bin/sh", "/absolute/path/to/your-wake-script.sh"] },
   "cwd": "/absolute/path/to/a/working/directory",
   "timeoutSeconds": 60

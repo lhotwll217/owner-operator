@@ -186,7 +186,6 @@ export class Scheduler {
     return this.state.saveSchedule(schedule);
   }
 
-  /** Returns the input with `name` and a run-finished `origin` trimmed, as delegate trims its origin. */
   private validateSchedule(input: ScheduleCreateInput): ScheduleCreateInput {
     if (!input.name.trim()) throw new Error("schedule name is required");
     if (!isAbsolute(input.cwd)) throw new Error("schedule cwd must be an absolute path");
@@ -196,10 +195,6 @@ export class Scheduler {
     if (!Object.values(ScheduleKind).includes(input.trigger.kind)) throw new Error("invalid schedule kind");
     if (input.trigger.kind === ScheduleKind.At && !Number.isFinite(Date.parse(input.trigger.at))) {
       throw new Error("invalid at schedule");
-    }
-    if (input.trigger.kind === ScheduleKind.RunFinished
-      && (typeof input.trigger.origin !== "string" || !input.trigger.origin.trim())) {
-      throw new Error("run-finished schedule requires a non-empty origin");
     }
     if (input.payload.kind === ScheduledPayloadKind.Command) {
       if (!input.payload.argv.length || input.payload.argv.some((part) => typeof part !== "string")) {
@@ -216,7 +211,7 @@ export class Scheduler {
     }
     computeNextRunAt(input.trigger, this.now());
     const trigger = input.trigger.kind === ScheduleKind.RunFinished
-      ? { ...input.trigger, origin: input.trigger.origin.trim() }
+      ? { kind: input.trigger.kind }
       : input.trigger;
     return { ...input, name: input.name.trim(), trigger };
   }
@@ -485,7 +480,7 @@ export class Scheduler {
     for (const schedule of this.state.listSchedules()) {
       if (this.stopping) return;
       if (!schedule.enabled || schedule.trigger.kind !== ScheduleKind.RunFinished || this.running.has(schedule.id)) continue;
-      const claimed = this.state.claimRunFinishedScheduleRun(schedule, schedule.trigger.origin);
+      const claimed = this.state.claimRunFinishedScheduleRun(schedule);
       if (!claimed) continue;
       this.runInBackground("run-finished", () => this.execute(
         schedule, ScheduleRunTrigger.RunFinished, null, claimed.context, claimed.run,

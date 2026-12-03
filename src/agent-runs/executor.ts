@@ -168,8 +168,8 @@ export class AgentRunExecutor {
     if (wakeScheduleId === "") throw new Error("wakeScheduleId must be a non-empty schedule ID");
     if (wakeScheduleId !== null) {
       const wake = this.state.scheduleById(wakeScheduleId);
-      if (!wake?.enabled || wake.trigger.kind !== ScheduleKind.RunFinished || wake.trigger.origin !== origin) {
-        throw new Error("wakeScheduleId must identify an enabled run-finished schedule for the run's origin");
+      if (!wake?.enabled || wake.trigger.kind !== ScheduleKind.RunFinished) {
+        throw new Error("wakeScheduleId must identify an enabled run-finished schedule");
       }
     }
     const depth = this.depthFor(input.parentThreadId ?? null);

@@ -61,7 +61,6 @@ const WORKING_REASSESS_MS = 4 * 60 * 1_000;
  * (`AGENT_RUN_TERMINAL_STATUSES`). One list keeps the active and finished predicates below from
  * drifting apart. */
 const LIVE_AGENT_RUN_STATUS_SQL = `('${AgentRunStatus.Pending}', '${AgentRunStatus.Running}')`;
-const RUN_FINISHED_MATCH_SQL = "run.origin = :origin AND (run.wake_schedule_id IS NULL OR run.wake_schedule_id = :scheduleId)";
 
 /** When one run's delegated work ended. `finished_at` is that moment for a status the run
  * reached through its own lifecycle. For `interrupted` and `lost` it is instead the clock of the
@@ -1355,8 +1354,8 @@ export class ThreadDb {
         this.db.prepare(
           `INSERT OR IGNORE INTO schedule_run_finished_claims (schedule_id, agent_run_id, claimed_at)
            SELECT :scheduleId, run.id, :updatedAt FROM agent_runs run
-           WHERE ${RUN_FINISHED_MATCH_SQL} AND run.status NOT IN ${LIVE_AGENT_RUN_STATUS_SQL}`,
-        ).run({ scheduleId: schedule.id, updatedAt: schedule.updatedAt, origin: schedule.trigger.origin });
+           WHERE run.wake_schedule_id = :scheduleId AND run.status NOT IN ${LIVE_AGENT_RUN_STATUS_SQL}`,
+        ).run({ scheduleId: schedule.id, updatedAt: schedule.updatedAt });
       }
       this.db.exec("COMMIT");
     } catch (error) {
@@ -1975,7 +1974,7 @@ export class ThreadDb {
    * `saveSchedule` and always holds. The revision check ends a flush that outlived an edit, disable,
    * or delete. */
   claimRunFinishedScheduleRun(params: {
-    id: string; schedule: ScheduleDefinition; origin: string;
+    id: string; schedule: ScheduleDefinition;
   }): { run: ScheduleRun; context: RunFinishedTriggerContext } | null {
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -1985,13 +1984,13 @@ export class ThreadDb {
       const finished = current && this.db.prepare(
         `SELECT run.id AS runId, run.status, run.origin, run.finished_at AS finishedAt
          FROM agent_runs run
-         WHERE ${RUN_FINISHED_MATCH_SQL} AND run.status NOT IN ${LIVE_AGENT_RUN_STATUS_SQL}
+         WHERE run.wake_schedule_id = :scheduleId AND run.status NOT IN ${LIVE_AGENT_RUN_STATUS_SQL}
            AND NOT EXISTS (SELECT 1 FROM schedule_run_finished_claims claim
              LEFT JOIN schedule_runs wake ON wake.id = claim.schedule_run_id
              WHERE claim.schedule_id = :scheduleId AND claim.agent_run_id = run.id
                AND (wake.status IS NULL OR wake.status != '${ScheduleRunStatus.Interrupted}'))
          ORDER BY run.finished_at ASC, run.created_at ASC LIMIT 1`,
-      ).get({ origin: params.origin, scheduleId: params.schedule.id }) as RunFinishedTriggerContext | undefined;
+      ).get({ scheduleId: params.schedule.id }) as RunFinishedTriggerContext | undefined;
       if (!finished) { this.db.exec("COMMIT"); return null; }
       const context = { ...finished };
       const createdAt = this.now();

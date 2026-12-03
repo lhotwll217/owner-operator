@@ -423,32 +423,40 @@ async function verifyRunFinished(ooHome, harness) {
     const path = join(ooHome, `wake-${label}.json`);
     writeFileSync(path, JSON.stringify({
       name: `verify wake ${label}`, enabled: true, cwd: tmpdir(), timeoutSeconds: 10,
-      trigger: { kind: "run-finished", origin },
+      trigger: { kind: "run-finished" },
       payload: { kind: "command", argv: ["/bin/cat"] },
     }));
-    return (await ooJson(["schedules", "create", "--from", path])).id;
+    await ooJson(["schedules", "create", "--from", path]);
   };
-  const delegate = (label, scheduleId) => ooJson([
+  const delegate = (label, runOrigin, scheduleId) => ooJson([
     "runs", "delegate", "--harness", harness, "--no-wait", "--timeout", "60", "--cwd", tmpdir(),
-    "--origin", origin, ...(scheduleId ? ["--wake-schedule", scheduleId] : []),
+    ...(runOrigin ? ["--origin", runOrigin] : []),
+    ...(scheduleId ? ["--wake-schedule", scheduleId] : []),
     reply(`OOV_wake_${stamp}_${label}`),
   ]);
 
-  const a = await create("a");
-  const b = await create("b");
-  const runA = await delegate("a", a);
-  const runB = await delegate("b", b);
+  await create("a");
+  await create("b");
+  const schedules = (await ooJson(["schedules", "list"])).filter(({ enabled, trigger }) =>
+    enabled && trigger.kind === "run-finished");
+  const a = schedules.find(({ name }) => name === "verify wake a")?.id;
+  const b = schedules.find(({ name }) => name === "verify wake b")?.id;
+  if (!a || !b) throw new Error("could not find the wake schedules in oo schedules list --json");
+
+  const untargeted = await delegate("untargeted", origin);
   const terminal = await waitFor(async () => {
-    const runs = await sql(`SELECT status FROM agent_runs WHERE id IN (${quote(runA.id)}, ${quote(runB.id)})`);
-    return runs.length === 2 && runs.every(({ status }) => TERMINAL.has(status)) ? runs : undefined;
+    const run = await ooJson(["runs", "get", untargeted.id]);
+    return TERMINAL.has(run.status) ? run : undefined;
   }, 90_000, 1000);
   if (!terminal) {
-    record("run-finished", "caller-isolation", harness, false, "targeted runs did not reach terminal status");
+    record("run-finished", "caller-isolation", harness, false, "untargeted run did not reach terminal status");
     return;
   }
 
-  const legacy = await delegate("legacy");
-  const expected = { [a]: [runA.id, legacy.id].sort(), [b]: [runB.id, legacy.id].sort() };
+  const runA = await delegate("a", origin, a);
+  const runB = await delegate("b", origin, b);
+  const runWithoutOrigin = await delegate("no-origin", null, b);
+  const expected = { [a]: [runA.id], [b]: [runB.id, runWithoutOrigin.id].sort() };
   const readWakes = async () => {
     const rows = await sql(`SELECT schedule_id AS scheduleId, stdout_tail AS context
       FROM schedule_runs WHERE schedule_id IN (${quote(a)}, ${quote(b)})
@@ -459,9 +467,10 @@ async function verifyRunFinished(ooHome, harness) {
   };
   const actual = await waitFor(async () => {
     const wakes = await readWakes();
-    return wakes[a].includes(legacy.id) && wakes[b].includes(legacy.id) ? wakes : undefined;
+    return Object.entries(expected).every(([id, runs]) => runs.every((runId) => wakes[id].includes(runId)))
+      ? wakes : undefined;
   }, 90_000, 1000) ?? await readWakes();
-  save("run-finished.json", { expected, actual });
+  save("run-finished.json", { expected, actual, untargetedRunId: untargeted.id });
   record("run-finished", "caller-isolation", harness, JSON.stringify(actual) === JSON.stringify(expected),
     `expected ${JSON.stringify(expected)}; observed ${JSON.stringify(actual)}`);
 }

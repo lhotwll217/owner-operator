@@ -1,10 +1,10 @@
 # Run-finished wakes
 
-Two outside callers that share `grok-bot` can each wake their own schedule when a delegated run ends. See [Waking an outside caller](../../../../docs/scheduler.md#waking-an-outside-caller) for the launch and schedule contract.
+A delegated run wakes the schedule it names at launch. See [Waking an outside caller](../../../../docs/scheduler.md#waking-an-outside-caller) for the launch and schedule contract.
 
 ## Sub-features
 
-- `caller-isolation` checks that each targeted run reaches only its own schedule and a legacy run still reaches both schedules by origin.
+- `caller-isolation` checks that two runs that share an origin each reach their own schedule. A targeted run without an origin also wakes its schedule. An untargeted run sends no wake.
 
 ## How to get to it (user POV)
 
@@ -16,4 +16,4 @@ Run the checkout target with an installed role harness. The check creates two sc
 
 ## Gotchas
 
-The check waits for both targeted runs to reach terminal status before launching the legacy run. Delivery of the legacy wake shows both schedules have processed their earlier matches.
+The check waits for the untargeted run to finish before launching the targeted runs. It compares the exact run IDs delivered to each schedule.
