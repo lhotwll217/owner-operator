@@ -33,9 +33,9 @@ const wake = (name: string, origin: string, enabled = true): ScheduleCreateInput
   timeoutSeconds: 30,
 });
 
-const finishRun = (state: State, origin: string): AgentRun => {
+const finishRun = (state: State, origin: string, wakeScheduleId?: string): AgentRun => {
   const run = state.createAgentRun({
-    harness: AgentRunHarness.Codex, task: "outside task", cwd: dir, depth: 1, timeoutSeconds: 60, origin,
+    harness: AgentRunHarness.Codex, task: "outside task", cwd: dir, depth: 1, timeoutSeconds: 60, origin, wakeScheduleId,
   });
   return state.finishAgentRun(run.id, { status: AgentRunStatus.Completed, resultTail: null, error: null })!;
 };
@@ -91,6 +91,34 @@ async function scenario(
 }
 
 try {
+  await scenario("same-origin callers receive only their targeted runs and legacy wakes", async (open) => {
+    const calls = recorder();
+    const { state, scheduler } = open(calls.runner);
+    const origin = "grok-bot";
+    const a = scheduler.createSchedule(wake("bot a", origin));
+    const b = scheduler.createSchedule(wake("bot b", origin));
+    finishRun(state, origin, a.id);
+    const history = finishRun(state, origin);
+    scheduler.updateSchedule(a.id, wake("bot a", origin));
+
+    const runA = finishRun(state, origin, a.id);
+    const runB = finishRun(state, origin, b.id);
+    scheduler.start();
+    await waitFor(
+      () => calls.of("bot a").includes(contextOf(runA)) && calls.of("bot b").includes(contextOf(runB)),
+      5_000,
+      "both targeted runs wake their own schedules",
+    );
+    const legacy = finishRun(state, origin);
+    await waitFor(
+      () => calls.of("bot a").includes(contextOf(legacy)) && calls.of("bot b").includes(contextOf(legacy)),
+      5_000,
+      "the later legacy run wakes both schedules",
+    );
+    assert.deepEqual([...calls.of("bot a")].sort(), [contextOf(runA), contextOf(legacy)].sort());
+    assert.deepEqual([...calls.of("bot b")].sort(), [contextOf(history), contextOf(runB), contextOf(legacy)].sort());
+  });
+
   await scenario("a hung command delays no other schedule", async (open) => {
     const calls = recorder();
     const { state, scheduler } = open(calls.runner);

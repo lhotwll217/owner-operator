@@ -44,6 +44,7 @@ A run started with `oo runs delegate --origin <name>` has no local parent to wak
 ([delegated-runs.md](delegated-runs.md)). If several callers share an origin, each creates its
 own `run-finished` schedule and passes its ID as `--wake-schedule <id>` on every launch.
 The schedule must be enabled and match the run's origin. Retry and resume keep the schedule ID.
+Deleting the schedule or changing its origin ends delivery for runs already bound to it.
 A launch without a schedule ID matches all schedules for its origin.
 
 A matching schedule fires at least once when a run reaches a terminal status: `completed`, `failed`, `cancelled`,
