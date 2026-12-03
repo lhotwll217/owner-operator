@@ -490,8 +490,14 @@ back. The mark is the end of the child's last run: `finished_at` for a status th
 through its own lifecycle, and the run's last recorded activity for `interrupted` and `lost`,
 whose `finished_at` is the clock of the sweep that noticed rather than evidence about the child.
 
-A caller outside this Mac always names itself with `oo runs delegate --origin <name>` (free-form,
-such as `grok-bot`), stored as `agent_runs.origin` and copied by retry and resume. Without
+A caller outside this Mac always names itself with `oo runs delegate --origin <name>`, stored as
+`agent_runs.origin` and copied by retry and resume. The daemon accepts a new run's origin only
+from the owner's allowed set, so one caller keeps one name: by default `grok-bot` (the Grok Bot)
+and `oo-widget-chat`. The owner replaces the set with an `allowedRunOrigins` array of names in
+`$OO_HOME/settings.json`, read on every delegation, so an edit applies without a daemon restart.
+A value that is not an array of non-empty strings is logged as `setting-rejected` and the
+default applies. A refused origin creates no run, and its error names the allowed origins.
+Origins already stored stay as written and still show, and retry and resume keep them. Without
 `--origin`, the daemon rejects a parent id that matches no session on this Mac: no indexed thread,
 no run's child session, and no authorized transcript in the active window. The error names both
 fixes, `--origin <name>` for an outside caller and `--from-session <id>` for a local agent. A

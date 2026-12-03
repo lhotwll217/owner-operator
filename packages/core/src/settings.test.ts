@@ -11,8 +11,10 @@ import {
   isWindowSpec,
   loadActiveWindow,
   loadAgentRunEventLogMaxBytes,
+  loadAllowedRunOrigins,
   DEFAULT_ACTIVE_WINDOW,
   DEFAULT_AGENT_RUN_EVENT_LOG_MAX_BYTES,
+  DEFAULT_ALLOWED_RUN_ORIGINS,
 } from "./settings.mjs";
 
 const ooHome = mkdtempSync(join(tmpdir(), "oo-settings-"));
@@ -57,7 +59,20 @@ try {
     assert.deepEqual(rejected, [bad], `${JSON.stringify(bad)} is reported and falls back`);
   }
 
-  process.stdout.write("ok — settings: window grammar (Nh/Nd/today/ISO), spec validation, active-window load + fallbacks, event-log retention\n");
+  writeFileSync(join(ooHome, "settings.json"), JSON.stringify({}));
+  assert.deepEqual(loadAllowedRunOrigins(ooHome), ["grok-bot", "oo-widget-chat"], "default origins are grok-bot and oo-widget-chat");
+  writeFileSync(join(ooHome, "settings.json"), JSON.stringify({ allowedRunOrigins: [" my-bot ", "grok-bot"] }));
+  assert.deepEqual(loadAllowedRunOrigins(ooHome), ["my-bot", "grok-bot"], "the owner's origins apply, trimmed");
+  writeFileSync(join(ooHome, "settings.json"), JSON.stringify({ allowedRunOrigins: [] }));
+  assert.deepEqual(loadAllowedRunOrigins(ooHome), [], "an empty list allows no origin");
+  for (const bad of ["grok-bot", ["grok-bot", " "], [3], null]) {
+    writeFileSync(join(ooHome, "settings.json"), JSON.stringify({ allowedRunOrigins: bad }));
+    const rejected: unknown[] = [];
+    assert.equal(loadAllowedRunOrigins(ooHome, (value) => rejected.push(value)), DEFAULT_ALLOWED_RUN_ORIGINS);
+    assert.deepEqual(rejected, [bad], `${JSON.stringify(bad)} is reported and falls back`);
+  }
+
+  process.stdout.write("ok — settings: window grammar (Nh/Nd/today/ISO), spec validation, active-window load + fallbacks, event-log retention, allowed run origins\n");
 } finally {
   rmSync(ooHome, { recursive: true, force: true });
 }

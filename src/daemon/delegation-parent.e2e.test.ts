@@ -1,9 +1,11 @@
 // Every delegation names where it came from. Through `oo runs delegate` and the daemon: a parent
 // the daemon knows (an indexed thread, a run's child session, or a transcript only the store
 // holds) nests the run under it; --origin makes an outside caller's run its own root row; a
-// parent that matches nothing, with no --origin, is rejected and creates no run.
+// parent that matches nothing, with no --origin, is rejected and creates no run. An origin outside
+// the owner's allowedRunOrigins is refused the same way.
 import assert from "node:assert";
 import { execFile } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type AgentRun,
@@ -90,7 +92,24 @@ try {
   assert.ok(row, "the outside caller's run has its own session row");
   assert.equal(row.parentThreadId, null, "an origin run is a top-level row");
 
-  process.stdout.write("ok — delegation nests under a local parent, roots an origin run, and rejects an unknown parent\n");
+  const widget = await delegate(["--origin", "oo-widget-chat", "widget chat task"]);
+  assert.equal(widget.origin, "oo-widget-chat", "oo-widget-chat is allowed by default");
+
+  const unknown = await oo(["--from-session", "ghost-session", "--origin", "omalingua", "unlisted caller task"]);
+  assert.equal(unknown.code, 1, "an origin outside the allowed set fails");
+  assert.match(unknown.stderr, /origin omalingua is not allowed\. Allowed origins: grok-bot, oo-widget-chat\./,
+    "the error names the refused origin and the default allowed ones");
+  assert.match(unknown.stderr, /allowedRunOrigins in \$OO_HOME\/settings\.json/, "the error says where the owner sets them");
+
+  writeFileSync(join(ooHome, "settings.json"), JSON.stringify({ allowedRunOrigins: ["omalingua"] }));
+  const configured = await delegate(["--from-session", "ghost-session", "--origin", "omalingua", "configured caller task"]);
+  assert.equal(configured.origin, "omalingua", "an origin the owner configured is accepted without a restart");
+  const dropped = await oo(["--origin", "grok-bot", "default no longer listed"]);
+  assert.match(dropped.stderr, /origin grok-bot is not allowed\. Allowed origins: omalingua\./,
+    "the owner's list replaces the default");
+  assert.equal((await gateway.listAgentRuns()).length, before + 3, "refused origins create no run");
+
+  process.stdout.write("ok — delegation nests under a local parent, roots an origin run, rejects an unknown parent, and admits only allowed origins\n");
 } finally {
   gateway.close();
   await daemon.close();

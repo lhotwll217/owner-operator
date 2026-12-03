@@ -36,7 +36,7 @@ const TURN_KINDS = {
   implementor: { role: "implementor", task: reply },
   widget: { role: null, task: (nonce) => `This is an Owner Operator verification turn. Run the shell command \`python3 -c "import time; time.sleep(45)"\` in the foreground and wait for it to exit, then reply with exactly ${nonce} and nothing else.` },
 };
-const FEATURES = ["doctor", "harness-turn", "session-tracking", "widget", "search", "roles", "daemon-e2e"];
+const FEATURES = ["doctor", "harness-turn", "session-tracking", "widget", "search", "roles", "run-origin", "daemon-e2e"];
 
 /** Breakage the owner already knows about (Luke, 2026-11-23). A failing check that matches one,
  * including its `evidence` pattern when set, reports `known-gap` instead of `fail`; a passing one
@@ -377,6 +377,43 @@ async function verifyWidget() {
     `${target.widgetBin} --once ${rendered.ok ? "exit 0" : "failed"}; ${rendered.stdout.split("\n").length} lines saved to widget.txt`);
 }
 
+/** Delegates with --origin under the default allowed set and then under an owner-set one. Accepted
+ * runs are cancelled while pending, so the check spends no model turn. Checkout only: it rewrites
+ * the temp home's settings.json, which on the installed target is the owner's. */
+async function verifyRunOrigins(ooHome) {
+  const settingsPath = join(ooHome, "settings.json");
+  const { allowedRunOrigins: _owner, ...settings } = JSON.parse(readFileSync(settingsPath, "utf8"));
+  const delegate = (origin, label) => oo(["runs", "delegate", "--harness", opts["role-harness"], "--no-wait", "--cwd", tmpdir(),
+    "--origin", origin, "--json", `Owner Operator origin verification (${label}); this run is cancelled before it starts.`], { allowFail: true });
+  const accepted = async (origin, label) => {
+    const result = await delegate(origin, label);
+    if (result.code !== 0) return record("run-origin", label, origin, false, `delegate refused: ${result.stderr.trim().slice(0, 300)}`);
+    const run = JSON.parse(result.stdout);
+    const [row] = await sql(`SELECT origin FROM agent_runs WHERE id = ${quote(run.id)}`);
+    const shown = (await ooJson(["session-state", "list"])).some((entry) => entry.origin === origin);
+    await oo(["runs", "cancel", run.id], { allowFail: true });
+    record("run-origin", label, origin, row?.origin === origin && shown, `run ${run.id}: agent_runs.origin=${row?.origin ?? "missing"}; session-state row with origin: ${shown}`);
+  };
+  const refused = async (origin, allowed, label) => {
+    const before = (await sql(`SELECT count(*) AS n FROM agent_runs WHERE origin = ${quote(origin)}`))[0].n;
+    const result = await delegate(origin, label);
+    const after = (await sql(`SELECT count(*) AS n FROM agent_runs WHERE origin = ${quote(origin)}`))[0].n;
+    const message = /"error":"([^"]*)"/.exec(result.stderr)?.[1] ?? result.stderr.trim();
+    record("run-origin", label, origin, result.code !== 0 && message.includes(`Allowed origins: ${allowed}.`) && after === before,
+      `exit ${result.code}; runs with this origin ${before} -> ${after}; ${message.slice(0, 300)}`);
+  };
+  try {
+    writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+    await accepted("grok-bot", "default-accepted");
+    await refused("oo-verify-unknown", "grok-bot, oo-widget-chat", "default-refused");
+    writeFileSync(settingsPath, JSON.stringify({ ...settings, allowedRunOrigins: ["oo-verify-caller"] }, null, 2));
+    await accepted("oo-verify-caller", "configured-accepted");
+    await refused("grok-bot", "oo-verify-caller", "configured-refused");
+  } finally {
+    writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+  }
+}
+
 async function verifyE2e() {
   const repo = target.repo ?? process.cwd();
   const result = await execFileAsync("npm", ["run", "test:e2e"], { cwd: repo, env: process.env, maxBuffer: 64 << 20, timeout: 1_200_000 })
@@ -443,6 +480,9 @@ async function main(checkout) {
     const doctorOk = /Status: ready/.test(doctor.stdout) && daemonHealth.ok && !daemonHealth.stale && daemonHealth.repoRoot === expectedRoot;
     record("doctor", "doctor", null, doctorOk, `status=${/Status: (.*)/.exec(doctor.stdout)?.[1] ?? "?"} pid=${daemonHealth.pid} repoRoot=${daemonHealth.repoRoot} stale=${daemonHealth.stale}`);
     if (!doctorOk) throw new Error("doctor failed; this instance is not worth driving");
+
+    if (checkout.ooHome) await verifyRunOrigins(checkout.ooHome);
+    else record("run-origin", "configured-accepted", null, null, "checkout target only: the check rewrites settings.json");
 
     const wanted = opts.harness ? opts.harness.split(",") : Object.keys(HARNESSES);
     const installed = [];

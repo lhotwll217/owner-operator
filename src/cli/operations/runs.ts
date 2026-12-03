@@ -8,6 +8,7 @@ import {
   AgentRunMissingBaseline,
   AgentRunStatus,
   DEFAULT_AGENT_RUN_TIMEOUT_SECONDS,
+  DEFAULT_ALLOWED_RUN_ORIGINS,
   isAgentRunEffort,
   isAgentRunRole,
   isAgentRunResultRecord,
@@ -145,6 +146,9 @@ export const runs: Noun = {
         + "A caller outside this Mac (such as grok-bot) always passes --origin <name>; the run then shows\n"
         + "as its own row with that caller's mark. Without --origin, a parent session that matches no\n"
         + "session on this Mac is rejected.\n"
+        + `--origin accepts only the owner's allowed origins, by default ${DEFAULT_ALLOWED_RUN_ORIGINS.join(" and ")}.\n`
+        + "The owner replaces that list with an allowedRunOrigins array in $OO_HOME/settings.json\n"
+        + "(default ~/.owner-operator/settings.json); a refused origin's error names the allowed ones.\n"
         + "Without --role the child receives the task alone. --role implementor adds the owner's implementor\n"
         + "instructions and lets it delegate; --role worker adds the owner's worker instructions and tells\n"
         + "it to work directly.",
@@ -156,7 +160,7 @@ export const runs: Noun = {
         cwd: { type: "string", help: "child working directory (default: the parent session's selected worktree, else the current directory)" },
         timeout: { type: "string", help: `seconds before the run is stopped (1..${MAX_AGENT_RUN_TIMEOUT_SECONDS}; default ${DEFAULT_AGENT_RUN_TIMEOUT_SECONDS})` },
         "from-session": { type: "string", help: "the run's parent session (default: the Operator session running this bash, else the calling session)" },
-        origin: { type: "string", help: "required for a caller outside this Mac, such as grok-bot: its name; the run shows as its own row with that caller's mark" },
+        origin: { type: "string", help: `required for a caller outside this Mac: its name, one of the owner's allowedRunOrigins (default: ${DEFAULT_ALLOWED_RUN_ORIGINS.join(", ")}); the run shows as its own row with that caller's mark` },
         role: { type: "string", help: `${AGENT_RUN_ROLES.join(" or ")}; omitted: a plain run whose prompt is the task alone` },
         "no-wait": { type: "boolean", help: "print the pending row and return; `logs --follow <id>` waits for the end (default for the Operator and ACP children, which the daemon wakes)" },
       },
