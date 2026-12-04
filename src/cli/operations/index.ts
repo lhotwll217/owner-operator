@@ -1,6 +1,7 @@
 import type { OperationNoun } from "../oo-args";
 import { runNoun, type Noun } from "./operation";
 import { db } from "./db";
+import { feedback } from "./feedback";
 import { harness } from "./harness";
 import { schedules } from "./schedules";
 import { runs } from "./runs";
@@ -17,6 +18,7 @@ export const NOUNS: Record<Exclude<OperationNoun, "search">, Noun> = {
   harness,
   skill,
   worktrees,
+  feedback,
 };
 
 export async function runOperation(noun: OperationNoun, argv: readonly string[]): Promise<number> {
