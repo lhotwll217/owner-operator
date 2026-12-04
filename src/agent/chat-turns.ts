@@ -15,6 +15,7 @@ interface Turn {
 }
 
 export interface ChatTurns extends GatewayChats {
+  hasActiveTurn(chatId: string): boolean;
   /** Interrupts every running turn and waits for each to record how it ended. */
   close(): Promise<void>;
 }
@@ -39,6 +40,8 @@ export function createChatTurns(
   const running = new Map<string, Turn>();
 
   return {
+    hasActiveTurn: (chatId) => running.has(chatId),
+
     async send(chatId, prompt, sendId) {
       const agent = await import("./agent");
       const saved = agent.readWidgetChat(chatId);

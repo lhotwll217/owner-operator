@@ -19,6 +19,7 @@ import { deriveParentAgentStateWithEnvironment } from "../agent-runs/continuatio
 import { readHarnessDetails } from "../agent-runs/harness-details";
 import { proposeDelegatedBaseline } from "../agent-runs/launch-config";
 import { createChatTurns } from "../agent/chat-turns";
+import type { WidgetSessionOpener } from "../agent/agent";
 import { runSessionSearch } from "../session-search/run";
 import { describeTable, listTables, runQuery } from "../state/query";
 import { State } from "../state/state";
@@ -38,6 +39,7 @@ export interface DaemonOptions {
   harness?: Partial<GatewayHarness>;
   /** Injectable for tests; the default reads the owner's authorized transcript stores. */
   transcriptExists?: (sessionId: string) => Promise<boolean>;
+  openWidgetSession?: WidgetSessionOpener;
   watch?: boolean;
   fingerprintIntervalMs?: number;
   enableEnrichment?: boolean;
@@ -147,6 +149,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
   });
 
   const chats = createChatTurns({
+    openSession: options.openWidgetSession,
     resolveCwd: async (threadId, fallbackCwd) => (await worktrees.resolveCwd({ threadId, fallbackCwd })).cwd,
   });
   let gateway: RunningGateway = { port: 0, close: async () => undefined };
@@ -162,7 +165,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
       ),
       get: (id) => state.agentRunById(id),
       launch: async (input) => {
-        if (typeof input.origin === "string") {
+        const parent = input.parentThreadId;
+        const origin = input.origin ?? (parent && chats.hasActiveTurn(parent) ? "oo-widget-chat" : undefined);
+        if (typeof origin === "string") {
           const allowed = loadAllowedRunOrigins(ownerOperatorHome(), (value) => {
             process.stderr.write(`${JSON.stringify({
               component: "daemon",
@@ -172,22 +177,21 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
               reason: "must be an array of non-empty strings; using the default",
             })}\n`);
           });
-          if (!allowed.includes(input.origin.trim())) {
+          if (!allowed.includes(origin.trim())) {
             throw new Error(
-              `origin ${input.origin.trim()} is not allowed. Allowed origins: ${allowed.join(", ") || "none"}. `
+              `origin ${origin.trim()} is not allowed. Allowed origins: ${allowed.join(", ") || "none"}. `
               + "The owner sets them as allowedRunOrigins in $OO_HOME/settings.json.",
             );
           }
         }
-        const parent = input.parentThreadId;
-        if (parent && input.origin == null && !state.knowsSession(parent)
+        if (parent && origin == null && !state.knowsSession(parent)
           && !await (options.transcriptExists ?? transcriptExists)(parent)) {
           throw new Error(
             `parent session ${parent} matches no session on this Mac. An outside caller (such as grok-bot) `
             + "passes --origin <name>. A local agent passes --from-session <id> with its real session id.",
           );
         }
-        return agentRuns.launch(input);
+        return agentRuns.launch({ ...input, origin });
       },
       cancel: (id) => agentRuns.cancel(id),
       retry: (id) => agentRuns.retry(id),

@@ -695,6 +695,7 @@ struct AppBadge: View {
     static func mark(forOrigin origin: String) -> (image: NSImage, template: Bool)? {
         let name = origin.lowercased()
         if name == "grok-bot" { return mark(resource: "grok-bot", template: true) }
+        if name == "oo-widget-chat" { return mark(for: "Owner Operator") }
         return logos.first(where: { name.hasPrefix($0.resource) }).flatMap { mark(for: $0.prefix) }
     }
 

@@ -497,8 +497,10 @@ and `oo-widget-chat`. The owner replaces the set with an `allowedRunOrigins` arr
 `$OO_HOME/settings.json`, read on every delegation, so an edit applies without a daemon restart.
 A value that is not an array of non-empty strings is logged as `setting-rejected` and the
 default applies. A refused origin creates no run, and its error names the allowed origins.
-Origins already stored stay as written and still show, and retry and resume keep them. Without
-`--origin`, the daemon rejects a parent id that matches no session on this Mac: no indexed thread,
+Origins already stored stay as written and still show, and retry and resume keep them. A delegation
+whose immediate parent is an active widget chat defaults to `oo-widget-chat` and keeps that chat as
+its run parent. The same allowlist applies, and an explicit `--origin` takes precedence. Without an
+origin, the daemon rejects a parent id that matches no session on this Mac: no indexed thread,
 no run's child session, and no authorized transcript in the active window. The error names both
 fixes, `--origin <name>` for an outside caller and `--from-session <id>` for a local agent. A
 delegation with no parent id at all stays an Operator-level root. A run with an origin is
