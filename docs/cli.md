@@ -8,8 +8,8 @@ read_when:
 
 # `oo` CLI
 
-`oo` is a Gateway client ([daemon.md](daemon.md)): every operation is a call to the running
-daemon, which owns state, lifecycle, and child processes. The grammar lives in
+`oo` calls the Gateway ([daemon.md](daemon.md)) for daemon-owned state, lifecycle, and child
+processes. Some operations, including `feedback log` and `skill`, work directly on local files. The grammar lives in
 [`src/cli/oo-args.ts`](../src/cli/oo-args.ts); operations live under
 [`src/cli/operations/`](../src/cli/operations/).
 
@@ -19,7 +19,7 @@ daemon, which owns state, lifecycle, and child processes. The grammar lives in
 |---|---|
 | `oo` | interactive session (embedded Pi); starts setup when needed |
 | `oo -p "<prompt>"` / `--prompt` | one headless turn; prose on stdout, session id on stderr |
-| `oo <noun> <verb> [args] [--json]` | model-free operation over the Gateway |
+| `oo <noun> <verb> [args] [--json]` | model-free operation |
 | `oo doctor` / `oo status` | effective harness configuration, no model call |
 | `oo daemon` | the long-lived daemon process |
 | `oo --help`, `oo <noun> --help`, `oo <noun> <verb> --help` | usage at each level |
@@ -69,6 +69,7 @@ full tool set.
 | `skill` | the outside-agent skill [`skills/owner-operator`](../skills/owner-operator/SKILL.md). `install` links it as `npx skills add` does: `~/.agents/skills/owner-operator` points into this checkout, and every existing Claude Code, Codex, and Cursor skills folder gets a link to that, each reported linked or skipped; a copied `owner-operator` skill is moved to `$OO_HOME/skill-backups/`. Each link is recorded in `$OO_HOME/skill-links.json` with its exact target before it is made, and a folder that fails is reported without stopping the rest. `uninstall` visits every recorded link, including one in a harness home the environment no longer names, and removes only links still pointing where `install` put them; `status` (also in `oo doctor`) shows each link's target and flags dangling links. Run it from the durable checkout: `git pull` then updates the skill with no further command. The product agent never loads this skill |
 | `worktrees` | Git worktrees Owner Operator creates under `$OO_HOME/worktrees/<repository>/<name>` (`POST /worktrees/use`): `create --repository <path> --name <name> [--base <rev>]` creates and selects one, `list [--repository <name>]` shows each with live Git availability and whether it is this session's selection, `select <id>` makes it the session's task cwd. The session resolves like `runs delegate`'s parent; with none, the verb exits 2. The interactive Operator moves into a selection made by its own bash after the turn settles ([agent.md](agent.md#tools-and-skills)) |
 | `db` | read-only SQL over the state database (`POST /query-database`); `describe` shows [schema docs](../src/state/schema-docs.ts) |
+| `feedback` | `log <category> <note>` appends local agent feedback. Run `oo feedback log --help` for the categories and log location. |
 
 `session-state done` takes explicit ids only, from `session-state list`, with no environment
 guessing, so parallel agents in one repo cannot mark each other. A harness that knows its own

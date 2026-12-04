@@ -1,5 +1,5 @@
-// Owner Operator — `oo` entrypoint. Operations (`oo <noun> <verb>`) are model-free Gateway
-// calls; `-p` runs one headless model turn; bare resume flags open the plain readline REPL.
+// Owner Operator — `oo` entrypoint. Operations (`oo <noun> <verb>`) are model-free;
+// `-p` runs one headless model turn; bare resume flags open the plain readline REPL.
 // Agent core: agent.ts.
 //
 //   tsx src/cli/oo.ts                             # interactive (plain)
