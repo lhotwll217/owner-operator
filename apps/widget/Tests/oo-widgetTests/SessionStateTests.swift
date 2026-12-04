@@ -198,6 +198,11 @@ struct SessionStateTests {
             #expect(ring.contains { pixel(plain, $0.x, $0.y).alphaComponent > 0.3 && pixel(badged, $0.x, $0.y).alphaComponent < pixel(plain, $0.x, $0.y).alphaComponent / 2 },
                     "\(app): a ring of panel separates the mark from the logo")
         }
+        let widget = logo("Codex", origin: "oo-widget-chat")
+        #expect(widget.tiffRepresentation == logo("Codex", origin: "owner-operator").tiffRepresentation,
+                "widget chat wears the Owner Operator mark")
+        #expect(widget.tiffRepresentation != logo("Codex", origin: "mystery-bot").tiffRepresentation,
+                "widget chat uses its own artwork")
     }
 
     @Test func newFieldsDecodeLeniently() throws {
