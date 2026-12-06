@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
+import { withoutAmbientAgentEnv } from "../../../../packages/core/src/caller-env.mjs";
 
 const execFileAsync = promisify(execFile);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -88,9 +89,7 @@ const record = (feature, check, harness, ok, evidence) => checks.push({ feature,
 const save = (name, text) => writeFileSync(join(out, name), typeof text === "string" ? text : JSON.stringify(text, null, 2));
 const log = (line) => process.stderr.write(`[verify-oo] ${line}\n`);
 
-const env = { ...process.env };
-delete env.OO_AGENT;
-delete env.OO_AGENT_RUN_LEASE_ID;
+const env = withoutAmbientAgentEnv(process.env);
 
 /** Runs one `oo` command. A daemon that stops answering is retried for up to 2 minutes and logged
  * to daemon-stalls.log: a stall is evidence, and the check it delays still reports. */

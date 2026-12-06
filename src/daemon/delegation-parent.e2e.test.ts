@@ -18,7 +18,7 @@ import {
 import type { AgentRunLauncher } from "../agent-runs/executor";
 import { connectGateway } from "../gateway/client";
 import { fakeScanRow, tempOoHome, waitFor } from "../gateway/test/helpers";
-import { CALLER_SESSION_ENV } from "../shared/caller-session";
+import { withoutAmbientAgentEnv } from "../shared/caller-session";
 import { repoRoot } from "../shared/repo-root";
 import { startDaemon } from "./runtime";
 
@@ -53,8 +53,7 @@ const daemon = await startDaemon({
   },
 });
 
-const env = Object.fromEntries(Object.entries(process.env)
-  .filter(([name]) => ![...CALLER_SESSION_ENV, "OO_CURRENT_SESSION_ID"].includes(name)));
+const env = withoutAmbientAgentEnv(process.env);
 const oo = (args: string[]) => new Promise<{ code: number; stdout: string; stderr: string }>((done) => {
   execFile(join(repoRoot, "oo"), ["runs", "delegate", "--json", "--harness", AgentRunHarness.Codex, "--cwd", ooHome, ...args], {
     env: { ...env, OO_AGENT: "1" },

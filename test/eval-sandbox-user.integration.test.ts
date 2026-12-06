@@ -15,6 +15,7 @@ import {
   sanitizeEvalSessionTrace,
   sanitizeEvalWorkerOutput,
 } from "../eval/sandbox.mjs";
+import { CALLER_SESSION_ENV } from "@owner-operator/core";
 
 const fixtureRoot = mkdtempSync(join(tmpdir(), "oo-eval-sandbox-user-test-"));
 const sourcePi = join(fixtureRoot, "source-pi");
@@ -112,6 +113,12 @@ try {
     '{"key":"<redacted>","access":"<redacted>","CODEX_THREAD_ID":"<redacted>"}\nmalformed "key":"<redacted>"',
     "structured and fallback trace sanitization cover common auth/provenance fields",
   );
+  const callerTrace = JSON.parse(sanitizeEvalSessionTrace(`${JSON.stringify(Object.fromEntries(
+    CALLER_SESSION_ENV.map((key) => [key, `owner-${key}`]),
+  ))}\n`, []).trim()) as Record<string, string>;
+  for (const key of CALLER_SESSION_ENV) {
+    assert.equal(callerTrace[key], "<redacted>", `${key} is redacted in eval diagnostics`);
+  }
   assert.equal(
     sanitizeEvalWorkerOutput(`noise\nOO_BEHAVIOR_RESULT=${Buffer.from("raw secret payload").toString("base64url")}\n`, []),
     "noise\nOO_BEHAVIOR_RESULT=<captured-and-sanitized>\n",

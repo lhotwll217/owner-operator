@@ -4,6 +4,15 @@
 // terminal, web, another agent, a script) *consumes* it. No colors, no layout, no terminal, no
 // engine deps. This is the contract the daemon and all renderers agree on.
 
+// Ambient caller and agent environment keys shared by CLI, daemon, test runner, and evals.
+export {
+  AMBIENT_AGENT_ENV,
+  CALLER_SESSION_ENV,
+  scrubAmbientAgentEnv,
+  withoutAmbientAgentEnv,
+} from "./caller-env.mjs";
+export type { AmbientAgentEnvKey, CallerSessionEnvKey } from "./caller-env.mjs";
+
 // The privacy blacklist: repos/paths the owner declared off-limits — enforced at the
 // scan (discovery), the store seam (writes), and the open-time purge. See blacklist.mjs.
 export { loadBlacklist, isBlacklisted, pathIdentities, pathSlugs } from "./blacklist.mjs";

@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { withoutAmbientAgentEnv } from "../packages/core/src/caller-env.mjs";
 
 const TIERS = { unit: null, integration: ".integration.test.ts", e2e: ".e2e.test.ts" };
 const tier = process.argv[2];
@@ -40,9 +41,13 @@ const matches = (f) =>
 const files = [join(root, "src"), join(root, "eval"), join(root, "test")].flatMap(walk).filter(matches).sort();
 if (files.length === 0) { console.log(`no ${tier} tests`); process.exit(0); }
 
+// An agent shell that launches the suite must not leak its session, lease, or tool policy into
+// tests. Each tier used to delete its own copy of that list and miss the next variable.
+const env = withoutAmbientAgentEnv(process.env);
+
 for (const file of files) {
   console.log(`\n▶ ${tier}: ${relative(root, file)}`);
-  const r = spawnSync(process.execPath, ["--import", "tsx", file], { stdio: "inherit", cwd: root });
+  const r = spawnSync(process.execPath, ["--import", "tsx", file], { stdio: "inherit", cwd: root, env });
   if (r.status !== 0) {
     console.error(`✗ ${relative(root, file)} failed`);
     process.exit(r.status ?? 1);
