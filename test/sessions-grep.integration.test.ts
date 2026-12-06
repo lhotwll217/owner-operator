@@ -141,7 +141,7 @@ try {
     });
     return JSON.parse(out).matches;
   };
-  const runOwnerOperator = (): { id: string; source?: string }[] => {
+  const runOwnerOperator = (): { id: string; source?: string; namespace?: string }[] => {
     const out = execFileSync(process.execPath, [GREP, "--query", NEEDLE, "--json", "--owner-operator"], {
       env: { ...process.env, HOME: home, OO_HOME: ooHome },
       encoding: "utf8",

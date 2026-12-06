@@ -354,7 +354,7 @@ try {
         children: candidate.children.length, lastMessageAt: candidate.lastMessageAt,
       };
       try {
-        const { sample, bookmark } = await sampleEnrichment(candidate);
+        const { sample, bookmark } = await sampleEnrichment(candidate, (runId) => daemon!.state.agentRunById(runId));
         attempt.sampleChars = sample.length;
         attempt.sampleMs = Date.now() - started;
         attempt.bookmark = bookmark;

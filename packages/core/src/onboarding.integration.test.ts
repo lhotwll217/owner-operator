@@ -297,7 +297,7 @@ try {
   const missing = detected.find((d) => d.source === "codex" && d.root === missingRoot);
   assert.ok(missing && !missing.exists && missing.count === 0, "a non-existent default root reads as absent");
   const summary = summarizeDetectedSources(detected);
-  assert.ok(summary.find((s) => s.source === "claude")?.count >= 2, "rollup sums a source's roots");
+  assert.ok((summary.find((s) => s.source === "claude")?.count ?? 0) >= 2, "rollup sums a source's roots");
   rmSync(detectHome, { recursive: true, force: true });
 
   process.stdout.write("ok — onboarding: marker, merging writers (blacklist/sources/window), source detection\n");

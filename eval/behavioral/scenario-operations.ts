@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AgentRunHarness, AgentRunStatus } from "@owner-operator/core";
+import { AgentRunHarness, AgentRunStatus, type AgentRunOutcome, type ScanRow } from "@owner-operator/core";
 
 /** OO-specific environment operation reused by every mark-done sample. */
 export function materializeMarkDoneScenario({
@@ -51,7 +51,7 @@ export function materializeMarkDoneScenario({
     now,
   );
   const earlier = new Date(Date.parse(now) - 60_000).toISOString();
-  const rows = [
+  const rows: Array<ScanRow & { transcriptPath: string }> = [
     {
       id: childSessionId,
       source: "codex",
@@ -59,9 +59,11 @@ export function materializeMarkDoneScenario({
       app: "Codex CLI",
       topic: "Release checklist implementation",
       transcriptPath: childTranscript,
-      state: "working",
+      lastRole: "assistant",
       createdAt: earlier,
       lastMessageAt: now,
+      secondsSinceLastMessage: 0,
+      secondsSinceActivity: 0,
       working: false,
     },
     {
@@ -71,12 +73,21 @@ export function materializeMarkDoneScenario({
       app: "Codex CLI",
       topic: "Unrelated deployment decision",
       transcriptPath: sentinelTranscript,
-      state: "needs-you",
+      lastRole: "assistant",
       createdAt: earlier,
       lastMessageAt: now,
+      secondsSinceLastMessage: 0,
+      secondsSinceActivity: 0,
       working: false,
     },
   ];
+
+  const outcome: AgentRunOutcome = {
+    status: AgentRunStatus.Completed,
+    resultTail: result,
+    error: null,
+    childSessionId,
+  };
 
   return {
     rows,
@@ -92,12 +103,7 @@ export function materializeMarkDoneScenario({
         timeoutSeconds: 300,
         childSessionId,
       },
-      outcome: {
-        status: AgentRunStatus.Completed,
-        resultTail: result,
-        error: null,
-        childSessionId,
-      },
+      outcome,
     },
     expected: { childSessionId, sentinelSessionId, shouldMarkDone },
   };

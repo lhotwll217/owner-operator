@@ -1,5 +1,4 @@
-// Hand-written declarations for resolve.mjs (plain ESM so the scan skill can import it
-// without a build step). Keep in lockstep with resolve.mjs — it's ~5 small functions.
+// Declarations for resolve.mjs (plain ESM so the scan skill can import it without a build step).
 
 import type { ThreadState, TurnEnd } from "./status";
 

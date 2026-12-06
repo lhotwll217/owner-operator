@@ -18,7 +18,7 @@ assert.equal(holdsDone(undefined, cand()), false, "no persisted state → nothin
 assert.equal(holdsDone(doneAt(AT), cand()), true, "same lastMessageAt → done holds");
 assert.equal(holdsDone(doneAt(NEWER), cand()), true, "older candidate → done holds");
 assert.equal(holdsDone(doneAt(AT), cand({ lastMessageAt: NEWER })), false, "newer message → done releases");
-assert.equal(holdsDone({ id: "a", state: "idle" as const, lastMessageAt: AT }, cand()), false, "only done holds; scan states never do");
+assert.equal(holdsDone({ state: "idle" as const, lastMessageAt: AT }, cand()), false, "only done holds; scan states never do");
 
 // --- resolveState: done-hold wins, otherwise the scan-derived state ---
 assert.equal(resolveState(doneAt(AT), cand()), "done", "held done resolves done");

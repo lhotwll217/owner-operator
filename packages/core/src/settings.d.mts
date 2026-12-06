@@ -1,5 +1,4 @@
-// Hand-written declarations for settings.mjs (plain ESM so the scan skill can import it
-// without a build step). Keep in lockstep with settings.mjs.
+// Declarations for settings.mjs (plain ESM so the scan skill can import it without a build step).
 
 /** Default active-thread window: a rolling 24h (`"1d"`), not calendar-"today". */
 export const DEFAULT_ACTIVE_WINDOW: string;

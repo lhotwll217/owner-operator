@@ -41,7 +41,7 @@ export async function runSessionStateWidgetProof(options: {
     Object.assign(process.env, sandbox.env);
     writeFileSync(join(sandbox.ooHome, "settings.json"), JSON.stringify({ activeWindow: "1d" }));
     writeFileSync(sandbox.paths.sessionSources, JSON.stringify({ disable: ["cursor", "posthog-code", "opencode", "antigravity", "grok-build"], add: [] }));
-    const dbPath = join(process.env.OO_HOME, "state.db");
+    const dbPath = join(sandbox.ooHome, "state.db");
     const project = sandbox.taskCwd;
     const at = new Date(Date.now() - 2 * 3_600_000).toISOString();
     const oldAt = new Date(Date.now() - 5 * 86_400_000).toISOString();
@@ -95,7 +95,7 @@ export async function runSessionStateWidgetProof(options: {
       seed.recordObservation(fakeScanRow({ id, project, source: "codex", lastMessageAt: timestamp, createdAt: timestamp, secondsSinceLastMessage: 7200 }));
     }
     for (const id of ["parent", "summarized"]) {
-      assert.ok(seed.appendEnrichment(id, { topic: "Stale review instruction", statusSummary: "Review and confirm the task", priority: 2, attention: "needs-you" as const }, at));
+      assert.ok(seed.appendEnrichment(id, { topic: "Stale review instruction", statusSummary: "Review and confirm the task", attention: "needs-you" as const }, at));
     }
     seed.markThreadsDone(["owner-done"]);
     console.log("BEFORE", JSON.stringify(seed.listCurrentSessionState().map((r) => ({ id: r.id, title: r.topic, state: r.state, statusSummary: r.statusSummary }))));
@@ -146,7 +146,7 @@ export async function runSessionStateWidgetProof(options: {
       }
       if (options.enrich) return { ...(await options.enrich(candidate, sample)), ...(bookmark ? { bookmark } : {}) };
       if (candidate.id === "parent") {
-        return { topic: "Replacement agent run", attention: "idle", priority: 3, ...(bookmark ? { bookmark } : {}), statusSummary: sample.includes("CSV escaping verified")
+        return { topic: "Replacement agent run", attention: "idle", ...(bookmark ? { bookmark } : {}), statusSummary: sample.includes("CSV escaping verified")
           ? "Child review verified CSV escaping; implementation continues."
           : "Child review passed; the replacement agent is implementing the task." };
       }
@@ -155,7 +155,7 @@ export async function runSessionStateWidgetProof(options: {
       if (candidate.id === "child" || candidate.id === "summarized") {
         assert.ok(sample.includes("Exit code 0"), "reconciliation receives execution evidence, not just the assistant's completion claim");
       }
-      return { topic: c.topic, attention: c.state, priority: 2, ...(bookmark ? { bookmark } : {}), statusSummary: c.answer || (sample.includes("CSV writer implemented") ? "CSV writer implemented; tests are next." : "Implementing invoice CSV export.") };
+      return { topic: c.topic, attention: c.state, ...(bookmark ? { bookmark } : {}), statusSummary: c.answer || (sample.includes("CSV writer implemented") ? "CSV writer implemented; tests are next." : "Implementing invoice CSV export.") };
     }
     async function boot() {
       return startDaemon({ port: 0, watch: false, dbPath,

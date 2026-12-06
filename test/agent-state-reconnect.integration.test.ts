@@ -53,8 +53,8 @@ const initialServer = createServer((request, response) => {
 
 let open: ParentRunSession | undefined;
 let reopened: ParentRunSession | undefined;
-let initialGateway: Awaited<ReturnType<typeof connectGateway>>;
-let replacementGateway: Awaited<ReturnType<typeof connectGateway>>;
+let initialGateway: Awaited<ReturnType<typeof connectGateway>> | undefined;
+let replacementGateway: Awaited<ReturnType<typeof connectGateway>> | undefined;
 let replacementServer: ReturnType<typeof createServer> | undefined;
 const replacementStreams = new Set<ServerResponse>();
 const completionEntries: any[] = [];

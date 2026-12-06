@@ -1,5 +1,4 @@
-// Hand-written declarations for session-sources.mjs (plain ESM so the scan skill can import
-// it without a build step). Keep in lockstep with session-sources.mjs.
+// Declarations for session-sources.mjs (plain ESM so the scan skill can import it without a build step).
 
 /** Record shapes the transcript scanner can parse. */
 export type TranscriptFormat =

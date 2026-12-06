@@ -1,6 +1,6 @@
 import fs from "node:fs";
 
-export function readFatalModelError(traceFile, sessionTraceFile = null) {
+export function readFatalModelError(traceFile, sessionTraceFile = /** @type {string | null} */ (null)) {
   const traceError = readNdjson(traceFile).find((event) =>
     event?.event === "turn" && event.stopReason === "error"
   );

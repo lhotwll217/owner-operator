@@ -1,5 +1,7 @@
-import type { ScanRow, ThreadSurface, TurnEnd } from "@owner-operator/core";
+import type { ScanRow, ThreadSurface, TranscriptFormat, TurnEnd } from "@owner-operator/core";
 import type { Turn } from "../agent/needs-you";
+
+export const IMPLEMENTED_TRANSCRIPT_FORMATS: readonly TranscriptFormat[];
 
 export interface ScannedTranscript extends Omit<ScanRow, "app" | "transcriptPath"> {
   /** Load-bearing scanner/search namespace; monitor-to-State projection intentionally omits it. */

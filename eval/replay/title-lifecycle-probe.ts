@@ -163,7 +163,7 @@ try {
       if (!early) throw new Error("the truncated thread left the visible set");
       probe.earlyPromptShown = early.topic;
       const earlyStart = Date.now();
-      const earlySample = await sampleEnrichment(early);
+      const { sample: earlySample } = await sampleEnrichment(early, (runId) => daemon!.state.agentRunById(runId));
       probe.earlySampleMs = Date.now() - earlyStart;
       const earlyDetails = await enrichThread(earlySample, { currentTitle: early.generatedTopic });
       probe.earlyTitleMs = Date.now() - earlyStart;
@@ -181,7 +181,7 @@ try {
       probe.titleShownWhilePending = late.topic;
       probe.recapShownWhilePending = late.statusSummary;
       const lateStart = Date.now();
-      const lateSample = await sampleEnrichment(late);
+      const { sample: lateSample } = await sampleEnrichment(late, (runId) => daemon!.state.agentRunById(runId));
       probe.lateSampleMs = Date.now() - lateStart;
       const lateDetails = await enrichThread(lateSample, { currentTitle: late.generatedTopic });
       probe.lateTitleMs = Date.now() - lateStart;

@@ -1,5 +1,4 @@
-// Hand-written declarations for onboarding.mjs (plain ESM so the scan skill can import it
-// without a build step). Keep in lockstep with onboarding.mjs.
+// Declarations for onboarding.mjs (plain ESM so the scan skill can import it without a build step).
 
 import type { Blacklist } from "./blacklist.d.mts";
 import type { AgentHarnessDescriptor, SessionSource, TranscriptFormat } from "./session-sources.d.mts";

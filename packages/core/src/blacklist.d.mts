@@ -1,5 +1,4 @@
-// Hand-written declarations for blacklist.mjs (plain ESM so the scan skill can import it
-// without a build step). Keep in lockstep with blacklist.mjs.
+// Declarations for blacklist.mjs (plain ESM so the scan skill can import it without a build step).
 
 /** The parsed blacklist: directory trees and repo names the owner declared off-limits. */
 export interface Blacklist {

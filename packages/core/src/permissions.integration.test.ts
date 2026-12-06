@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parse } from "jsonc-parser";
 import { ensureOwnerOperatorWorkspace, ownerOperatorPaths } from "./harness.mjs";
-import { reconcilePermissionSettings, savePermissionMode } from "./permissions.mjs";
+import { reconcilePermissionSettings, savePermissionMode, type PiPermissionPatternMap, type PiPermissionState } from "./permissions.mjs";
+
+function rulesOf(entry: PiPermissionState | PiPermissionPatternMap | undefined): PiPermissionPatternMap {
+  assert.ok(entry && typeof entry === "object", "expected a permission pattern map");
+  return entry;
+}
 
 const ooHome = mkdtempSync(join(tmpdir(), "oo-permissions-"));
 const paths = ownerOperatorPaths(ooHome);
@@ -59,13 +64,13 @@ try {
   assert.deepEqual(ask.permission.bash, { "*": "ask", oo: "allow", "oo *": "allow", "git status": "allow" },
     "existing configs gain the agent's own-CLI rules ahead of owner rules");
   assert.deepEqual(ask.permission.edit, { "*": "ask", "*.md": "allow" });
-  assert.equal(ask.permission.path["*.env"], "deny", "owner-authored path rules are preserved");
-  assert.equal(ask.permission.path["/previous/private"], undefined, "obsolete generated rules are removed");
-  assert.equal(ask.permission.path["/previous/last"], undefined);
-  assert.equal(ask.permission.path[privateLink], "allow", "specific global rules override generated Pi path rules");
-  assert.equal(ask.permission.path[canonicalPrivateTarget], "allow");
-  assert.deepEqual(ask.permission.path[join(privateLink, "*")], { action: "deny", reason: generatedReason });
-  assert.deepEqual(ask.permission.path[join(canonicalPrivateTarget, "*")], { action: "deny", reason: generatedReason });
+  assert.equal(rulesOf(ask.permission.path)["*.env"], "deny", "owner-authored path rules are preserved");
+  assert.equal(rulesOf(ask.permission.path)["/previous/private"], undefined, "obsolete generated rules are removed");
+  assert.equal(rulesOf(ask.permission.path)["/previous/last"], undefined);
+  assert.equal(rulesOf(ask.permission.path)[privateLink], "allow", "specific global rules override generated Pi path rules");
+  assert.equal(rulesOf(ask.permission.path)[canonicalPrivateTarget], "allow");
+  assert.deepEqual(rulesOf(ask.permission.path)[join(privateLink, "*")], { action: "deny", reason: generatedReason });
+  assert.deepEqual(rulesOf(ask.permission.path)[join(canonicalPrivateTarget, "*")], { action: "deny", reason: generatedReason });
   const parsedAsk = parse(reconciledText);
   assert.deepEqual(Object.keys(parsedAsk.permission.bash), ["*", "oo", "oo *", "git status"],
     "managed wildcard defaults precede the own-CLI rules, which precede owner rules");
@@ -78,24 +83,24 @@ try {
 
   writeFileSync(paths.blacklist, JSON.stringify({ paths: [join(ooHome, "Vault")], repos: [] }));
   const reconciled = reconcilePermissionSettings(ooHome);
-  assert.equal(reconciled.permission.path[privateLink], "allow");
-  assert.equal(reconciled.permission.path[canonicalPrivateTarget], "allow");
-  assert.equal(reconciled.permission.path[join(privateLink, "*")], undefined);
-  assert.equal(reconciled.permission.path[join(canonicalPrivateTarget, "*")], undefined);
-  assert.deepEqual(reconciled.permission.path[join(ooHome, "Vault")], { action: "deny", reason: generatedReason });
-  assert.equal(reconciled.permission.path["*.env"], "deny");
+  assert.equal(rulesOf(reconciled.permission.path)[privateLink], "allow");
+  assert.equal(rulesOf(reconciled.permission.path)[canonicalPrivateTarget], "allow");
+  assert.equal(rulesOf(reconciled.permission.path)[join(privateLink, "*")], undefined);
+  assert.equal(rulesOf(reconciled.permission.path)[join(canonicalPrivateTarget, "*")], undefined);
+  assert.deepEqual(rulesOf(reconciled.permission.path)[join(ooHome, "Vault")], { action: "deny", reason: generatedReason });
+  assert.equal(rulesOf(reconciled.permission.path)["*.env"], "deny");
 
   const allow = savePermissionMode(ooHome, "allow");
   assert.equal(allow.permission["*"], "allow");
-  assert.equal(allow.permission.bash["*"], "allow");
-  assert.equal(allow.permission.bash["git status"], "allow");
+  assert.equal(rulesOf(allow.permission.bash)["*"], "allow");
+  assert.equal(rulesOf(allow.permission.bash)["git status"], "allow");
 
   const readOnly = savePermissionMode(ooHome, "read-only");
   assert.equal(readOnly.permission["*"], "deny");
-  assert.equal(readOnly.permission.read["*"], "allow");
-  assert.equal(readOnly.permission.edit["*"], "deny");
-  assert.equal(readOnly.permission.edit["*.md"], "allow", "advanced project/user rules remain user-owned");
-  assert.equal(readOnly.permission.bash["*"], "deny");
+  assert.equal(rulesOf(readOnly.permission.read)["*"], "allow");
+  assert.equal(rulesOf(readOnly.permission.edit)["*"], "deny");
+  assert.equal(rulesOf(readOnly.permission.edit)["*.md"], "allow", "advanced project/user rules remain user-owned");
+  assert.equal(rulesOf(readOnly.permission.bash)["*"], "deny");
   assert.deepEqual(parse(readFileSync(paths.piPermissionConfig, "utf8")), readOnly);
 
   for (const mode of ["allow", "ask"] as const) {
@@ -113,7 +118,7 @@ try {
   const narrowed = savePermissionMode(ooHome, "ask");
   assert.deepEqual(Object.keys(parse(readFileSync(paths.piPermissionConfig, "utf8")).permission.bash), ["*", "oo", "oo *", "oo schedules *"],
     "an owner rule that narrows `oo` stays after the generated rules, so it wins");
-  assert.equal(narrowed.permission.bash["oo schedules *"], "deny");
+  assert.equal(rulesOf(narrowed.permission.bash)["oo schedules *"], "deny");
 
   const invalidConfig = "{ invalid permission config";
   writeFileSync(paths.piPermissionConfig, invalidConfig);

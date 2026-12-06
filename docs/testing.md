@@ -62,7 +62,7 @@ running an opt-in command; they are documentation placeholders, not repository d
 
 ```sh
 npm test                                              # hermetic: unit + integration + e2e
-npm run typecheck                                     # tsc: root src + workspaces
+npm run typecheck                                     # tsc: src, eval, test, scripts + workspaces
 npm run lint                                          # oxlint
 npm run test:integration                              # one tier
 npm run poll:smoke                                    # smoke — reads your live sessions

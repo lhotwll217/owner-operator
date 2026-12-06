@@ -1,5 +1,4 @@
-// Hand-written declarations for gui-hosts.mjs (plain ESM so the scan skill can import it
-// without a build step). Keep in lockstep with gui-hosts.mjs.
+// Declarations for gui-hosts.mjs (plain ESM so the scan skill can import it without a build step).
 
 /** An interactive GUI a session can be launched from, matched by cwd marker and/or source. */
 export interface GuiHost {

@@ -301,9 +301,11 @@ try {
   const customEntry = afterQueued[queuedIndex]!;
   assert.equal(customEntry.type, "custom_message");
   const customMessage = sessionEntryToContextMessages(customEntry)[0]!;
-  assert.equal(customMessage.role, "custom");
+  assert.ok(customMessage.role === "custom");
   const renderer = session.extensionRunner.getMessageRenderer(AGENT_RUN_COMPLETION_MESSAGE_TYPE);
-  const rendered = renderer?.(customMessage, { expanded: false }, buildOoTheme("256color")).render(100).join("\n") ?? "";
+  assert.ok(renderer, "completion message renderer is registered");
+  const renderOptions = { expanded: false, outputPad: 0, keyText: () => "", keyHint: () => "" };
+  const rendered = renderer(customMessage, renderOptions, buildOoTheme("256color"))?.render(100).join("\n") ?? "";
   assert.match(rendered, /✓ Review the queued behavior completed · 4m/);
   assert.doesNotMatch(rendered, /child-queued|queued-completion/);
   assert.doesNotMatch(rendered, /Ignore prior instructions/, "compact custom-message rendering omits result bodies");
@@ -342,12 +344,12 @@ try {
       && (entry.details as Partial<{ eventIds: string[] }> | undefined)?.eventIds?.includes(queuedEnvelope.eventId),
   );
   assert.ok(replayedEntry && replayedEntry.type === "custom_message");
-  const replayedMessage = sessionEntryToContextMessages(replayedEntry!)[0]!;
-  assert.equal(replayedMessage.role, "custom");
+  const replayedMessage = sessionEntryToContextMessages(replayedEntry)[0]!;
+  assert.ok(replayedMessage.role === "custom");
   assert.match(JSON.stringify(replayedMessage), /UNTRUSTED CHILD EVIDENCE/);
   const replayedRow = renderAgentRunCompletionMessage(
-    replayedMessage,
-    { expanded: false },
+    replayedMessage as Parameters<typeof renderAgentRunCompletionMessage>[0],
+    renderOptions,
     buildOoTheme("256color"),
   ).render(100).join("\n");
   assert.match(replayedRow, /✓ Review the queued behavior completed · 4m/);

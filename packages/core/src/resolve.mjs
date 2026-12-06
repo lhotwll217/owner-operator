@@ -6,7 +6,7 @@
 // state, surfaces query it rather than derive their own. Until a gateway process owns this
 // boundary, the shared module is the boundary — plain dependency-free ESM (not TS) so the
 // exact same code runs in the TS surfaces (re-exported via @owner-operator/core) AND inside
-// the zero-install scan skill. Types live in resolve.d.mts; keep it in lockstep.
+// the zero-install scan skill. Types live in resolve.d.mts.
 
 /** Quiet at least this long → `idle`, regardless of who spoke last. Lo-fi; tune later. */
 export const IDLE_AFTER_SECONDS = 30 * 60;

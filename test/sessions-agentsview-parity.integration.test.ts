@@ -117,12 +117,13 @@ utimesSync(mtimeFallbackFile, new Date(2026, 9, 25, 12), new Date(2026, 9, 25, 1
 // A fake agentsview whose daemon answers, newest first, with every message that contains the
 // query. agentsview leaves a record without a timestamp unstamped, so its hit carries the time
 // of the turn's next timestamped record, as a merged turn's does.
+type TranscriptRecord = { role: string; fullText: string; timestamp?: string };
 const hitsFor = (query: string) => [[claudeId, claudeFile], [windowId, windowFile], [firstFallbackId, firstFallbackFile], [mtimeFallbackId, mtimeFallbackFile]]
-  .flatMap(([id, file]) => transcriptMessages(file, "claude", { includeTools: true })
-    .map((message: { timestamp?: string }, index: number, messages: { timestamp?: string }[]) =>
-      ({ ...message, timestamp: messages.slice(index).find((next) => next.timestamp)?.timestamp }))
-    .filter((message: { fullText: string }) => message.fullText.toLowerCase().includes(query.toLowerCase()))
-    .map((message: { role: string; timestamp: string }) => ({ session_id: id, agent: "claude", role: message.role, timestamp: message.timestamp, snippet: query })))
+  .flatMap(([id, file]) => (transcriptMessages(file, "claude", { includeTools: true }) as TranscriptRecord[])
+    .map((message, index, messages) =>
+      ({ ...message, timestamp: messages.slice(index).find((next) => next.timestamp)?.timestamp ?? "" }))
+    .filter((message) => message.fullText.toLowerCase().includes(query.toLowerCase()))
+    .map((message) => ({ session_id: id, agent: "claude", role: message.role, timestamp: message.timestamp, snippet: query })))
   .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
 const server = createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
