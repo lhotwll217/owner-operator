@@ -30,11 +30,17 @@ export interface SkillLinkOptions {
   ooHome?: string;
   checkoutRoot?: string;
   now?: () => Date;
+  /** Only these folders; every folder when omitted. */
+  labels?: readonly SkillLinkLabel[];
 }
 
+/** `agents` is the canonical shared root; the rest are harness folders, named by the transcript
+ * format of the harness that reads them. */
+export const SKILL_LINK_LABELS = ["agents", "claude", "codex", "cursor"] as const;
+export type SkillLinkLabel = typeof SKILL_LINK_LABELS[number];
+
 export interface SkillLinkTarget {
-  /** `agents` is the canonical shared root; the rest are harness folders. */
-  label: "agents" | "claude" | "codex" | "cursor";
+  label: SkillLinkLabel;
   folder: string;
   path: string;
   /** What the link must point at. */
@@ -63,19 +69,23 @@ function locations(options: SkillLinkOptions) {
   const canonical = join(canonicalFolder, SKILL_NAME);
   const harness = (label: SkillLinkTarget["label"], folder: string): SkillLinkTarget =>
     ({ label, folder, path: join(folder, SKILL_NAME), target: canonical });
+  const targets: SkillLinkTarget[] = [
+    { label: "agents", folder: canonicalFolder, path: canonical, target: source },
+    // Harness homes honor the same overrides `npx skills` does (src/agents.ts#L10-L11 at the SHA above).
+    harness("claude", join(process.env.CLAUDE_CONFIG_DIR?.trim() || join(home, ".claude"), "skills")),
+    harness("codex", join(process.env.CODEX_HOME?.trim() || join(home, ".codex"), "skills")),
+    harness("cursor", join(home, ".cursor", "skills")),
+  ];
   return {
     source,
     manifest: join(options.ooHome ?? ownerOperatorHome(), "skill-links.json"),
     backups: join(options.ooHome ?? ownerOperatorHome(), "skill-backups"),
-    targets: [
-      { label: "agents" as const, folder: canonicalFolder, path: canonical, target: source },
-      // Harness homes honor the same overrides `npx skills` does (src/agents.ts#L10-L11 at the SHA above).
-      harness("claude", join(process.env.CLAUDE_CONFIG_DIR?.trim() || join(home, ".claude"), "skills")),
-      harness("codex", join(process.env.CODEX_HOME?.trim() || join(home, ".codex"), "skills")),
-      harness("cursor", join(home, ".cursor", "skills")),
-    ],
+    targets: targets.filter(({ label }) => selected(options, label)),
   };
 }
+
+const selected = (options: SkillLinkOptions, label: SkillLinkLabel): boolean =>
+  !options.labels || options.labels.includes(label);
 
 const lstatOrNull = (path: string) => { try { return lstatSync(path); } catch { return null; } };
 const realOrNull = (path: string) => { try { return realpathSync(path); } catch { return null; } };
@@ -93,14 +103,12 @@ function inspect(path: string): { stat: ReturnType<typeof lstatSync> | null } | 
 /** Link path → the link oo wrote there: its exact target and which folder it served. */
 type OwnedLinks = Map<string, SkillLinkTarget>;
 
-const LABELS: ReadonlyArray<SkillLinkTarget["label"]> = ["agents", "claude", "codex", "cursor"];
-
 function readManifest(path: string): OwnedLinks {
   try {
     const links = (JSON.parse(readFileSync(path, "utf8")) as { links?: unknown }).links;
     return new Map(Array.isArray(links)
       ? links.flatMap((link) => typeof link?.path === "string" && typeof link?.target === "string" &&
-          typeof link?.folder === "string" && LABELS.includes(link?.label)
+          typeof link?.folder === "string" && SKILL_LINK_LABELS.includes(link?.label)
         ? [[link.path, { label: link.label, folder: link.folder, path: link.path, target: link.target }] as const]
         : [])
       : []);
@@ -212,7 +220,10 @@ export function uninstallSkillLinks(options: SkillLinkOptions = {}): SkillLinkCh
   const owned = readManifest(manifest);
   // Every recorded link is visited, even one in a harness home the current environment no longer
   // names, alongside today's folders.
-  const visit = new Map<string, SkillLinkTarget>([...targets.map((target) => [target.path, target] as const), ...owned]);
+  const visit = new Map<string, SkillLinkTarget>([
+    ...targets.map((target) => [target.path, target] as const),
+    ...[...owned].filter(([, target]) => selected(options, target.label)),
+  ]);
   const changes = [...visit.values()].map((target): SkillLinkChange => {
     const inspected = inspect(target.path);
     if ("error" in inspected) {

@@ -24,7 +24,7 @@ import { reconcilePermissionSettings } from "./permissions.mjs";
 
 // Bumped when the flow gains a consent the owner must review. Catalog IDs are checked separately,
 // so adding a supported harness or owner-facing host reopens only that inventory step.
-export const ONBOARDING_VERSION = 4;
+export const ONBOARDING_VERSION = 5;
 const AUTH_CONSENT_VERSION = 1;
 
 /** Only access and attribution changes reopen the owner's catalog review. */
@@ -79,6 +79,8 @@ export const ONBOARDING_STEPS = Object.freeze([
   "permissions",
   "session-sources",
   "always-on",
+  "search-index",
+  "agent-skill",
   "active-window",
   "skills",
 ]);
