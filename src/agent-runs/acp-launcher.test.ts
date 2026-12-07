@@ -241,6 +241,10 @@ assert.equal(turnTexts[0], "produce a report", "a plain run's message is the tas
 
   writeFileSync(instructionsPath, "Use {{branch}}.");
   await refusedLaunch(/names unknown fact \{\{branch\}\}; known: session_id, depth, max_depth/, "an unknown fact fails the launch");
+  for (const fact of ["constructor", "__proto__", "branch2", "Foo", "foo-bar"]) {
+    writeFileSync(instructionsPath, `Use {{${fact}}}.`);
+    await refusedLaunch(new RegExp(`names unknown fact \\{\\{${fact}\\}\\}`), `{{${fact}}} is an unknown fact and fails the launch`);
+  }
 
   writeFileSync(instructionsPath, " \n\t\n");
   await refusedLaunch(/is missing or blank/, "a whitespace-only prompt fails the launch");
@@ -248,6 +252,8 @@ assert.equal(turnTexts[0], "produce a report", "a plain run's message is the tas
   rmSync(instructionsPath);
   mkdirSync(instructionsPath);
   await refusedLaunch(/EISDIR/, "an unreadable prompt fails the launch");
+  assert.throws(() => rolePrompt("worker", { depth: 1 }), /role "worker" is not configured.*Configured roles: none\./,
+    "an unreadable sibling is left out of the configured roles instead of replacing the refusal");
   rmSync(instructionsPath, { recursive: true });
 
   for (const role of ["implementor", "worker"]) {

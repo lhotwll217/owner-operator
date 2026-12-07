@@ -16,26 +16,36 @@ export interface RolePromptFacts {
 const rolesDir = (): string => ownerOperatorPaths(ownerOperatorHome()).workspaceRoles;
 const promptPath = (dir: string, role: AgentRunRole): string => join(dir, role, "prompt.md");
 
+const isAbsent = (error: unknown): boolean => typeof error === "object" && error !== null && "code" in error
+  && (error.code === "ENOENT" || error.code === "ENOTDIR");
+
 function readPrompt(path: string): string | undefined {
   try {
     return readFileSync(path, "utf8").trim() || undefined;
   } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error
-      && (error.code === "ENOENT" || error.code === "ENOTDIR")) return undefined;
+    if (isAbsent(error)) return undefined;
     throw error;
   }
 }
 
-/** Roles whose prompt.md exists and is not blank: the only roles a run can use. */
+/** Roles whose prompt.md reads as non-blank text: the only roles a run can use. An entry that
+ * cannot be read is left out here; launching it reports the read error. */
 export function configuredRoles(dir = rolesDir()): AgentRunRole[] {
   let names: string[];
   try {
     names = readdirSync(dir);
   } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return [];
+    if (isAbsent(error)) return [];
     throw error;
   }
-  return names.filter((name) => isAgentRunRole(name) && readPrompt(promptPath(dir, name)) !== undefined).sort();
+  return names.filter((name) => {
+    if (!isAgentRunRole(name)) return false;
+    try {
+      return readPrompt(promptPath(dir, name)) !== undefined;
+    } catch {
+      return false;
+    }
+  }).sort();
 }
 
 function notConfigured(role: AgentRunRole, dir: string): Error {
@@ -63,8 +73,9 @@ export function rolePrompt(role: AgentRunRole, facts: RolePromptFacts): string {
     depth: String(facts.depth),
     max_depth: String(AGENT_RUN_MAX_DEPTH),
   };
-  return text.replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (_, name: string) => {
-    if (!(name in values)) throw new Error(`${path} names unknown fact {{${name}}}; known: ${Object.keys(values).join(", ")}`);
+  return text.replace(/\{\{([^{}]*)\}\}/g, (_, raw: string) => {
+    const name = raw.trim();
+    if (!Object.hasOwn(values, name)) throw new Error(`${path} names unknown fact {{${name}}}; known: ${Object.keys(values).join(", ")}`);
     const value = values[name];
     if (value === undefined) throw new Error(`${path} names {{${name}}}, which this run did not confirm`);
     return value;
