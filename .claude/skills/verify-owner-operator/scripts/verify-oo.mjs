@@ -273,7 +273,7 @@ async function renderWidget() {
 }
 
 async function threadEvidence(childId) {
-  const [thread] = await sql(`select id, source, app, transcript_path, last_message_at from threads where id = ${quote(childId)}`);
+  const [thread] = await sql(`select id, source, app, repo, project, transcript_path, last_message_at from threads where id = ${quote(childId)}`);
   const [detail] = await sql(`select version, written_by, state, created_at from thread_details where thread_id = ${quote(childId)} order by version desc limit 1`);
   const [summary] = await sql(`select version, status_summary from thread_details where thread_id = ${quote(childId)} and written_by = 'model' and status_summary is not null order by version desc limit 1`);
   return { thread, detail, summary };
@@ -329,6 +329,10 @@ async function verifyTurn({ harness, kind, nonce, run, error, renderedWhileRunni
   record("session-tracking", "observed", label, Boolean(settled.thread) && settled.thread.source === HARNESSES[harness].source,
     settled.thread ? `thread ${childId} source=${settled.thread.source} app=${settled.thread.app} transcript=${settled.thread.transcript_path}` : `no threads row for child ${childId} after 120s`);
   if (!settled.thread) return;
+  const { repo, project } = settled.thread;
+  const realPath = (path) => { try { return realpathSync(path); } catch { return path; } };
+  record("session-tracking", "project", label, Boolean(project) && realPath(project) === realPath(run.cwd) && Boolean(repo) && repo !== "(unknown)",
+    `thread project=${project} repo=${repo}; run cwd=${run.cwd}`);
   record("session-tracking", "finished", label, Boolean(settled.detail) && settled.detail.state !== "working",
     `latest thread_details v${settled.detail?.version} by ${settled.detail?.written_by}: state=${settled.detail?.state} (working after the run ended means the transcript reader missed the reply)`);
 

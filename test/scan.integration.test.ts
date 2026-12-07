@@ -13,7 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SCAN = join(here, "..", "src/session-monitor/scan-active-transcripts.mjs");
@@ -339,6 +339,12 @@ writeFileSync(join(agLogs, "transcript.jsonl"),
   agStep(1, "MODEL", "PLANNER_RESPONSE", "Query profiled — missing index on events.team_id.", at(18)));
 writeFileSync(join(agRoot, "history.jsonl"),
   agStep(0, "USER_EXPLICIT", "USER_INPUT", "history index — must not become a thread", at(5)));
+// The transcript has no cwd. Antigravity's summary index records the session's workspace folders.
+const agDb = new DatabaseSync(join(agRoot, "conversation_summaries.db"));
+agDb.exec("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT NOT NULL, project_id TEXT NOT NULL)");
+agDb.prepare("INSERT INTO conversation_summaries VALUES (?, ?, ?)")
+  .run(agId, JSON.stringify([pathToFileURL(repoDir).href, pathToFileURL(join("/private", repoDir)).href]), "default-cli-project");
+agDb.close();
 
 // Grok Build: only the root (~/.grok/sessions, organized by cwd) is documented — the parser
 // is best-effort over chat-turn-shaped records. Id falls back to the file stem.
@@ -352,7 +358,7 @@ writeFileSync(grokFile,
   JSON.stringify({ timestamp: at(12), message: { role: "assistant", content: [{ type: "text", text: "Rate limiter tightened." }] } }) + "\n");
 
 interface ScanThread {
-  id: string; state: string; lastMessageAt: string; repo: string; ui: string; environment?: string;
+  id: string; state: string; lastMessageAt: string; repo: string; project: string; ui: string; environment?: string;
   topic: string; working?: boolean; diffAdded?: number; diffDeleted?: number;
   firstMessages: { role: string; text: string }[]; recentMessages: unknown[]; omittedMessageCount: number;
 }
@@ -478,6 +484,8 @@ try {
   assert.equal(ag.ui, "Antigravity", "antigravity source → Antigravity app");
   assert.equal(ag.state, "idle", "last step DONE → not working");
   assert.ok(ag.topic.includes("slow dashboard query"), "topic from the USER_INPUT step");
+  assert.equal(ag.project, repoDir, "cwd from the first workspace in the summary index");
+  assert.equal(ag.repo, "demo-app-x", "repo from that cwd");
   assert.ok(!fresh.threads.some((t) => t.topic.includes("history index")), "history.jsonl is not a session");
 
   // The Grok Build finder: best-effort chat-turn records, id from the file stem.
