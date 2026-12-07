@@ -28,7 +28,7 @@ Preconditions:
 - **Finished.** Run `oo db query "select version, written_by, state from thread_details where thread_id = '<child>' order by version desc limit 1" --json`. `state` is `idle` or `needs-you` within 120 seconds. `working` after the run ended means the reader missed the reply.
 - **Reply.** Run `oo search --session <child> --query <nonce> --role assistant --json`. A match whose role is `assistant`.
 - **Summary.** Run `oo db query "select status_summary from thread_details where thread_id = '<child>' and written_by = 'model' and status_summary is not null order by version desc limit 1" --json`. One non-null row within 60 seconds.
-- **Busy summary.** The `busy` turn runs 30 short tool calls back to back, so its child writes a message during every summary. `timeline.json` records each poll's `statusSummary` for the child. The polls where it is `working` show at least two distinct status lines.
+- **Busy summary.** The `busy` turn runs 30 short tool calls back to back, so its child writes a message during every summary. While the child is `working`, each poll records its `threads.last_message_at` and `enriched_through_message_at` in `busy-watermarks-<label>.json`. Both take at least two distinct values: the child kept writing, and accepted assessments kept advancing. Status line wording is evidence only, because enrichment keeps the previous line when the task's state has not changed.
 
 ## Gotchas
 

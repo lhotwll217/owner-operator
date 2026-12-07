@@ -261,6 +261,12 @@ async function followRuns(launched) {
       widgetTurn.renderedWhileRunning = (await renderWidget()).stdout;
       save("widget-while-running.txt", widgetTurn.renderedWhileRunning);
     }
+    const busyTurn = launched.find((item) => item.kind === "busy" && item.run?.childSessionId && !TERMINAL.has(item.run.status));
+    if (busyTurn) {
+      const [thread] = await sql(`select last_message_at, enriched_through_message_at from threads where id = ${quote(busyTurn.run.childSessionId)}`);
+      const row = rows.find((item) => item.id === busyTurn.run.childSessionId);
+      if (thread && row?.state === "working") (busyTurn.watermarks ??= []).push({ at: timeline.at(-1).at, lastMessageAt: thread.last_message_at, enrichedThrough: thread.enriched_through_message_at, statusSummary: row.statusSummary });
+    }
     await sleep(3000);
   }
   save("timeline.json", timeline);
@@ -280,7 +286,7 @@ async function threadEvidence(childId) {
   return { thread, detail, summary };
 }
 
-async function verifyTurn({ harness, kind, nonce, run, error, renderedWhileRunning }, timeline) {
+async function verifyTurn({ harness, kind, nonce, run, error, renderedWhileRunning, watermarks = [] }, timeline) {
   const label = kind === "plain" ? harness : `${harness}+${kind}`;
   const { role } = TURN_KINDS[kind];
   if (error) return record("harness-turn", "launch", label, false, `delegate refused: ${error}`);
@@ -351,10 +357,16 @@ async function verifyTurn({ harness, kind, nonce, run, error, renderedWhileRunni
     summary ? `status summary: ${JSON.stringify(summary.slice(0, 200))}` : "no model status summary 60s after the turn settled");
 
   if (kind === "busy") {
-    // The widget's status line for a session that never pauses must keep changing while it works (#286).
-    const lines = [...new Set(seen.filter((row) => row.state === "working" && row.statusSummary).map((row) => row.statusSummary))];
-    record("session-tracking", "busy-summary", label, lines.length >= 2,
-      `${lines.length} distinct status line(s) across ${seen.filter((row) => row.state === "working").length} working poll(s): ${JSON.stringify(lines.map((line) => line.slice(0, 80)))}`);
+    // A session that keeps writing must keep getting assessed while it works (#286). The watermark is
+    // the message an accepted assessment read through; the wording may repeat, since enrichment keeps
+    // the previous line when the task's state has not changed.
+    save(`busy-watermarks-${label}.json`, watermarks);
+    const distinct = (key) => new Set(watermarks.map((sample) => sample[key]).filter(Boolean)).size;
+    const messages = distinct("lastMessageAt");
+    const assessed = distinct("enrichedThrough");
+    const lines = [...new Set(watermarks.map((sample) => sample.statusSummary).filter(Boolean))];
+    record("session-tracking", "busy-summary", label, messages >= 2 && assessed >= 2,
+      `${messages >= 2 ? "" : "not exercised: the child did not keep writing while working; "}across ${watermarks.length} working poll(s): ${messages} distinct last messages, ${assessed} accepted assessment watermarks; status lines ${JSON.stringify(lines.map((line) => line.slice(0, 80)))} (busy-watermarks-${label}.json)`);
   }
 
   if (kind === "plain") {
