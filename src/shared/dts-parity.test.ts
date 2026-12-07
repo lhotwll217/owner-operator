@@ -22,12 +22,24 @@ async function driftOf(pairs: Array<{ dtsPath: string; mjsPath: string }>): Prom
 // ---- fixtures: the classification the production scan relies on ---------------------------
 const fixtureRoot = mkdtempSync(join(tmpdir(), "oo-dts-parity-"));
 try {
-  // Re-export cases import from a sibling `other` module, declared and implemented alongside.
-  const other = {
-    dts: "export declare class Provider {}\nexport declare const value: number;\n",
-    mjs: "export class Provider {}\nexport const value = 1;\n",
+  // Re-export cases import from sibling modules, declared and implemented alongside.
+  type Siblings = Record<string, { dts: string; mjs: string }>;
+  const other: Siblings = {
+    other: {
+      dts: "export declare class Provider {}\nexport declare const value: number;\n",
+      mjs: "export class Provider {}\nexport const value = 1;\n",
+    },
   };
-  const cases: Array<{ name: string; dts: string; mjs: string; expected: ExportDrift; other?: typeof other }> = [
+  // A type-only star stays a boundary when the name it carries is itself an alias, and when a
+  // later named re-export crosses it.
+  const starOverAlias: Siblings = {
+    base: { dts: "declare class Provider {}\nexport { Provider };\n", mjs: "class Provider {}\nexport { Provider };\n" },
+  };
+  const namedOverStar: Siblings = {
+    base: { dts: "export declare class Provider {}\n", mjs: "export class Provider {}\n" },
+    middle: { dts: "export type * from \"./base.mjs\";\n", mjs: "export {};\n" },
+  };
+  const cases: Array<{ name: string; dts: string; mjs: string; expected: ExportDrift; siblings?: Siblings }> = [
     {
       name: "matching default class",
       dts: "export default class Provider {}\n",
@@ -68,24 +80,26 @@ try {
     },
     // A type-only export of a value-bearing symbol forbids value use, so the runtime must not
     // export it: an empty module is correct and a module exporting it has drifted.
-    ...[
-      "declare class Provider {}\nexport type { Provider };\n",
-      "declare class Provider {}\nexport { type Provider };\n",
-      "export type { Provider } from \"./other.mjs\";\n",
-      "export { type Provider } from \"./other.mjs\";\n",
-      "import type { Provider } from \"./other.mjs\";\nexport { Provider };\n",
-      "import { type Provider } from \"./other.mjs\";\nexport { Provider };\n",
-      "export type * from \"./other.mjs\";\n",
-    ].flatMap((dts) => [
-      { name: `type-only, empty runtime: ${dts}`, dts, mjs: "export {};\n", expected: { missing: [], extra: [] }, other },
-      { name: `type-only, runtime exports it: ${dts}`, dts, mjs: "export class Provider {}\n", expected: { missing: ["Provider"], extra: [] }, other },
+    ...([
+      ["declare class Provider {}\nexport type { Provider };\n"],
+      ["declare class Provider {}\nexport { type Provider };\n"],
+      ["export type { Provider } from \"./other.mjs\";\n", other],
+      ["export { type Provider } from \"./other.mjs\";\n", other],
+      ["import type { Provider } from \"./other.mjs\";\nexport { Provider };\n", other],
+      ["import { type Provider } from \"./other.mjs\";\nexport { Provider };\n", other],
+      ["export type * from \"./other.mjs\";\n", other],
+      ["export type * from \"./base.mjs\";\n", starOverAlias],
+      ["export { Provider } from \"./middle.mjs\";\n", namedOverStar],
+    ] as Array<[string, Siblings?]>).flatMap(([dts, siblings]) => [
+      { name: `type-only, empty runtime: ${dts}`, dts, mjs: "export {};\n", expected: { missing: [], extra: [] }, siblings },
+      { name: `type-only, runtime exports it: ${dts}`, dts, mjs: "export class Provider {}\n", expected: { missing: ["Provider"], extra: [] }, siblings },
     ]),
     {
       name: "value re-exports stay values",
       dts: "export { Provider } from \"./other.mjs\";\nexport * from \"./other.mjs\";\n",
       mjs: "export { Provider, value } from \"./other.mjs\";\n",
       expected: { missing: [], extra: [] },
-      other,
+      siblings: other,
     },
   ];
   const pairs = cases.map((testCase, index) => {
@@ -95,9 +109,9 @@ try {
     const mjsPath = join(dir, "module.mjs");
     writeFileSync(dtsPath, testCase.dts);
     writeFileSync(mjsPath, testCase.mjs);
-    if (testCase.other) {
-      writeFileSync(join(dir, "other.d.mts"), testCase.other.dts);
-      writeFileSync(join(dir, "other.mjs"), testCase.other.mjs);
+    for (const [name, sibling] of Object.entries(testCase.siblings ?? {})) {
+      writeFileSync(join(dir, `${name}.d.mts`), sibling.dts);
+      writeFileSync(join(dir, `${name}.mjs`), sibling.mjs);
     }
     return { dtsPath, mjsPath };
   });
@@ -108,7 +122,7 @@ try {
     findDeclarationFiles(fixtureRoot),
     cases.flatMap((testCase, index) => [
       pairs[index].dtsPath,
-      ...(testCase.other ? [join(fixtureRoot, `case-${index}`, "other.d.mts")] : []),
+      ...Object.keys(testCase.siblings ?? {}).map((name) => join(fixtureRoot, `case-${index}`, `${name}.d.mts`)),
     ]).sort(),
   );
 

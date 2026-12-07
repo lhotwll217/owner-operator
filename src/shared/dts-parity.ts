@@ -2,7 +2,7 @@
 // The declaration side is resolved by the TypeScript checker, so `export default`, re-exported
 // aliases, and type-only names are classified the way TypeScript itself sees them.
 import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import ts from "typescript";
 
 export function findDeclarationFiles(root: string): string[] {
@@ -19,9 +19,14 @@ export function findDeclarationFiles(root: string): string[] {
   return out.sort();
 }
 
+// TS1361/TS1362: "'X' cannot be used as a value because it was imported using 'import type' /
+// exported using 'export type'". The checker raises them for every type-only hop it crosses,
+// including `export type *` boundaries, which the public symbol API does not expose.
+const typeOnlyValueUse = new Set([1361, 1362]);
+
 /** The value names a module declares, as the checker resolves them (aliases followed). */
 export function declaredValueExports(dtsPaths: readonly string[]): Map<string, Set<string>> {
-  const program = ts.createProgram([...dtsPaths], {
+  const options: ts.CompilerOptions = {
     target: ts.ScriptTarget.ES2022,
     module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
@@ -29,53 +34,62 @@ export function declaredValueExports(dtsPaths: readonly string[]): Map<string, S
     noLib: true,
     types: [],
     skipLibCheck: true,
-  });
+  };
+  const program = ts.createProgram([...dtsPaths], options);
   const checker = program.getTypeChecker();
-  const memo = new Map<ts.Symbol, Set<string>>();
 
-  // A name is a runtime value only if its target carries a value meaning AND no hop on the way
-  // there was written type-only (`export type { X }`, `export { type X }`, `import type`):
-  // TypeScript forbids value use of such a name, so the runtime module must not export it.
-  const isValueAlias = (exported: ts.Symbol): boolean => {
-    for (let hop: ts.Symbol | undefined = exported; hop && hop.flags & ts.SymbolFlags.Alias; hop = checker.getImmediateAliasedSymbol(hop)) {
-      if (hop.declarations?.some(ts.isPartOfTypeOnlyImportOrExportDeclaration)) return false;
-    }
-    // An unresolvable alias resolves to the checker's unknown symbol, which carries a value
-    // flag, so it is reported against the runtime module rather than silently dropped.
-    return (checker.getAliasedSymbol(exported).flags & ts.SymbolFlags.Value) !== 0;
-  };
-
-  const valueExportsOf = (moduleSymbol: ts.Symbol): Set<string> => {
-    const known = memo.get(moduleSymbol);
-    if (known) return known;
-    const names = new Set<string>();
-    memo.set(moduleSymbol, names);
-    const sources = new Set(moduleSymbol.declarations?.map((declaration) => declaration.getSourceFile()));
-    // `export * from` and `export type * from` carry no alias symbol: their names arrive as the
-    // target module's own symbols, so the star declaration itself decides whether they are values.
-    const valueStars = [...sources].flatMap((source) => source.statements).flatMap((statement) => {
-      if (!ts.isExportDeclaration(statement) || statement.exportClause || statement.isTypeOnly || !statement.moduleSpecifier) return [];
-      const target = checker.getSymbolAtLocation(statement.moduleSpecifier);
-      return target ? [target] : [];
-    });
-    for (const exported of checker.getExportsOfModule(moduleSymbol)) {
-      const local = exported.declarations?.some((declaration) => sources.has(declaration.getSourceFile())) ?? false;
-      const isValue = exported.flags & ts.SymbolFlags.Alias
-        ? isValueAlias(exported)
-        : local
-          ? (exported.flags & ts.SymbolFlags.Value) !== 0
-          : valueStars.some((target) => valueExportsOf(target).has(exported.name));
-      if (isValue) names.add(exported.name);
-    }
-    return names;
-  };
-
-  const result = new Map<string, Set<string>>();
+  // A name is a runtime value only if its target carries a value meaning. An unresolvable alias
+  // resolves to the checker's unknown symbol, which carries a value flag, so it is reported
+  // against the runtime module rather than silently dropped.
+  const candidates = new Map<string, string[]>();
   for (const dtsPath of dtsPaths) {
     const source = program.getSourceFile(dtsPath);
     if (!source) throw new Error(`TypeScript did not load ${dtsPath}`);
     const moduleSymbol = checker.getSymbolAtLocation(source);
-    result.set(dtsPath, moduleSymbol ? valueExportsOf(moduleSymbol) : new Set());
+    const exports = moduleSymbol ? checker.getExportsOfModule(moduleSymbol) : [];
+    candidates.set(dtsPath, exports.flatMap((exported) => {
+      const target = exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
+      return target.flags & ts.SymbolFlags.Value ? [exported.name] : [];
+    }));
+  }
+
+  // A value-bearing name exported through any type-only hop is still forbidden as a value, so
+  // the runtime module must not export it. Ask the checker directly: a probe module uses each
+  // candidate as a value, and the type-only diagnostics name the ones TypeScript rejects.
+  // Identifier names are imported unrenamed: TypeScript 5.9 crashes checking a renamed import of
+  // a name that crossed `export type *` and then a named re-export. `default` and string names
+  // never travel through `export *`, so renaming them cannot reach that path.
+  const probes = new Map<string, { dtsPath: string; text: string; names: string[] }>();
+  for (const [index, dtsPath] of dtsPaths.entries()) {
+    const names = candidates.get(dtsPath)!;
+    const specifier = JSON.stringify(`./${basename(dtsPath).replace(/\.d\.mts$/, ".mjs")}`);
+    const text = names.map((name, i) => {
+      const local = /^[A-Za-z_$][\w$]*$/.test(name) && name !== "default" ? name : `__dts_parity_${i}`;
+      const imported = local === name ? name : `${JSON.stringify(name)} as ${local}`;
+      return `import { ${imported} } from ${specifier}; ${local};\n`;
+    }).join("");
+    probes.set(join(dirname(dtsPath), `__dts_parity_probe_${index}__.mts`), { dtsPath, text, names });
+  }
+  const host = ts.createCompilerHost(options);
+  const { getSourceFile, fileExists, readFile } = host;
+  host.getSourceFile = (fileName, languageVersion, ...rest) => {
+    const probe = probes.get(fileName);
+    return probe ? ts.createSourceFile(fileName, probe.text, languageVersion) : getSourceFile.call(host, fileName, languageVersion, ...rest);
+  };
+  host.fileExists = (fileName) => probes.has(fileName) || fileExists.call(host, fileName);
+  host.readFile = (fileName) => probes.get(fileName)?.text ?? readFile.call(host, fileName);
+  const probeProgram = ts.createProgram({ rootNames: [...probes.keys()], options, host });
+
+  const result = new Map<string, Set<string>>();
+  for (const [probePath, { dtsPath, names }] of probes) {
+    const probeSource = probeProgram.getSourceFile(probePath)!;
+    if (probeProgram.getSyntacticDiagnostics(probeSource).length > 0) {
+      throw new Error(`cannot probe the exports of ${dtsPath} as values: ${names.join(", ")}`);
+    }
+    const typeOnly = new Set(probeProgram.getSemanticDiagnostics(probeSource)
+      .filter((diagnostic) => typeOnlyValueUse.has(diagnostic.code) && diagnostic.start !== undefined)
+      .map((diagnostic) => probeSource.getLineAndCharacterOfPosition(diagnostic.start!).line));
+    result.set(dtsPath, new Set(names.filter((_, line) => !typeOnly.has(line))));
   }
   return result;
 }
