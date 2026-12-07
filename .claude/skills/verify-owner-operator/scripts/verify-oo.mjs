@@ -244,8 +244,9 @@ async function followRuns(launched) {
       for (const item of live) await oo(["runs", "cancel", item.run.id], { allowFail: true });
       break;
     }
-    for (const item of live) item.run = await ooJson(["runs", "get", item.run.id]);
+    // Rows first: terminal statuses are monotonic, so a run still live afterwards was live when the rows were read.
     const rows = await ooJson(["session-state", "list"]);
+    for (const item of live) item.run = await ooJson(["runs", "get", item.run.id]);
     const ids = new Set(launched.flatMap((item) => [item.run?.id, item.run?.childSessionId]).filter(Boolean));
     timeline.push({
       at: new Date().toISOString(),
@@ -303,8 +304,10 @@ async function verifyTurn({ harness, kind, nonce, run, error, renderedWhileRunni
   // Enrichment retitles rows while they run, so the render may carry any title the polls saw.
   const widgetShowedIt = kind !== "widget" || (seen.length > 0 && (!target.widgetBin || seen.some((row) => row.topic && (renderedWhileRunning ?? "").includes(row.topic))));
   const fromLedger = seen.filter((row) => row.awaitingTranscript).length;
-  record("widget", "child-row", label, !finalRow && nestedWhileRunning && widgetShowedIt,
-    `shown on ${seen.length} of ${liveTicks.length} live poll(s), ${fromLedger} from the launch record before its transcript was indexed`
+  // A reply-only turn can finish before the first poll, so only the widget turn's long wait is sure to be observed.
+  const observed = liveTicks.length > 0 || kind === "widget";
+  record("widget", "child-row", label, observed ? !finalRow && nestedWhileRunning && widgetShowedIt : null,
+    `${observed ? "" : "skip: the run finished before the first poll; "}shown on ${seen.length} of ${liveTicks.length} live poll(s), ${fromLedger} from the launch record before its transcript was indexed`
     + `${seen.length ? `, last as ${JSON.stringify(seen.at(-1))}` : ""}; `
     + (kind === "widget" ? `oo-widget --once while running ${renderedWhileRunning === undefined ? "never rendered" : `${widgetShowedIt ? "shows" : "does not show"} its title`} (widget-while-running.txt); ` : "")
     + `after finish ${finalRow ? `still listed as ${finalRow.section}` : "left the widget (projected done)"}; parent=${parent ?? "none"}${parentVisible ? " (visible)" : ""}`);

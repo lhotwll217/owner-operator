@@ -30,5 +30,6 @@ Preconditions:
 
 - Claude Code refuses a foreground `sleep` and backgrounds it, then ends the turn without the nonce. That is why the widget turn waits in Python.
 - The child's transcript can settle a poll before its run turns terminal, so a running child may show Idle once. The check needs Working at least once, and the render may carry any title the row had while running, because enrichment retitles rows.
-- A reply-only turn usually finishes before a scan admits its child, so its live polls show only the launch-record row. A harness whose transcript the scanner never finds is still checked this way.
+- A reply-only turn usually finishes before a scan admits its child, so its live polls show only the launch-record row. A harness whose transcript the scanner never finds is still checked this way. A reply-only run that finishes before the first poll reports `skip`.
+- A child nests only under a parent that is a visible row on the target daemon. A checkout daemon has no run for an agent session that is itself a delegated child (app `Claude SDK`), so that parent is not a row there. To prove nesting from such a session, pass `--from-session` a root visible on the checkout daemon.
 - The 30-minute stale threshold is the verifier's own choice, not a product rule. A genuinely long silent turn trips it. Open the transcript to confirm before filing.
