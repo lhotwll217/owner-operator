@@ -358,14 +358,26 @@ async function verifyTurn({ harness, kind, nonce, run, error, renderedWhileRunni
     prompt ? `child's first user message is exactly the task then the prompt with facts filled=${delivered}; facts=${JSON.stringify(facts)}` : "no user message with the nonce in the child transcript");
 }
 
-/** A role with no prompt.md is refused at launch, and no run row is written. */
+/** `delegate --help` lists exactly the roles with a non-blank prompt.md, and a role with none is
+ * refused before any run row is written. */
 async function verifyUnconfiguredRole(harness) {
+  const rolesDir = join(env.OO_HOME ?? join(homedir(), ".owner-operator"), "workspace", "roles");
+  const configured = (existsSync(rolesDir) ? readdirSync(rolesDir) : [])
+    .filter((name) => /^[a-z0-9][a-z0-9_-]*$/.test(name) && existsSync(join(rolesDir, name, "prompt.md"))
+      && readFileSync(join(rolesDir, name, "prompt.md"), "utf8").trim())
+    .sort();
+  const help = (await oo(["runs", "delegate", "--help"], { allowFail: true })).stdout;
+  const listed = /--role <value>\s+(.*?); omitted/.exec(help)?.[1] ?? "";
+  record("roles", "help-lists-configured", harness, listed === configured.join(", "),
+    `help lists "${listed}"; configured: "${configured.join(", ")}"`);
+
   const task = `${reply("OOV_UNCONFIGURED")} ${stamp}`;
   const result = await oo(["runs", "delegate", "--harness", harness, "--no-wait", "--timeout", "60", "--cwd", tmpdir(),
     "--role", UNCONFIGURED_ROLE, "--json", task], { allowFail: true });
   const rows = (await ooJson(["runs", "list"])).filter((run) => run.task === task);
-  record("roles", "unconfigured-refused", harness, result.code !== 0 && /is not configured/.test(result.stderr) && rows.length === 0,
-    `exit=${result.code} rows=${rows.length} stderr=${JSON.stringify(result.stderr.trim().slice(0, 400))}`);
+  record("roles", "unconfigured-refused", harness,
+    result.code === 2 && /--role must be a configured role/.test(result.stderr) && rows.length === 0,
+    `exit=${result.code} rows=${rows.length} stderr=${JSON.stringify(result.stderr.trim().split("\n")[0].slice(0, 400))}`);
 }
 
 async function verifyWidget() {
