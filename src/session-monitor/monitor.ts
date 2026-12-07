@@ -1,4 +1,5 @@
 import { statSync, watch as fsWatch, type FSWatcher } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import {
   loadActiveWindow,
@@ -42,6 +43,7 @@ export interface SessionMonitorLogRecord {
 }
 
 const NO_CUTOFF = "1970-01-01";
+const TRANSCRIPT_FILE = /\.(?:jsonl|ndjson|json)$/;
 
 async function scanTranscripts(since: string, limit: number, files: readonly string[] = []): Promise<ScanRow[]> {
   if (!isOnboarded()) return [];
@@ -161,11 +163,12 @@ export class SessionMonitor {
     const stores = this.watchRoots ? [] : isOnboarded() ? loadMonitoredTranscriptStores() : [];
     const watchedRoots = this.watchRoots ?? stores.map((store) => store.root);
     for (const root of new Set(watchedRoots)) {
-      this.arm(root, { recursive: true }, (file) => {
-        if (!/\.(?:jsonl|ndjson|json)$/.test(file)) return;
+      const armed = this.arm(root, { recursive: true }, (file) => {
+        if (!TRANSCRIPT_FILE.test(file)) return;
         this.discovered.add(join(root, file));
         this.scheduleReconcile(join(root, file));
       });
+      if (armed) this.runInBackground(SessionMonitorLogEvent.PollFailed, () => this.discoverExisting(root));
     }
     // OpenCode writes each turn to its database or WAL; the scan then re-reads its sessions. The
     // `-shm` index changes on every read, the scan's own included, so it never triggers one.
@@ -179,8 +182,9 @@ export class SessionMonitor {
     return this.watchers.size > armed;
   }
 
-  private arm(path: string, options: { recursive?: boolean }, onFile: (file: string) => void): void {
-    if (this.watchers.has(path)) return;
+  /** True when a watch on `path` was newly armed. */
+  private arm(path: string, options: { recursive?: boolean }, onFile: (file: string) => void): boolean {
+    if (this.watchers.has(path)) return false;
     try {
       const watcher = fsWatch(path, options, (_event, file) => {
         if (typeof file === "string") onFile(file);
@@ -188,9 +192,29 @@ export class SessionMonitor {
       watcher.on("error", () => undefined);
       watcher.unref?.();
       this.watchers.set(path, watcher);
+      return true;
     } catch {
       // A missing root is retried on the next tick.
+      return false;
     }
+  }
+
+  /** The store watch never reports a transcript created before it went live, and one still too
+   * short to name a session is not found by a scan either, so each recent one gets its own watch. */
+  private async discoverExisting(root: string): Promise<void> {
+    const files = await readdir(root, { recursive: true }).catch(() => []);
+    if (!this.watching) return;
+    const cutoff = this.activeCutoff();
+    for (const file of files) {
+      const path = join(root, file);
+      if (TRANSCRIPT_FILE.test(file) && modifiedAt(path) >= cutoff) this.discovered.add(path);
+    }
+    this.watchTranscripts();
+    if (this.pendingFiles.size) this.scheduleReconcile();
+  }
+
+  private activeCutoff(): number {
+    return parseWindowMs(this.options.since ?? loadActiveWindow(), Date.now()) ?? 0;
   }
 
   /** The store watch (FSEvents on macOS) reports a write through a held-open descriptor only when
@@ -200,7 +224,7 @@ export class SessionMonitor {
   private watchTranscripts(): void {
     if (!this.watching) return;
     const visible = new Set(this.state.visibleTranscriptPaths());
-    const cutoff = parseWindowMs(this.options.since ?? loadActiveWindow(), Date.now()) ?? 0;
+    const cutoff = this.activeCutoff();
     for (const path of this.discovered) {
       if (visible.has(path) || modifiedAt(path) < cutoff) this.discovered.delete(path);
     }
