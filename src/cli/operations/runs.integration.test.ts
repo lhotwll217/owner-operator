@@ -1,16 +1,14 @@
-// Unit: `oo runs delegate` offers --role only for roles configured under $OO_HOME/workspace/roles/.
+// Integration: `oo runs delegate` offers --role only for roles configured under $OO_HOME/workspace/roles/.
 // Help and parsing read the workspace each time; the --role checks exit before any Gateway call.
 import assert from "node:assert";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tempOoHome } from "../../gateway/test/helpers";
 import { runs } from "./runs";
 import { runNoun, verbHelp } from "./operation";
 
-const home = mkdtempSync(join(tmpdir(), "oo-runs-roles-"));
-const roles = join(home, "workspace", "roles");
-const previousHome = process.env.OO_HOME;
-process.env.OO_HOME = home;
+const home = tempOoHome("oo-runs-roles");
+const roles = join(home.dir, "workspace", "roles");
 
 const help = (): string => verbHelp("runs", "delegate", runs.verbs.delegate!);
 async function exitCode(...args: string[]): Promise<{ code: number; stderr: string }> {
@@ -44,9 +42,7 @@ try {
     assert.match(refused.stderr, /--role must be a configured role: reviewer, worker/, `--role ${role} names the configured roles`);
   }
 } finally {
-  if (previousHome === undefined) delete process.env.OO_HOME;
-  else process.env.OO_HOME = previousHome;
-  rmSync(home, { recursive: true, force: true });
+  home.cleanup();
 }
 
 process.stdout.write("ok - delegate's --role flag is built from the configured roles\n");
