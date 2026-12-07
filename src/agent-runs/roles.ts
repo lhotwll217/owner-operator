@@ -1,6 +1,6 @@
 import { copyFileSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { AGENT_RUN_MAX_DEPTH, ownerOperatorPaths, type AgentRunRole } from "@owner-operator/core";
+import { AGENT_RUN_MAX_DEPTH, isAgentRunRole, ownerOperatorPaths, type AgentRunRole } from "@owner-operator/core";
 import { ownerOperatorHome } from "../shared/paths";
 import { repoRoot } from "../shared/repo-root";
 
@@ -20,7 +20,8 @@ function readPrompt(path: string): string | undefined {
   try {
     return readFileSync(path, "utf8").trim() || undefined;
   } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return undefined;
+    if (typeof error === "object" && error !== null && "code" in error
+      && (error.code === "ENOENT" || error.code === "ENOTDIR")) return undefined;
     throw error;
   }
 }
@@ -34,7 +35,7 @@ export function configuredRoles(dir = rolesDir()): AgentRunRole[] {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return [];
     throw error;
   }
-  return names.filter((name) => readPrompt(promptPath(dir, name)) !== undefined).sort();
+  return names.filter((name) => isAgentRunRole(name) && readPrompt(promptPath(dir, name)) !== undefined).sort();
 }
 
 function notConfigured(role: AgentRunRole, dir: string): Error {

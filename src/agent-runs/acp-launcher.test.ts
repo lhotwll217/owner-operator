@@ -207,6 +207,7 @@ assert.equal(turnTexts[0], "produce a report", "a plain run's message is the tas
 
 {
   mkdirSync(join(ooHome, "workspace", "roles", "implementor"), { recursive: true });
+  writeFileSync(join(ooHome, "workspace", "roles", ".DS_Store"), "");
   const launchText = async (role: AgentRun["role"] = "implementor"): Promise<string> => {
     const before = turnTexts.length;
     await createAcpLauncher({ runtimeFactory: () => runtime })({
@@ -221,7 +222,8 @@ assert.equal(turnTexts[0], "produce a report", "a plain run's message is the tas
     assert.equal(turnTexts.length, before, `${message}: no turn is submitted`);
   };
 
-  await refusedLaunch(/role "implementor" is not configured/, "a role with no prompt fails the launch");
+  await refusedLaunch(/role "implementor" is not configured.*Configured roles: none\./,
+    "a role with no prompt fails the launch, and a stray file beside the roles is not a role");
 
   writeFileSync(instructionsPath, "Read the poteto-mode skill first.\n\nThen work.\n");
   assert.equal(await launchText(), "produce a report\n\nRead the poteto-mode skill first.\n\nThen work.",
