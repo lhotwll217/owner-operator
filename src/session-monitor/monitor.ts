@@ -1,5 +1,5 @@
 import { statSync, watch as fsWatch, type FSWatcher } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import {
   loadActiveWindow,
@@ -81,7 +81,8 @@ export class SessionMonitor {
   private debounce: NodeJS.Timeout | null = null;
   private watchers = new Map<string, FSWatcher>();
   private transcriptWatchers = new Map<string, FSWatcher>();
-  /** Transcripts the store watch reported that are not yet a visible session's. */
+  /** Transcripts within the active window that are not yet a visible session's: each one the store
+   * watch reported, or found in a store when its watch went live. */
   private discovered = new Set<string>();
   private watching = false;
   private watchRoots: readonly string[] | undefined;
@@ -159,7 +160,7 @@ export class SessionMonitor {
    * next attempt on. True when one was newly armed. */
   private armWatchers(): boolean {
     if (!this.watching) return false;
-    const armed = this.watchers.size;
+    const before = this.watchers.size;
     const stores = this.watchRoots ? [] : isOnboarded() ? loadMonitoredTranscriptStores() : [];
     const watchedRoots = this.watchRoots ?? stores.map((store) => store.root);
     for (const root of new Set(watchedRoots)) {
@@ -179,7 +180,7 @@ export class SessionMonitor {
         if (written.has(file)) this.scheduleReconcile(database);
       });
     }
-    return this.watchers.size > armed;
+    return this.watchers.size > before;
   }
 
   /** True when a watch on `path` was newly armed. */
@@ -202,13 +203,15 @@ export class SessionMonitor {
   /** The store watch never reports a transcript created before it went live, and one still too
    * short to name a session is not found by a scan either, so each recent one gets its own watch. */
   private async discoverExisting(root: string): Promise<void> {
-    const files = await readdir(root, { recursive: true }).catch(() => []);
-    if (!this.watching) return;
     const cutoff = this.activeCutoff();
-    for (const file of files) {
+    const files = await readdir(root, { recursive: true }).catch(() => []);
+    const recent = await Promise.all(files.filter((file) => TRANSCRIPT_FILE.test(file)).map(async (file) => {
       const path = join(root, file);
-      if (TRANSCRIPT_FILE.test(file) && modifiedAt(path) >= cutoff) this.discovered.add(path);
-    }
+      const modified = await stat(path).then((stats) => stats.mtimeMs, () => -Infinity);
+      return modified >= cutoff ? path : null;
+    }));
+    if (!this.watching) return;
+    for (const path of recent) if (path) this.discovered.add(path);
     this.watchTranscripts();
     if (this.pendingFiles.size) this.scheduleReconcile();
   }
