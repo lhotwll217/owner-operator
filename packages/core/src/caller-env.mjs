@@ -19,9 +19,9 @@ export const AMBIENT_AGENT_ENV = Object.freeze([
   "OO_RESTRICTED_TOOLS",
 ]);
 
+/** Delete every ambient agent variable from `env` in place. */
 export function scrubAmbientAgentEnv(env = process.env) {
   for (const name of AMBIENT_AGENT_ENV) delete env[name];
-  return env;
 }
 
 export function withoutAmbientAgentEnv(env = process.env) {

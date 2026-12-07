@@ -15,5 +15,5 @@ export type AmbientAgentEnvKey =
 export const CALLER_SESSION_ENV: readonly CallerSessionEnvKey[];
 export const AMBIENT_AGENT_ENV: readonly AmbientAgentEnvKey[];
 
-export function scrubAmbientAgentEnv<T extends Record<string, string | undefined>>(env?: T): T;
+export function scrubAmbientAgentEnv(env?: Record<string, string | undefined>): void;
 export function withoutAmbientAgentEnv(env?: Record<string, string | undefined>): Record<string, string | undefined>;

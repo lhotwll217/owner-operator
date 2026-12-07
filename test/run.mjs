@@ -1,5 +1,5 @@
 // Tier runner — discover and run every root-src test of one tier, fail-fast.
-//   node test/run.mjs <unit|integration|e2e>
+//   node test/run.mjs <unit|integration|e2e> [--root <dir>]
 // Tier is the filename suffix (see docs/testing.md): unit = *.test.ts EXCLUDING the
 // integration/e2e tiers; the others match their own suffix. Each file is a tsx script that
 // throws (→ nonzero exit) on failure, so we stop at the first that fails. Drop a new
@@ -7,7 +7,7 @@
 // no script to edit. Live tests are explicitly excluded; smoke files do not use *.test.ts.
 import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withoutAmbientAgentEnv } from "../packages/core/src/caller-env.mjs";
 
@@ -18,7 +18,10 @@ if (!(tier in TIERS)) {
   process.exit(2);
 }
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+// `--root` points discovery at another tree; the runner's own test uses it to observe what a
+// spawned test file receives in each tier.
+const rootFlag = process.argv.indexOf("--root");
+const root = rootFlag === -1 ? join(dirname(fileURLToPath(import.meta.url)), "..") : resolve(process.argv[rootFlag + 1] ?? "");
 
 function walk(dir) {
   let entries;
