@@ -481,12 +481,12 @@ export interface AgentRunInsert {
   role?: AgentRunRole | null;
 }
 
-type UnindexedLiveRun = Pick<AgentRun, "id" | "harness" | "task" | "cwd" | "createdAt" | "childSessionId" | "parentThreadId" | "origin">;
+type LiveRun = Pick<AgentRun, "id" | "harness" | "task" | "cwd" | "createdAt" | "childSessionId" | "parentThreadId" | "origin">;
 
 /** The run harness's own CLI app (`Claude CLI`), the name the scanner falls back to for its
  * transcripts. A run harness is an agent harness id (`claude-code`) or, for Cursor, its
  * transcript format. */
-function runApp(run: UnindexedLiveRun): string {
+function runApp(run: LiveRun): string {
   const format = AGENT_HARNESS_DESCRIPTORS.find(({ id, transcriptFormat }) => run.harness === id || run.harness === transcriptFormat)?.transcriptFormat;
   return SESSION_HOST_DESCRIPTORS.find((host) => host.fallback && format && host.formats?.includes(format))?.label ?? run.harness;
 }
@@ -1156,22 +1156,24 @@ export class ThreadDb {
       }>;
     const nowMs = Date.parse(now);
     const ago = (at: string): string => formatRelative((nowMs - Date.parse(at)) / 1000);
+    const threadRows = rows
+      // Generated/owner titles are deliberate user-facing labels. Apply the legacy
+      // transport-noise classifier only to raw topics; its broad scan-time patterns must
+      // never hide a real title produced after inspecting the conversation.
+      .filter((row) => row.ownerTitle != null || row.generatedTopic.trim() || !isSessionBoilerplate(row.topic))
+      .map(({ snoozeHolds, snoozedUntil, ...row }) => ({
+        ...row,
+        parentThreadId: row.origin ? null : row.parentThreadId,
+        awaitingTranscript: false,
+        statusSummaryPending: Boolean(row.statusSummaryPending),
+        lastActive: row.lastMessageAt ? ago(row.lastMessageAt) : "",
+        snooze: !snoozeHolds ? null
+          : snoozedUntil ? { kind: "until" as const, until: snoozedUntil } : { kind: "next-message" as const },
+      }));
+    const shown = new Set(threadRows.map((row) => row.id));
     return arrangeSessionState([
-      ...rows
-        // Generated/owner titles are deliberate user-facing labels. Apply the legacy
-        // transport-noise classifier only to raw topics; its broad scan-time patterns must
-        // never hide a real title produced after inspecting the conversation.
-        .filter((row) => row.ownerTitle != null || row.generatedTopic.trim() || !isSessionBoilerplate(row.topic))
-        .map(({ snoozeHolds, snoozedUntil, ...row }) => ({
-          ...row,
-          parentThreadId: row.origin ? null : row.parentThreadId,
-          awaitingTranscript: false,
-          statusSummaryPending: Boolean(row.statusSummaryPending),
-          lastActive: row.lastMessageAt ? ago(row.lastMessageAt) : "",
-          snooze: !snoozeHolds ? null
-            : snoozedUntil ? { kind: "until" as const, until: snoozedUntil } : { kind: "next-message" as const },
-        })),
-      ...this.unindexedLiveRuns().map((run) => ({
+      ...threadRows,
+      ...this.liveRuns().filter((run) => !shown.has(run.childSessionId ?? run.id)).map((run) => ({
         id: run.childSessionId ?? run.id,
         source: run.harness,
         repo: basename(run.cwd),
@@ -1233,18 +1235,21 @@ export class ThreadDb {
     return this.db.prepare("SELECT 1 FROM threads WHERE id = ? AND surface = 'widget'").get(chatId) ? "unchanged" : "missing";
   }
 
-  /** Live runs whose child session has no indexed thread yet. The launch record already knows
-   * the child, so the owner sees it from launch, under its parent or its outside caller, even for
-   * a harness whose transcripts the scanner finds late or never. */
-  private unindexedLiveRuns(): UnindexedLiveRun[] {
+  /** Live runs, except a child the owner marked Done. The caller shows each one whose child has
+   * no shown thread row. The launch record already knows the child, so a transcript that is not
+   * indexed yet, or an indexed thread the view filters out (outside the window, no title yet),
+   * never hides a child while its run is live. */
+  private liveRuns(): LiveRun[] {
     return this.db.prepare(
       `SELECT id, harness, task, cwd, created_at AS createdAt, child_session_id AS childSessionId,
               parent_thread_id AS parentThreadId, origin
        FROM agent_runs run
        WHERE status IN ${LIVE_AGENT_RUN_STATUS_SQL}
-         AND (child_session_id IS NULL OR NOT EXISTS (SELECT 1 FROM threads WHERE id = run.child_session_id))
+         AND NOT EXISTS (SELECT 1 FROM thread_details detail WHERE detail.thread_id = run.child_session_id
+           AND detail.state = 'done'
+           AND detail.version = (SELECT MAX(version) FROM thread_details WHERE thread_id = run.child_session_id))
        ORDER BY id`,
-    ).all() as unknown as UnindexedLiveRun[];
+    ).all() as unknown as LiveRun[];
   }
 
   listEnrichmentCandidates(): EnrichmentCandidate[] {
