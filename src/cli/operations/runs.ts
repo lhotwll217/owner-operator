@@ -9,7 +9,6 @@ import {
   DEFAULT_AGENT_RUN_TIMEOUT_SECONDS,
   DEFAULT_ALLOWED_RUN_ORIGINS,
   isAgentRunEffort,
-  isAgentRunRole,
   isAgentRunResultRecord,
   MAX_AGENT_RUN_TIMEOUT_SECONDS,
   type AgentRun,
@@ -17,9 +16,31 @@ import {
 } from "@owner-operator/core";
 import { parentSessionId } from "../../shared/caller-session";
 import { agentCaller } from "../../shared/agent-caller";
-import { AgentConnectError, emit, gateway, UsageError, writeOut, type Noun } from "./operation";
+import { configuredRoles } from "../../agent-runs/roles";
+import { AgentConnectError, emit, gateway, UsageError, writeOut, type Noun, type Verb } from "./operation";
 
 const HARNESSES = Object.values(AgentRunHarness) as string[];
+
+/** `delegate`'s role surface, read from the workspace on each help render and parse: with no role
+ * configured there is no --role flag at all. */
+function delegateRoles(): { names: string[]; guide: string; option: NonNullable<Verb["options"]>; examples: string[] } {
+  const names = configuredRoles();
+  const plain = "Without --role the child receives the task alone.";
+  if (!names.length) {
+    return {
+      names,
+      guide: `${plain} No role is configured: a role is $OO_HOME/workspace/roles/<name>/prompt.md.`,
+      option: {},
+      examples: [],
+    };
+  }
+  return {
+    names,
+    guide: `${plain} --role <name> adds that role's prompt from $OO_HOME/workspace/roles/<name>/prompt.md.`,
+    option: { role: { type: "string", help: `${names.join(", ")}; omitted: a plain run whose prompt is the task alone` } },
+    examples: [`oo runs delegate --harness claude-code --role ${names[0]} "Add a test for the parser edge case and report the diff"`],
+  };
+}
 const RECONNECT_MS = 1_000; // the Gateway client's own SSE reconnect delay (src/gateway/client.ts)
 
 /** A whole number of seconds in 1..max, or undefined when the flag is absent. */
@@ -130,7 +151,8 @@ export const runs: Noun = {
     delegate: {
       args: "<task>",
       summary: "launch a child agent; it exits when the run finishes, except for the Operator and ACP children",
-      guide: "Write <task> with the lotwell:agent-handoff skill (lotwell-agent-handoff in the Operator's workspace)\n"
+      get guide() {
+        return "Write <task> with the lotwell:agent-handoff skill (lotwell-agent-handoff in the Operator's workspace)\n"
         + "and lint that exact text first. Run the lint by its path, without cd, so `delegate` keeps this cwd:\n"
         + "`python3 <skill-folder>/scripts/handoff-lint.py <handoff.md> --request <requester-words.md> --json`.\n"
         + "Outside the Operator and ACP children, the command streams the child's output and exits 0 only\n"
@@ -158,10 +180,11 @@ export const runs: Noun = {
         + "Use --no-wait to return the run ID immediately and let the schedule notify you.\n"
         + "Omit --wake-schedule to send no schedule wake. --origin identifies an outside caller.\n"
         + "The schedule ID alone controls wake delivery.\n\n"
-        + "Without --role the child receives the task alone. --role <name> adds the prompt configured at\n"
-        + "$OO_HOME/workspace/roles/<name>/prompt.md; a role with no prompt there is refused.",
+        + delegateRoles().guide;
+      },
       minPositionals: 1,
-      options: {
+      get options(): NonNullable<Verb["options"]> {
+        return {
         harness: { type: "string", help: `child harness (required): ${HARNESSES.join(", ")}` },
         model: { type: "string", help: "exact model id; omitted: the approved delegated baseline, else the harness's own choice (the Operator's bash refuses instead, so the owner is asked). Cursor runs only Grok: an advertised id or its name, such as grok-4.7" },
         effort: { type: "string", help: `reasoning effort (${AGENT_RUN_EFFORTS.join(", ")}), or none to override the approved one; omitted: resolved like --model` },
@@ -170,15 +193,18 @@ export const runs: Noun = {
         "from-session": { type: "string", help: "the run's parent session (default: the Operator session running this bash, else the calling session)" },
         origin: { type: "string", help: `required for a caller outside this Mac: its name, one of the owner's allowedRunOrigins (default: ${DEFAULT_ALLOWED_RUN_ORIGINS.join(", ")}); the run shows as its own row with that caller's mark` },
         "wake-schedule": { type: "string", help: "ID of the enabled run-finished schedule to wake. Find it with oo schedules list --json" },
-        role: { type: "string", help: "a role configured under $OO_HOME/workspace/roles/; omitted: a plain run whose prompt is the task alone" },
+        ...delegateRoles().option,
         "no-wait": { type: "boolean", help: "print the pending row and return; `logs --follow <id>` waits for the end (default for the Operator and ACP children, which the daemon wakes)" },
+        };
       },
-      examples: [
-        'oo runs delegate --harness codex "Fix the failing lint in src/cli and report what changed"',
-        'oo runs delegate --harness claude-code --effort high --cwd ../other-repo --json "Review the open diff against the repo standards"',
-        'oo runs delegate --harness claude-code --role worker "Add a test for the parser edge case and report the diff"',
-        'oo runs delegate --harness codex --origin grok-bot --wake-schedule <id> --no-wait "Triage the new issue and report back"',
-      ],
+      get examples() {
+        return [
+          'oo runs delegate --harness codex "Fix the failing lint in src/cli and report what changed"',
+          'oo runs delegate --harness claude-code --effort high --cwd ../other-repo --json "Review the open diff against the repo standards"',
+          ...delegateRoles().examples,
+          'oo runs delegate --harness codex --origin grok-bot --wake-schedule <id> --no-wait "Triage the new issue and report back"',
+        ];
+      },
       async run({ values, positionals: [task], json }) {
         const harness = values.harness;
         if (typeof harness !== "string" || !HARNESSES.includes(harness)) {
@@ -188,8 +214,8 @@ export const runs: Noun = {
         if (effort !== undefined && effort !== null && !isAgentRunEffort(effort)) {
           throw new UsageError(`--effort must be one of ${AGENT_RUN_EFFORTS.join(", ")}, or none`);
         }
-        if (values.role !== undefined && !isAgentRunRole(values.role)) {
-          throw new UsageError("--role must be a role folder name: lowercase letters, digits, - and _");
+        if (values.role !== undefined && !delegateRoles().names.includes(values.role as string)) {
+          throw new UsageError(`--role must be a configured role: ${delegateRoles().names.join(", ")}`);
         }
         const timeoutSeconds = secondsFlag("timeout", values.timeout, MAX_AGENT_RUN_TIMEOUT_SECONDS);
         const parentThreadId = parentSessionId(typeof values["from-session"] === "string" ? values["from-session"] : undefined) ?? null;
@@ -209,7 +235,7 @@ export const runs: Noun = {
           ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
           ...(typeof values.origin === "string" ? { origin: values.origin } : {}),
           ...(typeof values["wake-schedule"] === "string" ? { wakeScheduleId: values["wake-schedule"] } : {}),
-          ...(values.role !== undefined ? { role: values.role } : {}),
+          ...(typeof values.role === "string" ? { role: values.role } : {}),
           onMissingBaseline: agentCaller() ? AgentRunMissingBaseline.Ask : AgentRunMissingBaseline.HarnessChoice,
         });
         if (values["no-wait"] || agentCaller()) {

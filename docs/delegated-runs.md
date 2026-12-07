@@ -229,7 +229,9 @@ resource retains the run projection. Pi completion delivery uses the shared comp
 - **Role is opt-in and fixed at launch** (`oo runs delegate --role <name>`, stored as `role` and
   copied by retry and resume). A role is configuration: it exists only while
   `$OO_HOME/workspace/roles/<name>/prompt.md` holds text, so adding a role is adding that file.
-  The code knows no role names. It decides only the child's task message:
+  The code knows no role names. `oo runs delegate --help` lists the configured roles, `--role`
+  accepts only those, and with none configured the flag is not offered
+  ([`runs.ts`](../src/cli/operations/runs.ts)). A role decides only the child's task message:
 
   | Role | Task message |
   |---|---|
