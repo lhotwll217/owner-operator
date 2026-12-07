@@ -53,6 +53,7 @@
     "pi-tool-display": "0.5.0"
   },
   "devDependencies": {
+    "@npmcli/arborist": "8.0.6",
     "@types/node": "^24",
     "oxlint": "^1.72.0",
     "promptfoo": "0.121.18",

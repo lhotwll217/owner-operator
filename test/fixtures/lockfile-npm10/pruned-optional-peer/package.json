@@ -1,0 +1,1 @@
+{"name":"pruned-optional-peer","version":"1.0.0","dependencies":{"host":"file:tarballs/host-1.0.0.tgz","consumer":"file:tarballs/consumer-2.0.0.tgz","semver":"7.8.5"}}
