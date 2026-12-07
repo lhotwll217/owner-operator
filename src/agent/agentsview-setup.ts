@@ -54,10 +54,13 @@ export async function setupAgentsview(options: AgentsviewSetupOptions): Promise<
   const sourceAdded = addPiSessionSource(join(dataDir, "config.toml"), sessions);
 
   const run = (args: string[], timeout: number) => execFileAsync(binary, args, { env, timeout, maxBuffer: 16 * 1024 * 1024 });
-  // `daemon start` keeps a running daemon as it is, and a daemon reads its sources at startup.
-  // An explicit start or restart stays up until stopped, unlike an idle-exiting automatic one
+  // Always restart: `daemon start` keeps a running daemon with its own environment, so a daemon
+  // started with telemetry on would stay on, and a daemon reads its sources only at startup.
+  // Restart starts one when none runs
+  // (https://github.com/kenn-io/agentsview/blob/b2e5503bb94ba471996c027ac0e82f3a79d73028/cmd/agentsview/daemon.go#L826-L850),
+  // and stays up until stopped, unlike an idle-exiting automatic one
   // (https://github.com/kenn-io/agentsview/blob/b2e5503bb94ba471996c027ac0e82f3a79d73028/docs/configuration.md#L632-L635).
-  await run(["daemon", sourceAdded ? "restart" : "start"], 60_000);
+  await run(["daemon", "restart"], 60_000);
   const launchAgent = writeLaunchAgent(home, options.ooHome, binary, env.AGENTSVIEW_DATA_DIR?.trim());
   await (options.loadLaunchAgent ?? loadLaunchAgent)(launchAgent);
   // A running daemon's sync applies only what its watchers collected; --rescan reads every source.

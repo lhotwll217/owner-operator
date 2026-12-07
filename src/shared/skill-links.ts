@@ -155,15 +155,18 @@ export function skillLinkStatus(options: SkillLinkOptions = {}): SkillLinkStatus
   return locations(options).targets.map(statusOf);
 }
 
-export function installSkillLinks(options: SkillLinkOptions = {}): SkillLinkChange[] {
+/** `keepCopies` skips a copied install instead of moving it aside, for callers that never touch
+ * files oo did not make. */
+export function installSkillLinks(options: SkillLinkOptions & { keepCopies?: boolean } = {}): SkillLinkChange[] {
   const { source, manifest, backups, targets } = locations(options);
   if (!existsSync(join(source, "SKILL.md"))) throw new Error(`no skill at ${source}`);
   const owned = readManifest(manifest);
   const stamp = (options.now?.() ?? new Date()).toISOString().replaceAll(":", "-");
+  const keepCopies = options.keepCopies ?? false;
   const changes: SkillLinkChange[] = [];
   for (const target of targets) {
     try {
-      changes.push(installOne(target, { source, manifest, backups, stamp, owned }));
+      changes.push(installOne(target, { source, manifest, backups, stamp, owned, keepCopies }));
     } catch (error) {
       // One folder's failure is reported; the others still install, and ownership is on disk.
       changes.push({ ...target, action: "skipped", detail: `failed: ${error instanceof Error ? error.message : String(error)}` });
@@ -174,9 +177,9 @@ export function installSkillLinks(options: SkillLinkOptions = {}): SkillLinkChan
 
 function installOne(
   target: SkillLinkTarget,
-  context: { source: string; manifest: string; backups: string; stamp: string; owned: OwnedLinks },
+  context: { source: string; manifest: string; backups: string; stamp: string; owned: OwnedLinks; keepCopies: boolean },
 ): SkillLinkChange {
-  const { source, manifest, backups, stamp, owned } = context;
+  const { source, manifest, backups, stamp, owned, keepCopies } = context;
   const status = statusOf(target);
   // Harness links point at the canonical entry, so they are only made while it is this checkout's.
   if (target.label !== "agents" && realOrNull(target.target) !== realOrNull(source)) {
@@ -188,6 +191,9 @@ function installOne(
   if (status.state === "copy") {
     if (!isSkillCopy(target.path)) {
       return { ...target, action: "skipped", detail: `${target.path} is not an ${SKILL_NAME} skill; left untouched` };
+    }
+    if (keepCopies) {
+      return { ...target, action: "skipped", detail: `${target.path} is a copy oo did not make; left untouched (oo skill install replaces it)` };
     }
     // Move the stale copy aside, outside every skills folder, so no harness loads it twice.
     const backup = join(backups, stamp, target.label);

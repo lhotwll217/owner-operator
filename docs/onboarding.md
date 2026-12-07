@@ -31,7 +31,8 @@ Accepting runs [`setupAgentsview`](../src/agent/agentsview-setup.ts):
    `~/.local/bin`.
 2. Adds `$OO_HOME/sessions` to `[[session_sources]]` in its `config.toml` once, keeping the rest
    of the file.
-3. Starts its daemon with `DO_NOT_TRACK=1`, restarting it when the source was just added, and
+3. Restarts its daemon with `DO_NOT_TRACK=1`, so a daemon already running with telemetry on is
+   replaced and the new source is read, and
    writes the `com.owner-operator.agentsview` LaunchAgent, which runs `agentsview daemon start` at
    login and logs to `$OO_HOME/agentsview.log`.
 4. Rescans every source, then runs `oo search --backend agentsview` through the daemon. That
@@ -46,12 +47,13 @@ finishes, `oo search` falls back to session-grep, and `/onboarding` retries. Dec
 
 Setup then links the [outside-agent skill](cli.md) (`oo skill install`) without asking, into the
 skills folders of the Claude Code, Codex, and Cursor harnesses kept in the harness review. For a
-harness marked ignored, it removes only a link `oo skill install` made. It never touches a file or
-link it did not make. The shared root `~/.agents/skills/owner-operator` is linked while any
+harness marked ignored, it removes only a link `oo skill install` made. It never touches a file,
+copied skill, or link it did not make; `oo skill install` replaces a copy on request. The shared root `~/.agents/skills/owner-operator` is linked while any
 supported harness is kept; a harness that reads that root itself sees the skill even when ignored.
+A harness counts as kept when the review includes it, through its standard roots or explicit ones.
 The summary, also recorded as `agentSkill` in `onboarded.json`, separates harnesses whose link
 resolves to the skill, links that do not resolve, folders skipped (missing, or holding the owner's
-own file), ignored harnesses, and included harnesses with no skills folder `oo` links. Rerunning
+own file or skill copy), ignored harnesses, and included harnesses with no skills folder `oo` links. Rerunning
 `/onboarding` applies the current harness review again. Links point into the install that ran setup.
 
 Until setup finishes, headless calls and transcript/model processing fail closed: the daemon

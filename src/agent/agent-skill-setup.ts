@@ -10,7 +10,7 @@ import {
 
 /** Where onboarding left the outside-agent skill, by harness label. `linked` links resolve to the
  * skill; `unresolved` were made or found but do not; `skipped` were left alone (no skills folder,
- * or a file or link oo did not make); `unsupported` harnesses have no skill folder oo links;
+ * or a file, copy, or link oo did not make); `unsupported` harnesses have no skill folder oo links;
  * `excluded` harnesses were ignored in the harness review, and any link oo had made for one is
  * removed. */
 export interface AgentSkillSetup {
@@ -28,13 +28,16 @@ const labelOf = (format: string): string =>
 /** Link the skill for every harness the owner kept in the harness review, and unlink oo's own
  * links for the harnesses they ignored. The shared root links only while some harness needs it. */
 export function setupAgentSkill(options: SkillLinkOptions & { ooHome: string }): AgentSkillSetup {
-  const included = new Set<string>(loadTranscriptAccess(options.ooHome).defaultFormats);
+  // A harness kept through explicit roots alone is still included, even with its standard roots off.
+  const included = new Set<string>(loadTranscriptAccess(options.ooHome).selectedFormats);
   const linkFor = HARNESS_FOLDERS.filter((label) => included.has(label));
   const unlinkFor: SkillLinkLabel[] = [
     ...HARNESS_FOLDERS.filter((label) => !included.has(label)),
     ...(linkFor.length ? [] : ["agents" as const]),
   ];
-  const changes = linkFor.length ? installSkillLinks({ ...options, labels: ["agents", ...linkFor] }) : [];
+  const changes = linkFor.length
+    ? installSkillLinks({ ...options, labels: ["agents", ...linkFor], keepCopies: true })
+    : [];
   uninstallSkillLinks({ ...options, labels: unlinkFor });
   const resolved = new Set(skillLinkStatus(options).filter(({ state }) => state === "linked").map(({ path }) => path));
   const result: AgentSkillSetup = { linked: [], unresolved: [], skipped: [], unsupported: [], excluded: [] };

@@ -1,6 +1,6 @@
 // Integration: onboarding's AgentsView setup over a fake `agentsview` CLI. A missing CLI is
 // installed and found in ~/.local/bin even off PATH; Owner Operator's store is appended to an
-// existing config once; the daemon restarts only when its sources changed; the LaunchAgent starts
+// existing config once; the daemon is always restarted under telemetry-off; the LaunchAgent starts
 // it at login with telemetry off; every source is rescanned; and verification accepts only an
 // answer from the agentsview backend.
 import assert from "node:assert";
@@ -72,7 +72,10 @@ try {
   assert.equal(rerun.installed, false);
   assert.equal(rerun.sourceAdded, false);
   assert.equal(readFileSync(config, "utf8").match(/\[\[session_sources\]\]/g)?.length, 1, "a rerun does not duplicate the source");
-  assert.deepEqual(callLog().map((call) => call.split(" ").slice(2).join(" ")), ["daemon start", "source sync --rescan"]);
+  assert.deepEqual(callLog(), [
+    `DO_NOT_TRACK=1 HOME=${userHome} daemon restart`,
+    `DO_NOT_TRACK=1 HOME=${userHome} source sync --rescan`,
+  ], "with the source already present, the running daemon is still replaced so telemetry is off in the one serving search");
 
   const dataDir = join(root, "data");
   await setupAgentsview({ ooHome, userHome, env: { ...env, AGENTSVIEW_DATA_DIR: dataDir }, async loadLaunchAgent() {} });

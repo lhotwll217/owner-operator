@@ -36,9 +36,15 @@ writeFileSync(join(piAgentDir, "settings.json"), JSON.stringify({ defaultProvide
 const userHome = join(root, "user-home");
 const skillFolder = (harness: string) => join(userHome, `.${harness}`, "skills");
 for (const harness of ["claude", "codex", "cursor"]) mkdirSync(skillFolder(harness), { recursive: true });
-// The owner's own file where the Claude Code link would go.
-writeFileSync(join(skillFolder("claude"), "owner-operator"), "mine\n");
 const skillOf = (harness: string) => join(skillFolder(harness), "owner-operator");
+// The owner's own customized copy of the skill where the Claude Code link would go.
+const customSkill = "---\nname: owner-operator\n---\nThe owner's customized instructions.\n";
+mkdirSync(skillOf("claude"));
+writeFileSync(join(skillOf("claude"), "SKILL.md"), customSkill);
+const customSkillKept = (message: string) => {
+  assert.ok(!lstatSync(skillOf("claude")).isSymbolicLink(), message);
+  assert.equal(readFileSync(join(skillOf("claude"), "SKILL.md"), "utf8"), customSkill, message);
+};
 const unsupportedHarnesses = AGENT_HARNESS_DESCRIPTORS
   .filter(({ transcriptFormat }) => !["claude", "codex", "cursor"].includes(transcriptFormat))
   .map(({ label }) => label);
@@ -136,16 +142,16 @@ try {
   assert.deepEqual(installStarterRoles(join(ooHome, "workspace", "roles")), ["worker"], "only a missing starter role is installed");
   assert.equal(rolePrompt("implementor"), "Owner's own implementor.\n", "installing never replaces the owner's prompt");
 
-  // Fresh setup links the skill for included harnesses only, and leaves the owner's file alone.
+  // Fresh setup links the skill for included harnesses only, and leaves the owner's copy alone.
   const freshSkill = marker(ooHome).agentSkill;
   assert.deepEqual(freshSkill.linked, ["shared skills root", "Codex"]);
   assert.deepEqual(freshSkill.unresolved, []);
   assert.deepEqual(freshSkill.skipped.map(({ harness }: { harness: string }) => harness), ["Claude Code"]);
-  assert.match(freshSkill.skipped[0].detail, /not an owner-operator skill; left untouched/);
+  assert.match(freshSkill.skipped[0].detail, /a copy oo did not make; left untouched/);
   assert.deepEqual(freshSkill.excluded, ["Cursor Agent"], "the harness marked ignored is excluded");
   assert.deepEqual(freshSkill.unsupported, unsupportedHarnesses);
   assert.match(readFileSync(join(skillOf("codex"), "SKILL.md"), "utf8"), /^name: owner-operator$/m, "the Codex link resolves to the skill");
-  assert.equal(readFileSync(skillOf("claude"), "utf8"), "mine\n");
+  customSkillKept("automatic setup never replaces the owner's customized skill copy");
   assert.equal(existsSync(skillOf("cursor")), false, "no link for an excluded harness");
   assert.ok(notices.some((notice) => notice.includes("linked: shared skills root, Codex") &&
     notice.includes("skipped Claude Code") && notice.includes("excluded in the harness review: Cursor Agent") &&
@@ -153,7 +159,14 @@ try {
     "the summary separates linked, skipped, excluded, and unsupported harnesses");
 
   // Rerunning /onboarding: Cursor is now kept and Codex ignored, and AgentsView is accepted.
-  const rerun = async (searchResult: { backend: string; exitCode?: number }) => {
+  const rerun = async (
+    searchResult: { backend: string; exitCode?: number },
+    access: { selectedFormats: string[]; defaultFormats: string[]; roots: Array<{ format: string; root: string }> } = {
+      selectedFormats: KNOWN_TRANSCRIPT_FORMATS.filter((format) => format !== "codex"),
+      defaultFormats: KNOWN_TRANSCRIPT_FORMATS.filter((format) => format !== "codex"),
+      roots: [],
+    },
+  ) => {
     const setups: unknown[] = [];
     const rerunNotices: string[] = [];
     const completed = await runOnboarding({
@@ -175,10 +188,7 @@ try {
       userHome,
       detectCandidates: () => candidates,
       detectHosts: () => [],
-      reviewCatalog: async () => {
-        const selectedFormats = KNOWN_TRANSCRIPT_FORMATS.filter((format) => format !== "codex");
-        return { selectedFormats, defaultFormats: selectedFormats, roots: [] };
-      },
+      reviewCatalog: async () => access as any,
       resolveModel: () => true,
       setupSearchIndex: async (options) => { setups.push(options); },
       searchTranscripts: async (args) => {
@@ -202,13 +212,26 @@ try {
   assert.equal(existsSync(skillOf("codex")), false, "the link oo made for a now-ignored harness is removed");
   assert.ok(lstatSync(skillOf("cursor")).isSymbolicLink());
   assert.match(readFileSync(join(skillOf("cursor"), "SKILL.md"), "utf8"), /^name: owner-operator$/m);
-  assert.equal(readFileSync(skillOf("claude"), "utf8"), "mine\n", "a rerun still leaves the owner's file alone");
+  customSkillKept("a rerun still leaves the owner's copy alone");
 
   const fellBack = await rerun({ backend: "session-grep" });
   assert.equal(fellBack.completed, true, "a search-index failure does not block setup");
   assert.equal(marker(ooHome).searchIndex, "failed");
   assert.ok(fellBack.rerunNotices.some((notice) => /answered with session-grep.*run \/onboarding to retry/.test(notice)));
   assert.deepEqual(marker(ooHome).agentSkill.linked, ["shared skills root", "Cursor Agent"], "an unchanged rerun keeps the links");
+
+  // Cursor kept through an explicit root alone, with its standard roots off, is still included.
+  const cursorRoot = join(root, "cursor-custom");
+  mkdirSync(cursorRoot, { recursive: true });
+  await rerun({ backend: "agentsview" }, {
+    selectedFormats: [...KNOWN_TRANSCRIPT_FORMATS],
+    defaultFormats: KNOWN_TRANSCRIPT_FORMATS.filter((format) => format !== "cursor"),
+    roots: [{ format: "cursor", root: cursorRoot }],
+  });
+  const customRootSkill = marker(ooHome).agentSkill;
+  assert.ok(customRootSkill.linked.includes("Cursor Agent"), "a custom-root-only harness keeps its link");
+  assert.ok(!customRootSkill.excluded.includes("Cursor Agent"), "a custom-root-only harness is not reported excluded");
+  assert.ok(lstatSync(skillOf("cursor")).isSymbolicLink());
 
   const detectionHome = join(root, "source-environment-home");
   const standaloneSourcePi = join(root, "standalone-source-pi");
