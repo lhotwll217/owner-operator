@@ -20,7 +20,7 @@ node .claude/skills/verify-owner-operator/scripts/verify-oo.mjs --target checkou
 node .claude/skills/verify-owner-operator/scripts/verify-oo.mjs --help                # every flag
 ```
 
-A full run takes 3 to 6 minutes and spends one short model turn per harness, plus three on the role harness (four on a checkout target). The script strips `OO_AGENT` and `OO_AGENT_RUN_LEASE_ID`, as the owner's earlier manual live checks did. That way an agent caller still gets the harness default when no baseline is approved. Runs launched from an agent session nest under that session in the widget.
+A full run takes 3 to 6 minutes and spends one short model turn per harness, plus three on the role harness (four on a checkout target). The script strips `OO_AGENT` and `OO_AGENT_RUN_LEASE_ID`, as the owner's earlier manual live checks did. That way an agent caller still gets the harness default when no baseline is approved. Its `oo` calls keep the caller's session variables, so runs launched from an agent session record it as their parent and nest under it in the widget; the `widget/parent` check fails if a run loses that parent. The checkout daemon starts with every ambient agent variable scrubbed (`scripts/verify-env.mjs`).
 
 A checkout daemon can take up to 5 minutes to answer `/health`, because `./oo` first runs `npm ci` when `node_modules` is stale.
 
