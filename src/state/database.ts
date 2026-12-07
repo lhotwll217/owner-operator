@@ -978,16 +978,21 @@ export class ThreadDb {
     try {
       const current = this.resolutionRow(threadId);
       const working = current?.state === "working" || this.hasLiveWorkBelow(threadId);
+      // A working session can write a message during every assessment, so one made against a
+      // message that has since been followed still replaces an older status line. The thread
+      // stays a candidate, and the next assessment catches up.
+      const behind = working && (current?.lastMessageAt ?? "") > throughMessageAt;
       // Guards that reject an assessment: the owner closed the thread, a stopped session has no
-      // lifecycle answer, or it was made against evidence that has since moved. A repeat
-      // assessment of the same evidence is accepted — it advances the reassessment clock and
-      // writes a revision only if the meaning changed.
+      // lifecycle answer, or it was made against evidence that has since moved and is not newer
+      // than the status line shown. A repeat assessment of the same evidence is accepted — it
+      // advances the reassessment clock and writes a revision only if the meaning changed.
       if (
         !current || current.state === "done" ||
         (!working && details.attention !== "idle" && details.attention !== "needs-you") ||
-        current.lastMessageAt !== throughMessageAt ||
+        (current.lastMessageAt !== throughMessageAt && !behind) ||
         JSON.stringify(children) !== current.childrenEvidence ||
-        (current.enrichedThroughMessageAt ?? "") > throughMessageAt
+        (current.enrichedThroughMessageAt ?? "") > throughMessageAt ||
+        (behind && current.enrichedThroughMessageAt === throughMessageAt)
       ) {
         this.db.exec("COMMIT");
         return null;
