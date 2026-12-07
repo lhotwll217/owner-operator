@@ -57,12 +57,14 @@ try {
   await waitFor(() => watcherScanCalls > 1, 1_000, "watcher to arm after onboarding");
   assert.deepEqual(scannedFiles[0], [], "the first poll scans every store");
   assert.deepEqual(scannedFiles[1], [changed], "a watched change scans only the file that changed");
+  await waitFor(() => watcherScanCalls > 2, 1_000, "the reread once the new transcript's own watch is live");
+  assert.deepEqual(scannedFiles[2], [changed], "the new transcript is reread once its own watch is live");
   writeFileSync(join(openCodeData, "opencode.db-shm"), "read index");
   await new Promise((resolve) => setTimeout(resolve, 200));
-  assert.equal(watcherScanCalls, 2, "a read's -shm write never triggers a scan");
+  assert.equal(watcherScanCalls, 3, "a read's -shm write never triggers a scan");
   writeFileSync(join(openCodeData, "opencode.db-wal"), "turn");
-  await waitFor(() => watcherScanCalls > 2, 1_000, "OpenCode database watcher");
-  assert.deepEqual(scannedFiles[2], [join(openCodeData, "opencode.db")], "a WAL write rescans the database");
+  await waitFor(() => watcherScanCalls > 3, 1_000, "OpenCode database watcher");
+  assert.deepEqual(scannedFiles[3], [join(openCodeData, "opencode.db")], "a WAL write rescans the database");
   watcherMonitor.stop();
 
   let inFlight = 0;
