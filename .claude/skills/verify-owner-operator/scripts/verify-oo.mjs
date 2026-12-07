@@ -567,8 +567,10 @@ async function main(checkout) {
     }
     const roleHarness = opts["role-harness"];
     const roleHarnessReady = installed.includes(roleHarness);
-    if (checkout.ooHome && roleHarnessReady) await verifyRunFinished(checkout.ooHome, roleHarness);
-    else record("run-finished", "caller-isolation", roleHarness, null, "requires a checkout daemon and the selected role harness");
+    if (checkout.ooHome && roleHarnessReady) {
+      await verifyRunFinished(checkout.ooHome, roleHarness).catch((error) =>
+        record("run-finished", "caller-isolation", roleHarness, false, `check crashed: ${String(error.message).slice(0, 600)}`));
+    } else record("run-finished", "caller-isolation", roleHarness, null, "requires a checkout daemon and the selected role harness");
     if (!roleHarnessReady) {
       const why = `role harness ${roleHarness} is ${wanted.includes(roleHarness) ? "not installed" : "outside --harness"}; pass --role-harness`;
       for (const kind of ["worker", "implementor", "custom"]) record("roles", "delivered", `${roleHarness}+${kind}`, null, why);
