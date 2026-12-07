@@ -978,10 +978,13 @@ export class ThreadDb {
     try {
       const current = this.resolutionRow(threadId);
       const working = current?.state === "working" || this.hasLiveWorkBelow(threadId);
-      // A working session can write a message during every assessment, so one made against a
-      // message that has since been followed still replaces an older status line. The thread
-      // stays a candidate, and the next assessment catches up.
-      const behind = working && (current?.lastMessageAt ?? "") > throughMessageAt;
+      const evidence = JSON.stringify(children);
+      const fresh = current?.lastMessageAt === throughMessageAt && current.childrenEvidence === evidence;
+      // A working session, or a busy delegated child below it, can move the evidence during every
+      // assessment, so one made against evidence that has since moved still replaces an older
+      // status line. The thread stays a candidate, and the next assessment catches up.
+      const behind = working && !fresh && throughMessageAt <= (current?.lastMessageAt ?? "");
+      const progressed = current?.enrichedThroughMessageAt !== throughMessageAt || current.enrichedChildren !== evidence;
       // Guards that reject an assessment: the owner closed the thread, a stopped session has no
       // lifecycle answer, or it was made against evidence that has since moved and is not newer
       // than the status line shown. A repeat assessment of the same evidence is accepted — it
@@ -989,10 +992,9 @@ export class ThreadDb {
       if (
         !current || current.state === "done" ||
         (!working && details.attention !== "idle" && details.attention !== "needs-you") ||
-        (current.lastMessageAt !== throughMessageAt && !behind) ||
-        JSON.stringify(children) !== current.childrenEvidence ||
+        (!fresh && !behind) ||
         (current.enrichedThroughMessageAt ?? "") > throughMessageAt ||
-        (behind && current.enrichedThroughMessageAt === throughMessageAt)
+        (behind && !progressed)
       ) {
         this.db.exec("COMMIT");
         return null;
@@ -1021,7 +1023,7 @@ export class ThreadDb {
       ).run(
         throughMessageAt,
         Number(working),
-        current.childrenEvidence,
+        evidence,
         CURRENT_ENRICHMENT_CONTRACT,
         this.now(),
         threadId,

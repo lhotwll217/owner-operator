@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import type { EnrichmentCandidate } from "@owner-operator/core";
+import { AgentRunHarness, type EnrichmentCandidate } from "@owner-operator/core";
 import { fakeScanRow, tempOoHome, waitFor } from "../gateway/test/helpers";
 import { State } from "../state/state";
 import { SessionMonitor } from "./monitor";
@@ -38,7 +38,30 @@ try {
   assert.equal(state.appendEnrichment("busy", { topic: "Busy work", statusSummary: "Older", attention: "idle" }, at(0)), false, "a summary older than the one shown never replaces it");
   assert.equal(busy().statusSummary, `Through ${at(1)}`);
 
-  console.log("ok - a continuously active session's status line keeps updating");
+  // A parent is active while its delegated child runs, and the child's messages are its evidence.
+  const parent = fakeScanRow({ id: "parent", lastMessageAt: at(0), secondsSinceLastMessage: 4000, secondsSinceActivity: 4000 });
+  state.recordObservation(parent);
+  const run = state.createAgentRun({ harness: AgentRunHarness.ClaudeCode, task: "Export", cwd: dir, parentThreadId: parent.id, depth: 1, timeoutSeconds: 60 });
+  let child = fakeScanRow({ id: "child", working: true, lastMessageAt: at(10), secondsSinceLastMessage: 1, secondsSinceActivity: 1 });
+  state.recordObservation(child);
+  state.claimNextPendingAgentRun(1);
+  state.recordAgentRunActivity(run.id, { childSessionId: child.id });
+  const sample = () => state.listEnrichmentCandidates().find(({ id }) => id === parent.id);
+  const parentLine = () => state.listSessionState().find(({ id }) => id === parent.id)!;
+  const childWrites = (message: number) => { child = { ...child, lastMessageAt: at(message) }; state.recordObservation(child); };
+
+  const first = sample()!;
+  childWrites(11);
+  assert.equal(state.appendEnrichment(parent.id, { topic: "Export", statusSummary: "Child at message 10", attention: "idle" }, first.lastMessageAt!, first.children), true, "a busy child does not freeze its parent's status line");
+  assert.equal(parentLine().statusSummary, "Child at message 10");
+  assert.equal(parentLine().statusSummaryPending, true);
+  assert.equal(state.appendEnrichment(parent.id, { topic: "Export", statusSummary: "Again", attention: "idle" }, first.lastMessageAt!, first.children), false, "the same evidence twice is no progress");
+  const second = sample()!;
+  childWrites(12);
+  assert.equal(state.appendEnrichment(parent.id, { topic: "Export", statusSummary: "Child at message 11", attention: "idle" }, second.lastMessageAt!, second.children), true);
+  assert.equal(parentLine().statusSummary, "Child at message 11", "the parent's line follows its child");
+
+  console.log("ok - a continuously active session's status line keeps updating, its own or its delegated child's");
 } finally {
   monitor.stop();
   state.close();
