@@ -246,11 +246,11 @@ async function followRuns(launched) {
     }
     for (const item of live) item.run = await ooJson(["runs", "get", item.run.id]);
     const rows = await ooJson(["session-state", "list"]);
-    const ids = new Set(launched.map((item) => item.run?.childSessionId).filter(Boolean));
+    const ids = new Set(launched.flatMap((item) => [item.run?.id, item.run?.childSessionId]).filter(Boolean));
     timeline.push({
       at: new Date().toISOString(),
       runs: launched.filter((item) => item.run).map(({ run }) => ({ id: run.id, status: run.status, childSessionId: run.childSessionId })),
-      childRows: rows.filter((row) => ids.has(row.id)).map(({ id, source, topic, section, depth, parentThreadId, state }) => ({ id, source, topic, section, depth, parentThreadId, state })),
+      childRows: rows.filter((row) => ids.has(row.id)).map(({ id, source, topic, section, depth, parentThreadId, state, awaitingTranscript }) => ({ id, source, topic, section, depth, parentThreadId, state, awaitingTranscript })),
     });
     const widgetTurn = launched.find((item) => item.kind === "widget" && item.run && !TERMINAL.has(item.run.status));
     if (widgetTurn && !widgetTurn.renderedWhileRunning && rows.some((row) => row.id === widgetTurn.run.childSessionId)) {
@@ -284,6 +284,31 @@ async function verifyTurn({ harness, kind, nonce, run, error, renderedWhileRunni
   const replied = run.status === "completed" && (run.resultTail ?? "").includes(nonce);
   record("harness-turn", "reply", label, replied,
     `run ${run.id} status=${run.status} model=${run.model} resultTail=${JSON.stringify((run.resultTail ?? "").slice(-120))}${run.error ? ` error=${JSON.stringify(run.error).slice(0, 300)}` : ""}`);
+
+  // The launch record knows the child, so its row must show on every poll the run is live, before
+  // and after the scanner indexes its transcript (#277). A transcript found late must not hide it.
+  const liveTicks = timeline.flatMap((tick) => {
+    const at = tick.runs.find((item) => item.id === run.id);
+    if (!at || TERMINAL.has(at.status)) return [];
+    return [tick.childRows.find((row) => row.id === at.id || row.id === at.childSessionId) ?? null];
+  });
+  const seen = liveTicks.filter(Boolean);
+  const finalRows = await ooJson(["session-state", "list"]);
+  const finalRow = finalRows.find((row) => row.id === run.id || row.id === run.childSessionId);
+  const parent = run.parentThreadId;
+  const parentVisible = parent && finalRows.some((row) => row.id === parent);
+  const nestedWhileRunning = seen.length > 0 && seen.length === liveTicks.length
+    && seen.some((row) => row.section === "working")
+    && seen.every((row) => !parentVisible || (row.parentThreadId === parent && row.depth >= 1));
+  // Enrichment retitles rows while they run, so the render may carry any title the polls saw.
+  const widgetShowedIt = kind !== "widget" || (seen.length > 0 && (!target.widgetBin || seen.some((row) => row.topic && (renderedWhileRunning ?? "").includes(row.topic))));
+  const fromLedger = seen.filter((row) => row.awaitingTranscript).length;
+  record("widget", "child-row", label, !finalRow && nestedWhileRunning && widgetShowedIt,
+    `shown on ${seen.length} of ${liveTicks.length} live poll(s), ${fromLedger} from the launch record before its transcript was indexed`
+    + `${seen.length ? `, last as ${JSON.stringify(seen.at(-1))}` : ""}; `
+    + (kind === "widget" ? `oo-widget --once while running ${renderedWhileRunning === undefined ? "never rendered" : `${widgetShowedIt ? "shows" : "does not show"} its title`} (widget-while-running.txt); ` : "")
+    + `after finish ${finalRow ? `still listed as ${finalRow.section}` : "left the widget (projected done)"}; parent=${parent ?? "none"}${parentVisible ? " (visible)" : ""}`);
+
   if (!run.childSessionId) {
     if (run.status === "completed") record("session-tracking", "observed", label, false, "completed run reported no child session id");
     return;
@@ -312,21 +337,6 @@ async function verifyTurn({ harness, kind, nonce, run, error, renderedWhileRunni
   const summary = (await waitFor(async () => (await threadEvidence(childId)).summary, 60_000))?.status_summary;
   record("session-tracking", "summary", label, Boolean(summary),
     summary ? `status summary: ${JSON.stringify(summary.slice(0, 200))}` : "no model status summary 60s after the turn settled");
-
-  const seen = timeline.flatMap((tick) => tick.childRows.filter((row) => row.id === childId));
-  const finalRows = await ooJson(["session-state", "list"]);
-  const finalRow = finalRows.find((row) => row.id === childId);
-  const parent = run.parentThreadId;
-  const parentVisible = parent && finalRows.some((row) => row.id === parent);
-  // The transcript can settle one poll before the run turns terminal, so Working must show at least once, not on every poll.
-  const nestedWhileRunning = (seen.length === 0 || seen.some((row) => row.section === "working"))
-    && seen.every((row) => !parentVisible || (row.parentThreadId === parent && row.depth >= 1));
-  // Enrichment retitles rows while they run, so the render may carry any title the polls saw.
-  const widgetShowedIt = kind !== "widget" || (seen.length > 0 && (!target.widgetBin || seen.some((row) => row.topic && (renderedWhileRunning ?? "").includes(row.topic))));
-  record("widget", "child-row", label, !finalRow && nestedWhileRunning && widgetShowedIt,
-    `${seen.length ? `seen ${seen.length} poll(s) while running as ${JSON.stringify(seen.at(-1))}` : "not observed while running"}; `
-    + (kind === "widget" ? `oo-widget --once while running ${renderedWhileRunning === undefined ? "never rendered" : `${widgetShowedIt ? "shows" : "does not show"} its title`} (widget-while-running.txt); ` : "")
-    + `after finish ${finalRow ? `still listed as ${finalRow.section}` : "left the widget (projected done)"}; parent=${parent ?? "none"}${parentVisible ? " (visible)" : ""}`);
 
   if (kind === "plain") {
     const discovery = await waitFor(async () => {
