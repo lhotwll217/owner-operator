@@ -17,7 +17,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { transcriptMessages } from "../src/session-search/agentsview.mjs";
+import { transcriptMessages, type TranscriptMessage } from "../src/session-search/agentsview.mjs";
 
 const rg = spawnSync("sh", ["-c", "command -v rg"], { encoding: "utf8" }).stdout.trim();
 if (!rg) {
@@ -158,7 +158,12 @@ try {
   ]));
   const flat = (text: string) => text.replace(/\s+/g, " ").trim();
   // The primitive names a Pi session by its whole filename stem.
-  for (const [id, file, type] of [[claudeId, claudeFile, "claude"], [codexId, codexFile, "codex"], [`2026-10-04T10-00-00-000Z_${piId}`, piFile, "pi"]]) {
+  const stores: Array<[string, string, "claude" | "codex" | "pi"]> = [
+    [claudeId, claudeFile, "claude"],
+    [codexId, codexFile, "codex"],
+    [`2026-10-04T10-00-00-000Z_${piId}`, piFile, "pi"],
+  ];
+  for (const [id, file, type] of stores) {
     for (const includeTools of [false, true]) {
       const skim = await exec(PRIMITIVE, ["--sources-file", sourcesFile, "--skim", id, "--max-chars", "100000", ...(includeTools ? ["--include-tools"] : [])]);
       const primitive = skim.split("\n").slice(1).filter(Boolean).map((row) => {
@@ -166,8 +171,8 @@ try {
         return `[${index}] ${role}: ${text}`;
       });
       const ours = transcriptMessages(file, type, { includeTools })
-        .filter((message: { text: string | null }) => message.text)
-        .map((message: { index: number; role: string; text: string }) => `[${message.index}] ${message.role}: ${flat(message.text)}`);
+        .filter((message): message is TranscriptMessage & { text: string } => Boolean(message.text))
+        .map((message) => `[${message.index}] ${message.role}: ${flat(message.text)}`);
       assert.deepEqual(ours, primitive,
         `${type} ${includeTools ? "with" : "without"} tools: transcriptMessages numbers and reduces messages as session-grep's messagesFrom does`);
     }
