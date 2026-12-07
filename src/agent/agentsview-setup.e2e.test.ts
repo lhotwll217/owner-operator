@@ -25,8 +25,16 @@ const NEEDLE = "ZZSETUPNEEDLEZZ";
 const root = mkdtempSync(join(tmpdir(), "oo-agentsview-e2e-"));
 const home = join(root, "home");
 const ooHome = join(root, "oo-home");
-const env = {
-  ...process.env,
+// AgentsView re-roots its transcript sources from harness overrides such as CLAUDE_CONFIG_DIR, so
+// the subprocess env is built from scratch rather than inherited. Planting overrides that point
+// away from the fixture proves none reach AgentsView: if one did, the Claude fixture would be
+// missing from the results below.
+const external = join(root, "external");
+mkdirSync(external);
+for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "CLAUDE_PROJECTS_DIR"]) process.env[name] = external;
+const env: NodeJS.ProcessEnv = {
+  TMPDIR: process.env.TMPDIR,
+  LANG: process.env.LANG,
   HOME: home,
   OO_HOME: ooHome,
   AGENTSVIEW_DATA_DIR: join(root, "agentsview"),
