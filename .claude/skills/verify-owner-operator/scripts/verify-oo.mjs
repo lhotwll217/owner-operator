@@ -365,7 +365,7 @@ async function verifyTurn({ harness, kind, nonce, run, error, renderedWhileRunni
     const messages = distinct("lastMessageAt");
     const assessed = distinct("enrichedThrough");
     const lines = [...new Set(watermarks.map((sample) => sample.statusSummary).filter(Boolean))];
-    record("session-tracking", "busy-summary", label, messages >= 2 && assessed >= 2,
+    record("session-tracking", "busy-summary", label, messages >= 2 ? assessed >= 2 : null,
       `${messages >= 2 ? "" : "not exercised: the child did not keep writing while working; "}across ${watermarks.length} working poll(s): ${messages} distinct last messages, ${assessed} accepted assessment watermarks; status lines ${JSON.stringify(lines.map((line) => line.slice(0, 80)))} (busy-watermarks-${label}.json)`);
   }
 

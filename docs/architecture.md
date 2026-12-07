@@ -146,8 +146,10 @@ was written from, so a reader can return to that point; a reassessment that land
 understanding advances the clock alone. Working sessions are reassessed about every four minutes.
 The monitor never awaits the model in its scan hot path.
 Observed child transcripts and run statuses accompany the parent sample within a bounded context.
-Child message or run-status changes refresh the parent status summary, under the same rule as the
-parent's own messages.
+Child message or run-status changes refresh the parent status summary. A working parent's result
+still replaces an older line when child evidence moved during the call. Child evidence has no order
+of its own, so the monitor's one assessment per thread per pass keeps an older child sample from
+landing after a newer one.
 The synchronous transcript parser and git inspection run in a child process, so reconciliation
 cannot block Gateway health, SSE, or widget requests. Periodic scan failures are logged and retried
 at the next normal reconciliation instead of becoming unhandled rejections; enrichment failures use
