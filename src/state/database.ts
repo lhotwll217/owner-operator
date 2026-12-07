@@ -481,12 +481,12 @@ export interface AgentRunInsert {
   role?: AgentRunRole | null;
 }
 
-type UnindexedOriginRun = Pick<AgentRun, "id" | "harness" | "task" | "cwd" | "createdAt" | "childSessionId"> & { origin: string };
+type UnindexedLiveRun = Pick<AgentRun, "id" | "harness" | "task" | "cwd" | "createdAt" | "childSessionId" | "parentThreadId" | "origin">;
 
 /** The run harness's own CLI app (`Claude CLI`), the name the scanner falls back to for its
  * transcripts. A run harness is an agent harness id (`claude-code`) or, for Cursor, its
  * transcript format. */
-function runApp(run: UnindexedOriginRun): string {
+function runApp(run: UnindexedLiveRun): string {
   const format = AGENT_HARNESS_DESCRIPTORS.find(({ id, transcriptFormat }) => run.harness === id || run.harness === transcriptFormat)?.transcriptFormat;
   return SESSION_HOST_DESCRIPTORS.find((host) => host.fallback && format && host.formats?.includes(format))?.label ?? run.harness;
 }
@@ -1171,7 +1171,7 @@ export class ThreadDb {
           snooze: !snoozeHolds ? null
             : snoozedUntil ? { kind: "until" as const, until: snoozedUntil } : { kind: "next-message" as const },
         })),
-      ...this.unindexedOriginRuns().map((run) => ({
+      ...this.unindexedLiveRuns().map((run) => ({
         id: run.childSessionId ?? run.id,
         source: run.harness,
         repo: basename(run.cwd),
@@ -1191,7 +1191,7 @@ export class ThreadDb {
         lastMessageAt: null,
         diffAdded: null,
         diffDeleted: null,
-        parentThreadId: null,
+        parentThreadId: run.origin ? null : run.parentThreadId,
         origin: run.origin,
         awaitingTranscript: true,
         snooze: null,
@@ -1233,16 +1233,18 @@ export class ThreadDb {
     return this.db.prepare("SELECT 1 FROM threads WHERE id = ? AND surface = 'widget'").get(chatId) ? "unchanged" : "missing";
   }
 
-  /** Live runs started by an outside caller whose child session has no indexed thread yet. The
-   * owner sees who started them before the first transcript scan. */
-  private unindexedOriginRuns(): UnindexedOriginRun[] {
+  /** Live runs whose child session has no indexed thread yet. The launch record already knows
+   * the child, so the owner sees it from launch, under its parent or its outside caller, even for
+   * a harness whose transcripts the scanner finds late or never. */
+  private unindexedLiveRuns(): UnindexedLiveRun[] {
     return this.db.prepare(
-      `SELECT id, harness, task, cwd, created_at AS createdAt, child_session_id AS childSessionId, origin
+      `SELECT id, harness, task, cwd, created_at AS createdAt, child_session_id AS childSessionId,
+              parent_thread_id AS parentThreadId, origin
        FROM agent_runs run
-       WHERE origin IS NOT NULL AND status IN ('pending', 'running')
+       WHERE status IN ${LIVE_AGENT_RUN_STATUS_SQL}
          AND (child_session_id IS NULL OR NOT EXISTS (SELECT 1 FROM threads WHERE id = run.child_session_id))
        ORDER BY id`,
-    ).all() as unknown as UnindexedOriginRun[];
+    ).all() as unknown as UnindexedLiveRun[];
   }
 
   listEnrichmentCandidates(): EnrichmentCandidate[] {

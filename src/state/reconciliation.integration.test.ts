@@ -64,7 +64,7 @@ try {
   assert.equal(state.appendEnrichment(fresh.id, decision, unresolved.lastMessageAt), false, "old evidence cannot close or change new work");
   const active = state.createAgentRun({ harness: AgentRunHarness.ClaudeCode, task: "Continue", cwd: dir, parentThreadId: fresh.id, depth: 1, timeoutSeconds: 60 });
   state.markThreadsDone([fresh.id]);
-  assert.equal(state.listSessionState().length, 0, "an active child cannot undo an explicit owner done choice");
+  assert.deepEqual(state.listSessionState().map((row) => [row.id, row.depth]), [[active.id, 0]], "an active child cannot undo an explicit owner done choice");
   state.finishAgentRun(active.id, { status: AgentRunStatus.Completed, resultTail: "Complete", error: null });
 
   const worker = fakeScanRow({ id: "worker", working: true, lastRole: "user", lastMessageAt: "2026-06-09T11:55:00.000Z", secondsSinceLastMessage: 300, secondsSinceActivity: 300 });
