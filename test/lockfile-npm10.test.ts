@@ -1,152 +1,91 @@
-// Unit: verify package-lock.json satisfies every resolved peerDependencies range (including
-// optional peers) so `npm ci` on Node 22 / npm 10 never fails after a local npm 11 install
-// prunes a nested peer entry (e.g. mongoose/node_modules/gcp-metadata).
+// Unit: package-lock.json satisfies every peer edge the way npm 10 checks it, so `npm ci` on
+// Node 22 / npm 10 never fails after a local npm 11 install prunes a nested optional peer
+// (mongoose/node_modules/gcp-metadata, seven times in this repo's history). The fixtures pin
+// both directions: the guard fails what npm 10 rejects and passes what npm 10 accepts.
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { repoRoot } from "../src/shared/repo-root";
+import { findUnsatisfiedPeerConflicts, type Lockfile, type Overrides } from "./lockfile-peers";
 
-interface LockPackage {
-  version?: string;
-  peerDependencies?: Record<string, string>;
-  peerDependenciesMeta?: Record<string, { optional?: boolean }>;
-}
+const check = (packages: Lockfile["packages"], overrides?: Overrides) =>
+  findUnsatisfiedPeerConflicts({ packages: { "": {}, ...packages } }, overrides);
 
-interface Lockfile {
-  packages: Record<string, LockPackage>;
-}
-
-type Overrides = Record<string, string | Record<string, string>>;
-
-type Semver = readonly [major: number, minor: number, patch: number];
-
-function parseVersion(raw: string): Semver | null {
-  const match = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(raw.trim());
-  if (!match) return null;
-  return [Number(match[1]), Number(match[2] ?? 0), Number(match[3] ?? 0)];
-}
-
-function cmp(a: Semver, b: Semver): number {
-  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-}
-
-function satisfiesComparator(version: Semver, token: string): boolean {
-  if (token === "*" || token === "x" || token === "X" || token === "") return true;
-  const opMatch = /^(>=|<=|>|<|=|\^|~)?(.+)$/.exec(token.trim());
-  if (!opMatch) return false;
-  const op = opMatch[1] ?? "=";
-  const raw = opMatch[2]!.trim();
-  const parts = raw.split(".");
-  const major = parts[0] === "x" || parts[0] === "X" || parts[0] === "*" ? null : Number(parts[0]);
-  const minor = parts[1] === undefined || parts[1] === "x" || parts[1] === "X" || parts[1] === "*" ? null : Number(parts[1]);
-  const patch = parts[2] === undefined || parts[2] === "x" || parts[2] === "X" || parts[2] === "*" ? null : Number(parts[2].replace(/-.*$/, ""));
-  if (major === null) return true;
-  if (Number.isNaN(major) || (minor !== null && Number.isNaN(minor)) || (patch !== null && Number.isNaN(patch))) {
-    return false;
-  }
-  const base: Semver = [major, minor ?? 0, patch ?? 0];
-  if (op === ">=") return cmp(version, base) >= 0;
-  if (op === ">") return cmp(version, base) > 0;
-  if (op === "<=") {
-    if (minor === null) return cmp(version, [major + 1, 0, 0]) < 0;
-    if (patch === null) return cmp(version, [major, minor + 1, 0]) < 0;
-    return cmp(version, base) <= 0;
-  }
-  if (op === "<") return cmp(version, base) < 0;
-  if (op === "^") {
-    if (cmp(version, base) < 0) return false;
-    const upper: Semver = major > 0
-      ? [major + 1, 0, 0]
-      : minor !== null && minor > 0
-        ? [0, minor + 1, 0]
-        : [0, 0, (patch ?? 0) + 1];
-    return cmp(version, upper) < 0;
-  }
-  if (op === "~") {
-    if (cmp(version, base) < 0) return false;
-    const upper: Semver = minor === null ? [major + 1, 0, 0] : [major, minor + 1, 0];
-    return cmp(version, upper) < 0;
-  }
-  if (minor === null) return version[0] === major;
-  if (patch === null) return version[0] === major && version[1] === minor;
-  return cmp(version, base) === 0;
-}
-
-function satisfiesRange(versionStr: string, range: string): boolean {
-  const version = parseVersion(versionStr);
-  if (!version) return false;
-  return range
-    .split("||")
-    .some((clause) => {
-      const normalized = clause.trim().replace(/(>=|<=|>|<|=|\^|~)\s+/g, "$1");
-      if (!normalized || normalized === "*") return true;
-      const hyphen = /^(\S+)\s+-\s+(\S+)$/.exec(normalized);
-      if (hyphen) {
-        return satisfiesComparator(version, `>=${hyphen[1]}`) && satisfiesComparator(version, `<=${hyphen[2]}`);
-      }
-      return normalized.split(/\s+/).every((token) => satisfiesComparator(version, token));
-    });
-}
-
-function packageNameOf(pkgPath: string): string | null {
-  const match = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)$/.exec(pkgPath);
-  return match?.[1] ?? null;
-}
-
-function resolvePeer(packages: Record<string, LockPackage>, pkgPath: string, peer: string): { path: string; pkg: LockPackage } | null {
-  let dir = pkgPath;
-  while (true) {
-    const candidate = dir ? `${dir}/node_modules/${peer}` : `node_modules/${peer}`;
-    const found = packages[candidate];
-    if (found) return { path: candidate, pkg: found };
-    if (!dir) return null;
-    const idx = dir.lastIndexOf("/node_modules/");
-    dir = idx === -1 ? "" : dir.slice(0, idx);
-  }
-}
-
-function isOverridden(overrides: Overrides | undefined, pkgName: string | null, peer: string): boolean {
-  if (!overrides) return false;
-  if (typeof overrides[peer] === "string") return true;
-  if (!pkgName) return false;
-  const scoped = overrides[pkgName];
-  return typeof scoped === "object" && scoped !== null && typeof scoped[peer] === "string";
-}
-
-function findUnsatisfiedPeerConflicts(lock: Lockfile, overrides?: Overrides): string[] {
-  const conflicts: string[] = [];
-  for (const [pkgPath, entry] of Object.entries(lock.packages)) {
-    if (!pkgPath || !entry.peerDependencies) continue;
-    const pkgName = packageNameOf(pkgPath);
-    for (const [peer, range] of Object.entries(entry.peerDependencies)) {
-      if (isOverridden(overrides, pkgName, peer)) continue;
-      const resolved = resolvePeer(lock.packages, pkgPath, peer);
-      if (!resolved?.pkg.version) continue;
-      if (!satisfiesRange(resolved.pkg.version, range)) {
-        const kind = entry.peerDependenciesMeta?.[peer]?.optional ? "optional peer" : "peer";
-        conflicts.push(
-          `${pkgPath} expects ${kind} ${peer}@${range}, but resolves ${resolved.path}@${resolved.pkg.version}`,
-        );
-      }
-    }
-  }
-  return conflicts;
-}
-
-// Self-check: pruning a nested optional peer (the npm 11 regression) must be caught.
-const syntheticConflict = findUnsatisfiedPeerConflicts({
-  packages: {
-    "node_modules/gcp-metadata": { version: "8.1.2" },
-    "node_modules/mongoose/node_modules/mongodb": {
-      version: "7.2.0",
-      peerDependencies: { "gcp-metadata": "^7.0.1" },
-      peerDependenciesMeta: { "gcp-metadata": { optional: true } },
-    },
+// The weed: npm 11 prunes the nested optional peer, so resolution climbs to the hoisted 8.x.
+const pruned = check({
+  "node_modules/gcp-metadata": { version: "8.1.2" },
+  "node_modules/mongoose/node_modules/mongodb": {
+    version: "7.2.0",
+    peerDependencies: { "gcp-metadata": "^7.0.1" },
+    peerDependenciesMeta: { "gcp-metadata": { optional: true } },
   },
 });
-assert.equal(syntheticConflict.length, 1, "pruned nested optional peer must report one conflict");
-assert.match(syntheticConflict[0]!, /gcp-metadata@\^7\.0\.1.*8\.1\.2/);
+assert.equal(pruned.length, 1, "pruned nested optional peer must report one conflict");
+assert.match(pruned[0]!, /gcp-metadata@\^7\.0\.1.*8\.1\.2/);
 
+// The npm 10 lockfile for the same tree keeps the nested 7.x entry and passes.
+assert.deepEqual(check({
+  "node_modules/gcp-metadata": { version: "8.1.2" },
+  "node_modules/mongoose/node_modules/gcp-metadata": { version: "7.0.1" },
+  "node_modules/mongoose/node_modules/mongodb": {
+    version: "7.2.0",
+    peerDependencies: { "gcp-metadata": "^7.0.1" },
+    peerDependenciesMeta: { "gcp-metadata": { optional: true } },
+  },
+}), []);
+
+// `^0` admits every 0.x (npm 10 generated and installed this tree).
+assert.deepEqual(check({
+  "node_modules/provider": { version: "0.5.0" },
+  "node_modules/consumer": { version: "1.0.0", peerDependencies: { provider: "^0" } },
+}), []);
+
+// A prerelease does not satisfy a release range.
+assert.equal(check({
+  "node_modules/gcp-metadata": { version: "7.0.1-beta.0" },
+  "node_modules/mongodb": { version: "7.2.0", peerDependencies: { "gcp-metadata": "^7.0.1" } },
+}).length, 1);
+
+// A required peer missing from the lock fails; a missing optional peer is valid.
+assert.match(check({
+  "node_modules/consumer": { version: "1.0.0", peerDependencies: { semver: "^7" } },
+}).join("\n"), /requires peer semver@\^7/);
+assert.deepEqual(check({
+  "node_modules/consumer": {
+    version: "1.0.0",
+    peerDependencies: { semver: "^7" },
+    peerDependenciesMeta: { semver: { optional: true } },
+  },
+}), []);
+
+// A workspace link resolves to its target's version, in both directions.
+const workspace = (range: string) => check({
+  "packages/core": { version: "0.0.0" },
+  "node_modules/@owner-operator/core": { link: true, resolved: "packages/core" },
+  "node_modules/plugin": { version: "1.0.0", peerDependencies: { "@owner-operator/core": range } },
+});
+assert.deepEqual(workspace("*"), []);
+assert.equal(workspace("^1").length, 1);
+
+// Overrides: a scoped override silences the peer only inside its scope, whether the key is a
+// bare name or `name@spec` (npm 10 accepts both against an unchanged lockfile).
+const overridden = {
+  "node_modules/pi-tool-display": { version: "0.5.0" },
+  "node_modules/@earendil-works/pi-tui": { version: "1.7.0" },
+  "node_modules/pi-tool-display/node_modules/widget": {
+    version: "1.0.0",
+    peerDependencies: { "@earendil-works/pi-tui": "^0.9.0" },
+  },
+};
+const scoped = (key: string): Overrides => ({ [key]: { "@earendil-works/pi-tui": "$@earendil-works/pi-tui" } });
+assert.equal(check(overridden).length, 1, "without the override the stale peer is reported");
+assert.deepEqual(check(overridden, scoped("pi-tool-display")), []);
+assert.deepEqual(check(overridden, scoped("pi-tool-display@0.5.0")), []);
+assert.equal(check(overridden, scoped("pi-tool-display@0.4.0")).length, 1, "a spec that misses the version does not apply");
+assert.equal(check(overridden, scoped("other-package")).length, 1, "an override scoped elsewhere does not apply");
+assert.deepEqual(check(overridden, { "@earendil-works/pi-tui": "1.7.0" }), [], "a top-level override applies everywhere");
+
+// ---- the repository's lockfile ---------------------------------------------------------------
 const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as { overrides?: Overrides };
 const lock = JSON.parse(readFileSync(join(repoRoot, "package-lock.json"), "utf8")) as Lockfile;
 const conflicts = findUnsatisfiedPeerConflicts(lock, pkg.overrides);
@@ -159,4 +98,4 @@ assert.deepEqual(
     `\nFix: regenerate the lockfile with npm 10 (npx npm@10 install --package-lock-only).`,
 );
 
-process.stdout.write("ok — lockfile-npm10: package-lock.json satisfies every resolved peer dependency\n");
+process.stdout.write("ok — lockfile-npm10: package-lock.json satisfies every peer edge npm 10 checks\n");
