@@ -10,8 +10,9 @@ import {
   loadAllowedRunOrigins,
 } from "@owner-operator/core";
 import { startGateway, type GatewayHarness, type RunningGateway } from "../gateway/server";
-import { SessionMonitor, SessionMonitorLogEvent, type SessionMonitorOptions } from "../session-monitor/monitor";
-import { sampleEnrichment, sampleTurns, transcriptExists } from "../session-monitor/scan";
+import { SessionMonitor, type SessionMonitorOptions } from "../session-monitor/monitor";
+import { transcriptExists } from "../session-monitor/scan";
+import { createCandidateAssessment } from "./assess-candidate";
 import { Scheduler, type SchedulerOptions } from "../scheduler/scheduler";
 import { AgentRunExecutor, type AgentRunExecutorOptions } from "../agent-runs/executor";
 import { createAcpLauncher } from "../agent-runs/acp-launcher";
@@ -81,42 +82,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
     logger: monitorLogger,
     ...(options.enableEnrichment === false
       ? { enrich: undefined }
-      : { enrich: options.monitor?.enrich ?? (async (candidate) => {
-          // Two calls with one job each. Need You decides the row's state and is only asked of
-          // a stopped session; the title and status summary may fail without holding it back.
-          const working = candidate.state === "working";
-          const [needsYou, account] = await Promise.allSettled([
-            working ? undefined : (async () => {
-              const { classifyStoppedSession, SUMMARY_LIMIT } = await import("../agent/needs-you");
-              const statusSummaries = state.recentStatusSummaries(candidate.id, SUMMARY_LIMIT);
-              return classifyStoppedSession({ turns: await sampleTurns(candidate.id), statusSummaries });
-            })(),
-            (async () => {
-              const { sample, bookmark } = await sampleEnrichment(candidate, (runId) => state.agentRunById(runId));
-              const { enrichThread, STATUS_SUMMARY_HISTORY_LIMIT } = await import("../agent/enrichment");
-              const written = await enrichThread(sample, {
-                currentTitle: candidate.generatedTopic,
-                statusSummaries: state.statusSummaryHistory(candidate.id, STATUS_SUMMARY_HISTORY_LIMIT),
-              });
-              return { ...written, ...(bookmark ? { bookmark } : {}) };
-            })(),
-          ]);
-          if (needsYou.status === "rejected") throw needsYou.reason;
-          if (account.status === "rejected") {
-            if (working) throw account.reason;
-            monitorLogger({
-              event: SessionMonitorLogEvent.EnrichmentFailed,
-              error: `${candidate.id}: title and status summary: ${account.reason instanceof Error ? account.reason.message : String(account.reason)}`,
-            });
-          }
-          return {
-            ...(needsYou.value === undefined ? {} : {
-              attention: needsYou.value.needsYou ? "needs-you" as const : "idle" as const,
-              awaiting: needsYou.value.awaiting,
-            }),
-            ...(account.status === "fulfilled" ? account.value : {}),
-          };
-        }) }),
+      : { enrich: options.monitor?.enrich ?? createCandidateAssessment(state, monitorLogger) }),
   });
   modules.sessionMonitor = true;
   const scheduler = new Scheduler(state, {
