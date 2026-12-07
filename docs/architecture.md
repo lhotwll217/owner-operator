@@ -114,17 +114,18 @@ starting is reassessed within one model call rather than at the next tick.
 
 The monitor scans every store once at start. From then on the transcript watcher names the file
 that changed and the scan parses only that transcript and the files sharing its session id; the
-interval tick only reassesses working sessions on their cadence. Without an armed watcher the
-interval falls back to a full scan. Each tick also retries the watch on any store root that was
-missing, so a store created after start is watched, and fully scanned once, without a restart.
+interval tick reassesses working sessions on their cadence. Without an armed watcher the interval
+falls back to a full scan. Each tick also retries the watch on any store root that was missing, so
+a store created after start is watched without a restart.
 
 Two watches feed it. A watch on each store finds new transcripts. A watch on each transcript
 carries its writes, because Codex App, the Claude desktop app, and Antigravity hold transcripts
 open, and on macOS a store watch (FSEvents) reports a write through a held-open file only when it
-closes. Every visible session's transcript gets one. So does each transcript within the active
-window that has not yet held enough to name a session: one the store watch reported, or one already
-in the store when its watch went live.
-A transcript is reread once its watch is live, so a write made before then is not lost. Each transcript watch holds a descriptor, so `oo daemon`
+closes. Every visible session's transcript gets one, and so does every transcript last written
+within the active window. Each tick sweeps the stores' file times to find those, so a transcript
+too short to name a session when created, one written before its store was watched, and an old
+one a resumed session appends to are all watched. A transcript is reread once its watch is live,
+so a write made before then is not lost. Each transcript watch holds a descriptor, so `oo daemon`
 raises its open-file limit to min(OPEN_MAX, hard limit), as setrlimit(2) directs.
 
 The message watermark, sampled child evidence, enrichment-contract version, and whether
