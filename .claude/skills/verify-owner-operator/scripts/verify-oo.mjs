@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
+import { expectedParentSession, verifierCliEnv, verifierDaemonEnv } from "./verify-env.mjs";
 
 const execFileAsync = promisify(execFile);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -88,9 +89,9 @@ const record = (feature, check, harness, ok, evidence) => checks.push({ feature,
 const save = (name, text) => writeFileSync(join(out, name), typeof text === "string" ? text : JSON.stringify(text, null, 2));
 const log = (line) => process.stderr.write(`[verify-oo] ${line}\n`);
 
-const env = { ...process.env };
-delete env.OO_AGENT;
-delete env.OO_AGENT_RUN_LEASE_ID;
+// CLI calls keep the caller's session so delegated runs nest under it; the checkout daemon does not.
+const env = verifierCliEnv(process.env);
+const expectedParent = expectedParentSession(env, opts["from-session"]);
 
 /** Runs one `oo` command. A daemon that stops answering is retried for up to 2 minutes and logged
  * to daemon-stalls.log: a stall is evidence, and the check it delays still reports. */
@@ -174,7 +175,7 @@ async function startCheckoutDaemon(repo, checkout) {
   env.OO_HOME = ooHome;
   env.OO_PORT = String(await freePort());
   const logFd = openSync(join(out, "daemon.log"), "a");
-  const daemon = spawn(join(repo, "oo"), ["daemon"], { env, cwd: repo, stdio: ["ignore", logFd, logFd] });
+  const daemon = spawn(join(repo, "oo"), ["daemon"], { env: verifierDaemonEnv(env), cwd: repo, stdio: ["ignore", logFd, logFd] });
   closeSync(logFd);
   checkout.daemon = daemon;
   let spawnError;
@@ -291,6 +292,10 @@ async function verifyTurn({ harness, kind, nonce, run, error, renderedWhileRunni
   // The launch record knows the child, so its row must show on every poll the run is live, before
   // and after the scanner indexes its transcript (#277). A transcript found late must not hide it.
   const parent = run.parentThreadId;
+  // A run launched from an agent session must record that session as its parent; a lost parent
+  // would otherwise make the nesting check below pass vacuously.
+  record("widget", "parent", label, (parent ?? undefined) === expectedParent,
+    `parent=${parent ?? "none"}, expected ${expectedParent ?? "none"} from --from-session or the caller's environment`);
   // A child nests only under a parent shown in the same poll; otherwise it is a root.
   const liveTicks = timeline.flatMap((tick) => {
     const at = tick.runs.find((item) => item.id === run.id);

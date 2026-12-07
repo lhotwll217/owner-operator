@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentRunHarness, AgentRunStatus, isTerminalAgentRunStatus, type AgentRun } from "@owner-operator/core";
+import { scrubAmbientAgentEnv } from "../shared/caller-session";
 import { repoRoot } from "../shared/repo-root";
 
 if (process.env.OO_RUN_LIVE_CANCEL_RESUME !== "1") {
@@ -18,7 +19,7 @@ assert.ok(model, "choose an explicit model for the paid live test");
 const root = mkdtempSync(join(tmpdir(), "oo-cancel-resume-live-"));
 const priorHome = process.env.OO_HOME;
 process.env.OO_HOME = join(root, "oo");
-for (const key of ["OO_FROM_SESSION", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "CURSOR_CONVERSATION_ID"]) delete process.env[key];
+scrubAmbientAgentEnv(process.env);
 const { startDaemon } = await import("../daemon/runtime");
 const daemon = await startDaemon({
   port: 0, watch: false, enableEnrichment: false,

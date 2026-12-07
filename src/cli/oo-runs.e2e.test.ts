@@ -7,12 +7,12 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentRunHarness, AgentRunStatus, type AgentRun, type AgentRunLaunchRequest, type DaemonInfo } from "@owner-operator/core";
+import { scrubAmbientAgentEnv } from "../shared/caller-session";
 import { repoRoot } from "../shared/repo-root";
 
 const ooHome = mkdtempSync(join(tmpdir(), "oo-runs-e2e-"));
 process.env.OO_HOME = ooHome;
-delete process.env.OO_AGENT_RUN_LEASE_ID;
-for (const key of ["OO_FROM_SESSION", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "CURSOR_CONVERSATION_ID"]) delete process.env[key];
+scrubAmbientAgentEnv(process.env);
 let daemon: Awaited<ReturnType<typeof import("../daemon/runtime")["startDaemon"]>> | null = null;
 
 const launched: AgentRunLaunchRequest[] = [];

@@ -24,7 +24,7 @@ import type { WidgetSessionOpener } from "../agent/agent";
 import { runSessionSearch } from "../session-search/run";
 import { describeTable, listTables, runQuery } from "../state/query";
 import { State } from "../state/state";
-import { CALLER_SESSION_ENV } from "../shared/caller-session";
+import { scrubAmbientAgentEnv } from "../shared/caller-session";
 import { daemonInfoPath, ownerOperatorHome, stateDatabasePath } from "../shared/paths";
 import { repoRoot } from "../shared/repo-root";
 import { WorktreeService } from "../worktrees/worktrees";
@@ -236,10 +236,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
 }
 
 export async function daemonMain(): Promise<void> {
-  // The daemon serves every session, so it must not carry the identity of the shell that started
-  // it: delegated children inherit its environment, and a child would read that stale id as its
-  // own parent.
-  for (const name of [...CALLER_SESSION_ENV, "OO_CALLER_SESSION_ID", "OO_CURRENT_SESSION_ID"]) delete process.env[name];
+  // The daemon serves every session. Delegated children inherit its environment, so a shell that
+  // started it must not leave its caller identity, agent flag, or lease on this process.
+  scrubAmbientAgentEnv(process.env);
   let daemon: RunningDaemon;
   try {
     daemon = await startDaemon({ onStale: () => process.kill(process.pid, "SIGTERM") });

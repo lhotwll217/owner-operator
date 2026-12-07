@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { scrubAmbientAgentEnv } from "../shared/caller-session";
 import { repoRoot } from "../shared/repo-root";
 import { markOnboarded } from "@owner-operator/core";
 import { helpTree, rootHelp } from "./help";
@@ -13,7 +14,7 @@ import { NOUNS } from "./operations";
 const ooBin = join(repoRoot, "oo");
 const ooHome = mkdtempSync(join(tmpdir(), "oo-cli-e2e-"));
 process.env.OO_HOME = ooHome; // in-process store seam (the --done seed) targets the same hermetic home
-delete process.env.OO_AGENT_RUN_LEASE_ID;
+scrubAmbientAgentEnv(process.env);
 const cliEnv = { PATH: process.env.PATH, HOME: ooHome, OO_HOME: ooHome, PI_OFFLINE: "1" };
 const opts = { cwd: repoRoot, encoding: "utf8", timeout: 60_000, env: cliEnv } as const;
 let daemon: Awaited<ReturnType<typeof import("../daemon/runtime")["startDaemon"]>> | null = null;

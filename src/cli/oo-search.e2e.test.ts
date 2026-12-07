@@ -6,6 +6,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { scrubAmbientAgentEnv } from "../shared/caller-session";
 import { repoRoot } from "../shared/repo-root";
 
 if (spawnSync("rg", ["--version"], { stdio: "ignore" }).status !== 0) {
@@ -22,7 +23,7 @@ for (const dir of [home, privateDir, publicDir, join(ooHome, "sessions")]) mkdir
 // The daemon (and so the wrapper it runs) sees only this disposable home.
 process.env.HOME = home;
 process.env.OO_HOME = ooHome;
-for (const key of ["OO_FROM_SESSION", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "CURSOR_CONVERSATION_ID", "OO_CALLER_SESSION_ID", "OO_CURRENT_SESSION_ID"]) delete process.env[key];
+scrubAmbientAgentEnv(process.env);
 writeFileSync(join(ooHome, "blacklist.json"), JSON.stringify({ paths: [privateDir], repos: [] }));
 
 const NEEDLE = "ZZOOSEARCHE2EZZ";

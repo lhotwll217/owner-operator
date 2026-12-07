@@ -1,5 +1,16 @@
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { CALLER_SESSION_ENV } from "../packages/core/src/caller-env.mjs";
+
+// Caller-session keys as diagnostics spell them: `CODEX_THREAD_ID`, `codex-thread-id`,
+// `codexThreadId`, or `codexthreadid`, so each word separator is optional.
+const CALLER_SESSION_KEY_PATTERN = CALLER_SESSION_ENV.map((key) => key.split("_").join("[_-]?")).join("|");
+// Shell assignments as stdout/stderr carry them: bare `NAME=id`, Bash `export -p`'s `NAME="id"`
+// (backslash escapes inside), or `NAME='id'`. An unclosed quote redacts to the end of the line.
+const CALLER_SESSION_ASSIGNMENT = new RegExp(
+  `\\b(${CALLER_SESSION_ENV.join("|")})=(?:"(?:\\\\.|[^"\\\\\\n])*"?|'[^'\\n]*'?|[^\\s"']+)`,
+  "g",
+);
 
 export const EVAL_SANDBOX_ROOT = resolve(
   process.env.OO_EVAL_SANDBOX_BASE || join(tmpdir(), "oo-eval-sandbox"),
@@ -72,7 +83,8 @@ export function sanitizeEvalDiagnosticText(value, redactions = []) {
   return text
     .replace(/Bearer\s+\S+/gi, "Bearer <redacted>")
     .replace(/\b([A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)[A-Z0-9_]*)=\S+/g, "$1=<redacted>")
-    .replace(/("(?:auth(?:orization)?|credential|secret|password|key|access|api[_-]?key|access[_-]?token|refresh[_-]?token|codex[_-]?thread[_-]?id)"\s*:\s*")[^"]+/gi, "$1<redacted>");
+    .replace(CALLER_SESSION_ASSIGNMENT, "$1=<redacted>")
+    .replace(new RegExp(`("(?:auth(?:orization)?|credential|secret|password|key|access|api[_-]?key|access[_-]?token|refresh[_-]?token|${CALLER_SESSION_KEY_PATTERN})"\\s*:\\s*")[^"]+`, "gi"), "$1<redacted>");
 }
 
 export function sanitizeEvalSessionTrace(trace, redactions = []) {
@@ -117,5 +129,8 @@ function isAllowedRuntimeEnvKey(key) {
 
 function isSensitiveDiagnosticKey(key) {
   const normalized = String(key).replace(/([a-z0-9])([A-Z])/g, "$1_$2");
-  return /(?:^|[_-])(?:auth(?:orization)?|credential(?:s)?|secret|password|key|access|refresh|api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?access[_-]?key|private[_-]?key|client[_-]?secret|session[_-]?token|codex[_-]?thread[_-]?id)(?:$|[_-])/i.test(normalized);
+  return new RegExp(
+    `(?:^|[_-])(?:auth(?:orization)?|credential(?:s)?|secret|password|key|access|refresh|api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?access[_-]?key|private[_-]?key|client[_-]?secret|session[_-]?token|${CALLER_SESSION_KEY_PATTERN})(?:$|[_-])`,
+    "i",
+  ).test(normalized);
 }
