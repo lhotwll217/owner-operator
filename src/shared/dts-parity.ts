@@ -83,10 +83,14 @@ export function declaredValueExports(dtsPaths: readonly string[]): Map<string, S
     if (probeProgram.getSyntacticDiagnostics(probeSource).length > 0) {
       throw new Error(`cannot probe the exports of ${dtsPath} as values: ${names.join(", ")}`);
     }
+    // Probe statement i imports names[i]. Match by statement, not line: a string name may hold
+    // a line terminator (U+2028), which shifts every later line.
+    const statementAt = (position: number) =>
+      probeSource.statements.findIndex((statement) => statement.pos <= position && position < statement.end);
     const typeOnly = new Set(probeProgram.getSemanticDiagnostics(probeSource)
       .filter((diagnostic) => diagnostic.code === typeOnlyImport && diagnostic.start !== undefined)
-      .map((diagnostic) => probeSource.getLineAndCharacterOfPosition(diagnostic.start!).line));
-    result.set(dtsPath, new Set(names.filter((_, line) => !typeOnly.has(line))));
+      .map((diagnostic) => statementAt(diagnostic.start!)));
+    result.set(dtsPath, new Set(names.filter((_, index) => !typeOnly.has(index))));
   }
   return result;
 }

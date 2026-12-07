@@ -134,6 +134,16 @@ try {
         },
       ];
     }),
+    // A line terminator inside a string name must not shift which later export is type-only.
+    ...[
+      { runtime: "", expected: { missing: [], extra: [] } },
+      { runtime: "export { Provider };\n", expected: { missing: ["Provider"], extra: [] } },
+    ].map(({ runtime, expected }) => ({
+      name: `string name with U+2028 before a type-only export (runtime exports ${runtime ? "Provider" : "only values"})`,
+      dts: "declare const a: number;\ndeclare class Provider {}\nexport { a as \"x y\" };\nexport type { Provider };\n",
+      mjs: `const a = 1;\nclass Provider {}\nexport { a as "x y" };\n${runtime}`,
+      expected,
+    })),
     {
       name: "value re-exports stay values",
       dts: "export { Provider } from \"./other.mjs\";\nexport * from \"./other.mjs\";\n",
