@@ -118,6 +118,50 @@ try {
   assert.equal(unparented?.section, "idle", "an unparented child takes its own section");
 
   state.recordObservation({
+    ...scanRow("stale-child", "old local work", false),
+    lastMessageAt: "2026-07-01T10:00:00.000Z",
+    secondsSinceLastMessage: 1_382_400,
+    secondsSinceActivity: 1_382_400,
+  });
+  assert.equal(rowById("stale-child"), undefined, "a quiet child outside the window is hidden");
+  const resumedLocal = state.createAgentRun({
+    harness: AgentRunHarness.Codex,
+    task: "resume the old local work",
+    cwd: dir,
+    parentThreadId: "operator-thread",
+    depth: 1,
+    timeoutSeconds: 3_600,
+    childSessionId: "stale-child",
+  });
+  const revived = rowById("stale-child");
+  assert.ok(revived, "resuming a child whose thread is outside the window shows it at once");
+  assert.equal(revived.depth, 1, "the resumed child nests under its parent");
+  assert.equal(revived.topic, "resume the old local work", "the hidden thread does not hide the launch record");
+  state.claimNextPendingAgentRun(3);
+  state.finishAgentRun(resumedLocal.id, { status: AgentRunStatus.Completed, resultTail: "done", error: null });
+  assert.equal(rowById("stale-child"), undefined, "the resumed child leaves the view when its run ends");
+
+  const untitled = state.createAgentRun({
+    harness: AgentRunHarness.Codex,
+    task: "untitled child work",
+    cwd: dir,
+    parentThreadId: "operator-thread",
+    depth: 1,
+    timeoutSeconds: 3_600,
+  });
+  state.claimNextPendingAgentRun(3);
+  state.recordAgentRunActivity(untitled.id, { childSessionId: "untitled-child" });
+  state.recordObservation(scanRow("untitled-child", ""));
+  const untitledRows = state.listCurrentSessionState().filter((row) => row.id === "untitled-child");
+  assert.equal(untitledRows.length, 1, "a child whose indexed thread has no title yet still shows once");
+  assert.equal(untitledRows[0].depth, 1);
+  assert.equal(untitledRows[0].topic, "untitled child work");
+
+  state.markThreadsDone(["untitled-child"]);
+  assert.equal(rowById("untitled-child"), undefined, "the owner's Done hides a live child, as it does an origin run");
+  state.finishAgentRun(untitled.id, { status: AgentRunStatus.Completed, resultTail: "done", error: null });
+
+  state.recordObservation({
     ...scanRow("stale-origin-child", "old remote work", false),
     lastMessageAt: "2026-07-01T10:00:00.000Z",
     secondsSinceLastMessage: 1_382_400,
