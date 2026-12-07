@@ -44,6 +44,9 @@ export interface SessionMonitorLogRecord {
 
 const NO_CUTOFF = "1970-01-01";
 const TRANSCRIPT_FILE = /\.(?:jsonl|ndjson|json)$/;
+// Stats issued for ~15k store files at once held the event loop for up to 356 ms; batches of 256
+// held it for at most 71 ms.
+const SWEEP_STAT_BATCH = 256;
 
 async function scanTranscripts(since: string, limit: number, files: readonly string[] = []): Promise<ScanRow[]> {
   if (!isOnboarded()) return [];
@@ -197,18 +200,18 @@ export class SessionMonitor {
    * written within the active window, and each gets its own watch. */
   private async sweep(): Promise<void> {
     const cutoff = parseWindowMs(this.options.since ?? loadActiveWindow(), Date.now()) ?? 0;
-    const found = await Promise.all(this.storeRoots.map(async (root) => {
-      const files = await readdir(root, { recursive: true }).catch(() => []);
-      return Promise.all(files.filter((file) => TRANSCRIPT_FILE.test(file)).map(async (file) => {
-        const path = join(root, file);
-        const modified = await stat(path).then((stats) => stats.mtimeMs, () => -Infinity);
-        return [path, modified >= cutoff] as const;
-      }));
-    }));
-    if (!this.watching) return;
-    for (const [path, inWindow] of found.flat()) {
-      if (inWindow) this.recent.add(path);
-      else this.recent.delete(path);
+    const files = (await Promise.all(this.storeRoots.map(async (root) => {
+      const names = await readdir(root, { recursive: true }).catch(() => []);
+      return names.filter((file) => TRANSCRIPT_FILE.test(file)).map((file) => join(root, file));
+    }))).flat();
+    for (let start = 0; start < files.length; start += SWEEP_STAT_BATCH) {
+      const batch = files.slice(start, start + SWEEP_STAT_BATCH);
+      const modified = await Promise.all(batch.map((path) => stat(path).then((stats) => stats.mtimeMs, () => -Infinity)));
+      if (!this.watching) return;
+      batch.forEach((path, index) => {
+        if (modified[index] >= cutoff) this.recent.add(path);
+        else this.recent.delete(path);
+      });
     }
     this.watchTranscripts();
     if (this.pendingFiles.size) this.scheduleReconcile();
