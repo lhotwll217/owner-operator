@@ -20,12 +20,12 @@ const HARNESSES = {
   antigravity: { bin: "agy", source: "antigravity" },
 };
 
-/** The boundary text that must follow each role's `workspace/roles/<role>/prompt.md`
- * (`delegatedChildTaskEnvelope` in src/agent-runs/acp-launcher.ts). */
-const ROLES = {
-  worker: { boundary: () => "Complete the work directly; do not launch further agents." },
-  implementor: { boundary: (childId) => `oo runs delegate --from-session ${childId}` },
-};
+/** A role the checkout target configures by writing only its prompt.md, and a role it never
+ * configures. Run facts are filled per run (`rolePrompt` in src/agent-runs/roles.ts). */
+const CUSTOM_ROLE = "verify-custom";
+const CUSTOM_ROLE_PROMPT = "Verification role for session {{session_id}} at depth {{depth}} of {{max_depth}}.";
+const UNCONFIGURED_ROLE = "verify-unconfigured";
+const MAX_DEPTH = 5;
 
 /** What each turn asks of its child. `plain` runs on every installed harness; the others run on
  * --role-harness. The widget turn sleeps so the monitor admits the child while its run is live. */
@@ -34,6 +34,7 @@ const TURN_KINDS = {
   plain: { role: null, task: reply },
   worker: { role: "worker", task: reply },
   implementor: { role: "implementor", task: reply },
+  custom: { role: CUSTOM_ROLE, task: reply },
   widget: { role: null, task: (nonce) => `This is an Owner Operator verification turn. Run the shell command \`python3 -c "import time; time.sleep(45)"\` in the foreground and wait for it to exit, then reply with exactly ${nonce} and nothing else.` },
 };
 const FEATURES = ["doctor", "harness-turn", "session-tracking", "widget", "search", "roles", "run-origin", "run-finished", "daemon-e2e"];
@@ -47,7 +48,6 @@ const KNOWN_GAPS = [
     unexercised: "Not observable live: only a summary shows the cut, and delegated children get none (child-summary)." },
   { id: "agentsview-opencode", check: "search", harness: "opencode", evidence: /backend=agentsview /, text: "agentsview v0.48.0 cannot find OpenCode 2.4 replies." },
   { id: "daemon-e2e", check: "daemon-e2e", evidence: /daemon did not become ready/, text: "Daemon e2e tests fail on main with \"daemon did not become ready\"." },
-  { id: "role-file-silent", check: "role-file", text: "A missing role instructions file is skipped silently; the run gets no owner instructions." },
 ];
 
 const TERMINAL = new Set(["completed", "failed", "cancelled", "interrupted", "lost"]);
@@ -169,6 +169,8 @@ async function startCheckoutDaemon(repo, checkout) {
   if (existsSync(join(realHome, "workspace", "roles"))) {
     cpSync(join(realHome, "workspace", "roles"), join(ooHome, "workspace", "roles"), { recursive: true, dereference: true });
   }
+  mkdirSync(join(ooHome, "workspace", "roles", CUSTOM_ROLE), { recursive: true });
+  writeFileSync(join(ooHome, "workspace", "roles", CUSTOM_ROLE, "prompt.md"), CUSTOM_ROLE_PROMPT);
   env.OO_HOME = ooHome;
   env.OO_PORT = String(await freePort());
   const logFd = openSync(join(out, "daemon.log"), "a");
@@ -347,13 +349,35 @@ async function verifyTurn({ harness, kind, nonce, run, error, renderedWhileRunni
     const result = await oo(["search", "--session", childId, "--query", nonce, "--role", "user", "--json", "--max-chars", String(Math.max(20_000, instructions.length * 2 + 5_000))], { allowFail: true });
     return result.code === 0 ? JSON.parse(result.stdout).matches?.find((match) => match.match?.role === "user")?.match.text : undefined;
   }, 60_000);
-  const boundary = ROLES[role].boundary(childId);
-  const collapse = (text) => text.replace(/\s+/g, " ");
-  const hasInstructions = Boolean(prompt && instructions) && collapse(prompt).includes(collapse(instructions));
-  const delivered = hasInstructions && prompt.includes(boundary);
+  const facts = { session_id: childId, depth: String(run.depth), max_depth: String(MAX_DEPTH) };
+  const rendered = instructions.replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (match, name) => facts[name] ?? match);
+  const collapse = (text) => text.replace(/\s+/g, " ").trim();
+  const delivered = Boolean(prompt && rendered) && collapse(prompt) === collapse(`${TURN_KINDS[kind].task(nonce)}\n\n${rendered}`);
   save(`prompt-${label}.txt`, prompt ?? "(no user message found)");
   record("roles", "delivered", label, delivered,
-    prompt ? `child's first user message has full instructions=${hasInstructions} boundary=${prompt.includes(boundary)} (${JSON.stringify(boundary)})` : "no user message with the nonce in the child transcript");
+    prompt ? `child's first user message is exactly the task then the prompt with facts filled=${delivered}; facts=${JSON.stringify(facts)}` : "no user message with the nonce in the child transcript");
+}
+
+/** `delegate --help` lists exactly the roles with a non-blank prompt.md, and a role with none is
+ * refused before any run row is written. */
+async function verifyUnconfiguredRole(harness) {
+  const rolesDir = join(env.OO_HOME ?? join(homedir(), ".owner-operator"), "workspace", "roles");
+  const configured = (existsSync(rolesDir) ? readdirSync(rolesDir) : [])
+    .filter((name) => /^[a-z0-9][a-z0-9_-]*$/.test(name) && existsSync(join(rolesDir, name, "prompt.md"))
+      && readFileSync(join(rolesDir, name, "prompt.md"), "utf8").trim())
+    .sort();
+  const help = (await oo(["runs", "delegate", "--help"], { allowFail: true })).stdout;
+  const listed = /--role <value>\s+(.*?); omitted/.exec(help)?.[1] ?? "";
+  record("roles", "help-lists-configured", harness, listed === configured.join(", "),
+    `help lists "${listed}"; configured: "${configured.join(", ")}"`);
+
+  const task = `${reply("OOV_UNCONFIGURED")} ${stamp}`;
+  const result = await oo(["runs", "delegate", "--harness", harness, "--no-wait", "--timeout", "60", "--cwd", tmpdir(),
+    "--role", UNCONFIGURED_ROLE, "--json", task], { allowFail: true });
+  const rows = (await ooJson(["runs", "list"])).filter((run) => run.task === task);
+  record("roles", "unconfigured-refused", harness,
+    result.code === 2 && /--role must be a configured role/.test(result.stderr) && rows.length === 0,
+    `exit=${result.code} rows=${rows.length} stderr=${JSON.stringify(result.stderr.trim().split("\n")[0].slice(0, 400))}`);
 }
 
 async function verifyWidget() {
@@ -555,16 +579,22 @@ async function main(checkout) {
     }
     const roleHarness = opts["role-harness"];
     const roleHarnessReady = installed.includes(roleHarness);
-    if (checkout.ooHome && roleHarnessReady) await verifyRunFinished(checkout.ooHome, roleHarness);
-    else record("run-finished", "caller-isolation", roleHarness, null, "requires a checkout daemon and the selected role harness");
+    if (checkout.ooHome && roleHarnessReady) {
+      await verifyRunFinished(checkout.ooHome, roleHarness).catch((error) =>
+        record("run-finished", "caller-isolation", roleHarness, false, `check crashed: ${String(error.message).slice(0, 600)}`));
+    } else record("run-finished", "caller-isolation", roleHarness, null, "requires a checkout daemon and the selected role harness");
     if (!roleHarnessReady) {
       const why = `role harness ${roleHarness} is ${wanted.includes(roleHarness) ? "not installed" : "outside --harness"}; pass --role-harness`;
-      for (const role of Object.keys(ROLES)) record("roles", "delivered", `${roleHarness}+${role}`, null, why);
+      for (const kind of ["worker", "implementor", "custom"]) record("roles", "delivered", `${roleHarness}+${kind}`, null, why);
       record("widget", "child-row", `${roleHarness}+widget`, null, why);
+    } else {
+      await verifyUnconfiguredRole(roleHarness);
     }
+    const roleKinds = ["worker", "implementor", ...(checkout.ooHome ? ["custom"] : []), "widget"];
+    if (!checkout.ooHome) record("roles", "delivered", `${roleHarness}+custom`, null, "checkout target only: the check writes a role into the workspace");
     const turns = [
       ...installed.map((harness) => ({ harness, kind: "plain" })),
-      ...(roleHarnessReady ? ["worker", "implementor", "widget"].map((kind) => ({ harness: roleHarness, kind })) : []),
+      ...(roleHarnessReady ? roleKinds.map((kind) => ({ harness: roleHarness, kind })) : []),
     ];
     log(`launching ${turns.length} turns: ${turns.map((t) => (t.kind === "plain" ? t.harness : `${t.harness}+${t.kind}`)).join(", ")}`);
     const launched = launchedTurns;

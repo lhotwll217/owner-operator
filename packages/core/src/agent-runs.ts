@@ -32,13 +32,13 @@ export function isAgentRunEffort(value: unknown): value is AgentRunEffort {
   return typeof value === "string" && AGENT_RUN_EFFORTS.includes(value as AgentRunEffort);
 }
 
-/** Opt-in role a caller fixes at launch. An implementor may fan out and a worker may not; a run
- * with no role is a plain run whose prompt is the task alone. */
-export const AGENT_RUN_ROLES = ["implementor", "worker"] as const;
-export type AgentRunRole = (typeof AGENT_RUN_ROLES)[number];
+/** Opt-in role a caller fixes at launch: the name of a folder under the workspace's roles/ whose
+ * prompt.md the daemon sends with the task. Code knows no role names; a run with no role is a
+ * plain run whose prompt is the task alone. The name is a single path segment. */
+export type AgentRunRole = string;
 
 export function isAgentRunRole(value: unknown): value is AgentRunRole {
-  return typeof value === "string" && AGENT_RUN_ROLES.includes(value as AgentRunRole);
+  return typeof value === "string" && /^[a-z0-9][a-z0-9_-]*$/.test(value);
 }
 
 /** Live harness identity evidence. An observed value always contains at least one supported fact;

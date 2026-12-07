@@ -2,7 +2,7 @@
 // mapping from launcher outcomes, cancel/timeout/stop semantics, restart interruption,
 // the lost sweeper, retry/resume relationships, and bounded wait.
 import assert from "node:assert";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -161,7 +161,16 @@ try {
   );
   assert.throws(() => executor.launch({ harness: AgentRunHarness.Codex, task: "x", cwd: dir, origin: "  " }), /origin/);
   assert.throws(() => executor.launch({ harness: AgentRunHarness.Codex, task: "x", cwd: dir, origin: 7 as never }), /origin/);
-  assert.throws(() => executor.launch({ harness: AgentRunHarness.Codex, task: "x", cwd: dir, role: "builder" as never }), /role/);
+  assert.throws(() => executor.launch({ harness: AgentRunHarness.Codex, task: "x", cwd: dir, role: "../worker" }), /invalid delegation role name/);
+  mkdirSync(join(dir, "workspace", "roles", "worker"), { recursive: true });
+  writeFileSync(join(dir, "workspace", "roles", "worker", "prompt.md"), "Work directly.\n");
+  mkdirSync(join(dir, "workspace", "roles", "builder"), { recursive: true });
+  writeFileSync(join(dir, "workspace", "roles", "builder", "prompt.md"), " \n");
+  const rowsBeforeUnconfiguredRole = state.listAgentRuns().length;
+  assert.throws(() => executor.launch({ harness: AgentRunHarness.Codex, task: "x", cwd: dir, role: "builder" }),
+    /role "builder" is not configured: .*builder\/prompt\.md is missing or blank\. Configured roles: worker\./,
+    "a role with a blank prompt is refused before any row is written, naming the configured roles");
+  assert.equal(state.listAgentRuns().length, rowsBeforeUnconfiguredRole, "a refused role writes no run row");
 
   // --- stop: active runs are interrupted, not lost -----------------------------------------
   const sixth = executor.launch({ harness: AgentRunHarness.ClaudeCode, task: "sixth", cwd: dir, origin: " grok-bot ", role: "worker" });

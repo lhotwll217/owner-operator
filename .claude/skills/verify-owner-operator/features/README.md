@@ -33,7 +33,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Session tracking](./session-tracking.md) covers the child session observed, finished, its reply readable, and its summary.
 - [Widget](./widget.md) covers the child row while running and after finish, plus stuck Working rows among the owner's own sessions.
 - [Search](./search.md) covers `oo search` discovery of each harness's reply.
-- [Roles](./roles.md) covers implementor and worker role prompts reaching the child's task message.
+- [Roles](./roles.md) covers configured role prompts reaching the child's task message and unconfigured roles being refused.
 - [Run origin](./run-origin.md) covers `--origin` accepted from the owner's allowed set and refused outside it.
 - [Run-finished wakes](./run-finished.md) covers explicit wake routing and runs without a destination.
 

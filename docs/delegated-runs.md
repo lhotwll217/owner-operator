@@ -226,33 +226,36 @@ resource retains the run projection. Pi completion delivery uses the shared comp
   `OO_AGENT=1 oo runs delegate --from-session <its child session id>` at the next depth; the executor
   rejects depth 6, whatever the run's role. Untracked harness-native and background agents remain
   outside the delegated-run ledger.
-- **Role is opt-in and fixed at launch** (`oo runs delegate --role implementor|worker`, stored as
-  `role` and copied by retry and resume; values in [`AgentRunRole`](../packages/core/src/agent-runs.ts)).
-  It decides only the child's task message:
+- **Role is opt-in and fixed at launch** (`oo runs delegate --role <name>`, stored as `role` and
+  copied by retry and resume). A role is configuration: it exists only while
+  `$OO_HOME/workspace/roles/<name>/prompt.md` holds text, so adding a role is adding that file.
+  The code knows no role names. `oo runs delegate --help` lists the configured roles, `--role`
+  accepts only those, and with none configured the flag is not offered
+  ([`runs.ts`](../src/cli/operations/runs.ts)). A role decides only the child's task message:
 
   | Role | Task message |
   |---|---|
   | none (plain run) | the task, verbatim, and nothing else |
-  | `worker` | the task, then the worker's role prompt, then "Complete the work directly; do not launch further agents." |
-  | `implementor` | the task, then the implementor's role prompt, then the delegation boundary: with a confirmed session id below depth 5, the `--from-session` command to delegate with; at depth 5 or without a confirmed id, an order to work directly |
+  | `<name>` | the task, then that role's prompt with its run facts filled; the code adds no other text |
 
-  A role adds no other constraint: the executor neither refuses a worker's delegation nor limits
-  its tools.
-- **Role prompts** are workspace settings at `$OO_HOME/workspace/roles/<role>/prompt.md`, such as
-  `roles/worker/prompt.md`. Each is read for each task message, including retry and resume, so
-  edits apply to the next turn; the stored task stays unchanged. A missing or whitespace-only file
-  adds nothing; any other read error fails the launch. Owner Operator neither seeds nor interprets
-  them. Every harness receives the same text, so a prompt names each prompt or skill the child
-  must read by absolute path. A symlink to pstack's `agents/poteto-agent.md` is not enough: with
-  no path from its parent, that prompt searches only `~/.cursor/plugins` for poteto-mode. Name the skill's real path, not a
-  `workspace/skills` symlink to it: a harness that resolves `..` without following the link loses
-  the skill's relative links to its siblings and docs. A worker prompt that works on every harness:
-
-  ```md
-  Before any other work, read pstack's worker prompt at <pstack checkout>/agents/poteto-agent.md
-  and follow it. The poteto-mode SKILL.md path it asks for is
-  <pstack checkout>/skills/poteto-mode/SKILL.md.
-  ```
+  A role adds no other constraint: the executor neither refuses a role's delegation nor limits
+  its tools, and rejects depth 6 for every run.
+- **A role run never goes out without its prompt.** Launch refuses a role whose `prompt.md` is
+  missing or blank, writes no row, and names the configured roles. Each task message, including
+  retry and resume, rereads the prompt, so edits apply to the next turn and the stored task stays
+  unchanged. A prompt deleted after launch, an unreadable one, or one naming a fact the run lacks
+  fails that turn before anything is sent ([`roles.ts`](../src/agent-runs/roles.ts)).
+- **Run facts** a prompt can name: `{{session_id}}` (the child's own session id, for
+  `--from-session`), `{{depth}}` (this run's delegation depth), and `{{max_depth}}` (5). Any other
+  `{{name}}` fails the turn.
+- **Starter roles.** The runtime ships no default prompt. Setup and `/onboarding` offer to copy
+  the starter `implementor` and `worker` prompts from
+  [`starter-roles/`](../src/agent-runs/starter-roles) into the workspace. The offer copies only
+  roles with no prompt yet and never replaces one. The starter implementor may delegate with
+  `--from-session {{session_id}}` below the maximum depth; the starter worker works directly.
+- **Writing a prompt.** Every harness receives the same text, so a prompt names each file the
+  child must read by absolute path. Name a skill's real path, not a symlink to it: a harness that
+  resolves `..` without following the link loses the skill's relative links to its siblings.
 - **Model** is pinnable per run (`oo runs delegate --model`), threaded to the child through ACP
   session options, and a caller pin always wins. When omitted, the launch resolves the
   owner-approved per-harness baseline from [launch configuration](../src/agent-runs/launch-config.ts)

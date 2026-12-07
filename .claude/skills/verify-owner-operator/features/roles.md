@@ -1,30 +1,33 @@
 # Roles
 
-`oo runs delegate --role implementor|worker` appends the owner's `$OO_HOME/workspace/roles/<role>/prompt.md`, then a delegation boundary, to the child's task message. A plain run gets the task alone.
+`oo runs delegate --role <name>` sends the child the task, then `$OO_HOME/workspace/roles/<name>/prompt.md` with its run facts (`{{session_id}}`, `{{depth}}`, `{{max_depth}}`) filled. The code adds no other text. `--help` lists only configured roles, and `--role` refuses any other name before a run is created. A plain run gets the task alone.
 
 ## Sub-features
 
 - `role-file` confirms the role's prompt file exists and is non-empty in the target's `$OO_HOME`.
-- `delivered` shows the child's first user message holding the whole non-empty prompt file (whitespace collapsed) and the role boundary. For a worker that is "Complete the work directly; do not launch further agents." For an implementor it is `oo runs delegate --from-session <its own child session id>`.
+- `delivered` shows the child's first user message is exactly the task, then the prompt file with its facts filled (whitespace collapsed). It runs for the owner's `worker` and `implementor` roles. On a checkout target it also runs for `verify-custom`, a role the script configures by writing only its `prompt.md`.
+- `help-lists-configured` shows `oo runs delegate --help` lists exactly the roles whose `prompt.md` is non-blank.
+- `unconfigured-refused` shows `--role verify-unconfigured`, which has no prompt, exits 2 with "--role must be a configured role" and writes no run row.
 
 ## How to get to it (user POV)
 
-- `oo runs delegate --role worker "<task>"` or `--role implementor`.
+- `oo runs delegate --role <name> "<task>"`.
 - The Operator choosing a role when it delegates.
+- Setup and `/onboarding` offer to install the starter `implementor` and `worker` prompts.
 
 ## Driving it with verify-oo
 
 Preconditions:
 
-- Both prompt files exist under the owner's `$OO_HOME/workspace/roles/`. A checkout target copies that directory.
+- The owner's prompt files exist under `$OO_HOME/workspace/roles/`. A checkout target copies that directory and adds `verify-custom`.
 
-- **Launch.** Run `oo runs delegate --harness claude-code --role worker --no-wait --json --cwd $TMPDIR "<reply-with-nonce task>"`, then the same with `--role implementor`.
-- **Delivered.** After the run, run `oo search --session <child> --query <nonce> --role user --json --max-chars 20000`. The user message contains the whole prompt file and the boundary text. The script saves it as `prompt-<harness>+<role>.txt`.
+- **Launch.** Run `oo runs delegate --harness claude-code --role worker --no-wait --json --cwd $TMPDIR "<reply-with-nonce task>"`, then the same with `--role implementor` and, on a checkout target, `--role verify-custom`.
+- **Delivered.** After the run, run `oo search --session <child> --query <nonce> --role user --json --max-chars 20000`. The user message is the task, then the prompt with facts filled. The script saves it as `prompt-<harness>+<kind>.txt`.
+- **Refused.** `oo runs delegate --role verify-unconfigured ...` exits 2 before any run is created; `--help` lists only the configured roles.
 
 ## Gotchas
 
-- When the role harness is not installed or is outside `--harness`, both role checks report `skip`. Pass `--role-harness` to run them elsewhere.
-
-- Known gap `role-file-silent`: a missing or whitespace-only role file adds nothing, and nothing warns. The owner's worker file was once missing unnoticed. `role-file` is the check that catches it.
+- When the role harness is not installed or is outside `--harness`, the role checks report `skip`. Pass `--role-harness` to run them elsewhere.
 - The files are reread for every task message, so an edit applies to the next run.
-- An implementor boundary that says "No child session identity was confirmed" means the launcher lost the child id, and the child cannot delegate.
+- A prompt that names `{{session_id}}` fails the turn when the launcher confirmed no child session id.
+- The launcher adds no delegation text. An implementor prompt without `{{session_id}}` gives its child no `--from-session` command.
