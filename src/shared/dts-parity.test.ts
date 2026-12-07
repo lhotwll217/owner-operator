@@ -39,6 +39,15 @@ try {
     base: { dts: "export declare class Provider {}\n", mjs: "export class Provider {}\n" },
     middle: { dts: "export type * from \"./base.mjs\";\n", mjs: "export {};\n" },
   };
+  // Legal export names that are not plain bindings: a reserved word, a Unicode identifier, and a
+  // string name, each also carried over a type-only star and then a named re-export.
+  const stringOverStar: Siblings = {
+    base: {
+      dts: "declare class Provider {}\nexport { Provider as \"foo-bar\", Provider as Příliš, Provider as delete };\n",
+      mjs: "class Provider {}\nexport { Provider as \"foo-bar\", Provider as Příliš, Provider as delete };\n",
+    },
+    middle: { dts: "export type * from \"./base.mjs\";\n", mjs: "export {};\n" },
+  };
   const cases: Array<{ name: string; dts: string; mjs: string; expected: ExportDrift; siblings?: Siblings }> = [
     {
       name: "matching default class",
@@ -94,6 +103,37 @@ try {
       { name: `type-only, empty runtime: ${dts}`, dts, mjs: "export {};\n", expected: { missing: [], extra: [] }, siblings },
       { name: `type-only, runtime exports it: ${dts}`, dts, mjs: "export class Provider {}\n", expected: { missing: ["Provider"], extra: [] }, siblings },
     ]),
+    ...["delete", "Příliš", "\"foo-bar\""].flatMap((exported) => {
+      const runtimeName = exported.replaceAll("\"", "");
+      return [
+        {
+          name: `value export named ${exported}, matching runtime`,
+          dts: `declare const value: number;\nexport { value as ${exported} };\n`,
+          mjs: `const value = 1;\nexport { value as ${exported} };\n`,
+          expected: { missing: [], extra: [] },
+        },
+        {
+          name: `value export named ${exported}, stale runtime`,
+          dts: `declare const value: number;\nexport { value as ${exported} };\n`,
+          mjs: "export {};\n",
+          expected: { missing: [], extra: [runtimeName] },
+        },
+        {
+          name: `${exported} over a type-only star, empty runtime`,
+          dts: `export { ${exported} } from "./middle.mjs";\n`,
+          mjs: "export {};\n",
+          expected: { missing: [], extra: [] },
+          siblings: stringOverStar,
+        },
+        {
+          name: `${exported} over a type-only star, runtime exports it`,
+          dts: `export { ${exported} } from "./middle.mjs";\n`,
+          mjs: `class Provider {}\nexport { Provider as ${exported} };\n`,
+          expected: { missing: [runtimeName], extra: [] },
+          siblings: stringOverStar,
+        },
+      ];
+    }),
     {
       name: "value re-exports stay values",
       dts: "export { Provider } from \"./other.mjs\";\nexport * from \"./other.mjs\";\n",

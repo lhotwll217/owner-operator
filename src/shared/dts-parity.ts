@@ -19,10 +19,10 @@ export function findDeclarationFiles(root: string): string[] {
   return out.sort();
 }
 
-// TS1361/TS1362: "'X' cannot be used as a value because it was imported using 'import type' /
-// exported using 'export type'". The checker raises them for every type-only hop it crosses,
-// including `export type *` boundaries, which the public symbol API does not expose.
-const typeOnlyValueUse = new Set([1361, 1362]);
+// TS1485: "'X' resolves to a type-only declaration and must be imported using a type-only import
+// when 'verbatimModuleSyntax' is enabled". The checker raises it for every type-only hop it
+// crosses, including `export type *` boundaries, which the public symbol API does not expose.
+const typeOnlyImport = 1485;
 
 /** The value names a module declares, as the checker resolves them (aliases followed). */
 export function declaredValueExports(dtsPaths: readonly string[]): Map<string, Set<string>> {
@@ -54,23 +54,20 @@ export function declaredValueExports(dtsPaths: readonly string[]): Map<string, S
   }
 
   // A value-bearing name exported through any type-only hop is still forbidden as a value, so
-  // the runtime module must not export it. Ask the checker directly: a probe module uses each
-  // candidate as a value, and the type-only diagnostics name the ones TypeScript rejects.
-  // Identifier names are imported unrenamed: TypeScript 5.9 crashes checking a renamed import of
-  // a name that crossed `export type *` and then a named re-export. `default` and string names
-  // never travel through `export *`, so renaming them cannot reach that path.
+  // the runtime module must not export it. Ask the checker directly: a probe module imports each
+  // candidate under verbatimModuleSyntax, and the type-only diagnostic names the ones TypeScript
+  // rejects. Every legal export name imports by its string form under a generated local. The
+  // probe never uses a local as a value: TypeScript 5.9 crashes checking a value use of a renamed
+  // import whose name crossed `export type *` and then a named re-export.
+  const probeOptions: ts.CompilerOptions = { ...options, verbatimModuleSyntax: true };
   const probes = new Map<string, { dtsPath: string; text: string; names: string[] }>();
   for (const [index, dtsPath] of dtsPaths.entries()) {
     const names = candidates.get(dtsPath)!;
     const specifier = JSON.stringify(`./${basename(dtsPath).replace(/\.d\.mts$/, ".mjs")}`);
-    const text = names.map((name, i) => {
-      const local = /^[A-Za-z_$][\w$]*$/.test(name) && name !== "default" ? name : `__dts_parity_${i}`;
-      const imported = local === name ? name : `${JSON.stringify(name)} as ${local}`;
-      return `import { ${imported} } from ${specifier}; ${local};\n`;
-    }).join("");
+    const text = names.map((name, i) => `import { ${JSON.stringify(name)} as __dts_parity_${i} } from ${specifier};\n`).join("");
     probes.set(join(dirname(dtsPath), `__dts_parity_probe_${index}__.mts`), { dtsPath, text, names });
   }
-  const host = ts.createCompilerHost(options);
+  const host = ts.createCompilerHost(probeOptions);
   const { getSourceFile, fileExists, readFile } = host;
   host.getSourceFile = (fileName, languageVersion, ...rest) => {
     const probe = probes.get(fileName);
@@ -78,7 +75,7 @@ export function declaredValueExports(dtsPaths: readonly string[]): Map<string, S
   };
   host.fileExists = (fileName) => probes.has(fileName) || fileExists.call(host, fileName);
   host.readFile = (fileName) => probes.get(fileName)?.text ?? readFile.call(host, fileName);
-  const probeProgram = ts.createProgram({ rootNames: [...probes.keys()], options, host });
+  const probeProgram = ts.createProgram({ rootNames: [...probes.keys()], options: probeOptions, host });
 
   const result = new Map<string, Set<string>>();
   for (const [probePath, { dtsPath, names }] of probes) {
@@ -87,7 +84,7 @@ export function declaredValueExports(dtsPaths: readonly string[]): Map<string, S
       throw new Error(`cannot probe the exports of ${dtsPath} as values: ${names.join(", ")}`);
     }
     const typeOnly = new Set(probeProgram.getSemanticDiagnostics(probeSource)
-      .filter((diagnostic) => typeOnlyValueUse.has(diagnostic.code) && diagnostic.start !== undefined)
+      .filter((diagnostic) => diagnostic.code === typeOnlyImport && diagnostic.start !== undefined)
       .map((diagnostic) => probeSource.getLineAndCharacterOfPosition(diagnostic.start!).line));
     result.set(dtsPath, new Set(names.filter((_, line) => !typeOnly.has(line))));
   }
