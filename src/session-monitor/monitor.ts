@@ -1,10 +1,11 @@
-import { watch as fsWatch, type FSWatcher } from "node:fs";
+import { statSync, watch as fsWatch, type FSWatcher } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import {
   loadActiveWindow,
   loadMonitoredTranscriptStores,
   isOnboarded,
   openCodeDatabasePath,
+  parseWindowMs,
   type ScanRow,
   type SessionStateRow,
   type ThreadEnrichment,
@@ -76,11 +77,14 @@ async function scanTranscripts(since: string, limit: number, files: readonly str
 export class SessionMonitor {
   private timer: NodeJS.Timeout | null = null;
   private debounce: NodeJS.Timeout | null = null;
-  private watchers: FSWatcher[] = [];
+  private watchers = new Map<string, FSWatcher>();
   private transcriptWatchers = new Map<string, FSWatcher>();
+  /** Transcripts the store watch reported that are not yet a visible session's. */
+  private discovered = new Set<string>();
   private watching = false;
   private watchRoots: readonly string[] | undefined;
   private polling = false;
+  private fullScanPending = false;
   private pendingFiles = new Set<string>();
   private enriching = false;
   private enrichAgain = false;
@@ -98,15 +102,17 @@ export class SessionMonitor {
   /** A full scan of every monitored store, or with `files` only the transcripts that changed. */
   async poll(files: readonly string[] = []): Promise<SessionStateRow[]> {
     if (this.polling) {
+      if (!files.length) this.fullScanPending = true;
       for (const file of files) this.pendingFiles.add(file);
       return this.current;
     }
     this.polling = true;
     try {
-      this.armWatchers();
+      // A newly watched store may already hold sessions no watch reported.
+      const scope = this.armWatchers() ? [] : files;
       const scan = this.options.scan ?? scanTranscripts;
-      const rows = await scan(this.options.since ?? loadActiveWindow(), this.options.limit ?? 0, files);
-      if (!files.length) {
+      const rows = await scan(this.options.since ?? loadActiveWindow(), this.options.limit ?? 0, scope);
+      if (!scope.length) {
         const missedByWindow = this.state.transcriptPathsToRevisitExcept(new Set(rows.flatMap((row) => row.transcriptPath ?? [])));
         if (missedByWindow.length) rows.push(...await scan(NO_CUTOFF, 0, missedByWindow));
       }
@@ -122,18 +128,21 @@ export class SessionMonitor {
       return this.current;
     } finally {
       this.polling = false;
-      if (this.pendingFiles.size) this.scheduleReconcile();
+      if (this.fullScanPending) {
+        this.fullScanPending = false;
+        this.pollInBackground();
+      } else if (this.pendingFiles.size) this.scheduleReconcile();
     }
   }
 
-  /** A full scan now, then a tick that either rescans everything (no watcher armed) or only
-   * reassesses working sessions on their cadence (the watcher already delivers every change). */
+  /** A full scan now, then a tick that rescans everything when no watch is armed or a store root
+   * has appeared since, and otherwise only reassesses working sessions on their cadence. */
   start(): void {
     if (this.timer) return;
     this.pollInBackground();
     this.timer = setInterval(() => {
-      if (this.watchers.length) this.scheduleEnrichment();
-      else this.pollInBackground();
+      if (this.armWatchers() || !this.watchers.size) this.pollInBackground();
+      else this.scheduleEnrichment();
     }, this.options.intervalMs ?? 15_000);
     this.timer.unref?.();
   }
@@ -144,13 +153,18 @@ export class SessionMonitor {
     this.armWatchers();
   }
 
-  private armWatchers(): void {
-    if (!this.watching || this.watchers.length > 0) return;
+  /** Watches each store root not watched yet, so a root created after start is watched from the
+   * next attempt on. True when one was newly armed. */
+  private armWatchers(): boolean {
+    if (!this.watching) return false;
+    const armed = this.watchers.size;
     const stores = this.watchRoots ? [] : isOnboarded() ? loadMonitoredTranscriptStores() : [];
     const watchedRoots = this.watchRoots ?? stores.map((store) => store.root);
     for (const root of new Set(watchedRoots)) {
       this.arm(root, { recursive: true }, (file) => {
-        if (/\.(?:jsonl|ndjson|json)$/.test(file)) this.scheduleReconcile(join(root, file));
+        if (!/\.(?:jsonl|ndjson|json)$/.test(file)) return;
+        this.discovered.add(join(root, file));
+        this.scheduleReconcile(join(root, file));
       });
     }
     // OpenCode writes each turn to its database or WAL; the scan then re-reads its sessions. The
@@ -162,27 +176,35 @@ export class SessionMonitor {
         if (written.has(file)) this.scheduleReconcile(database);
       });
     }
+    return this.watchers.size > armed;
   }
 
   private arm(path: string, options: { recursive?: boolean }, onFile: (file: string) => void): void {
+    if (this.watchers.has(path)) return;
     try {
       const watcher = fsWatch(path, options, (_event, file) => {
         if (typeof file === "string") onFile(file);
       });
       watcher.on("error", () => undefined);
       watcher.unref?.();
-      this.watchers.push(watcher);
+      this.watchers.set(path, watcher);
     } catch {
-      // The interval is the fallback for missing roots or unsupported recursive watch.
+      // A missing root is retried on the next tick.
     }
   }
 
   /** The store watch (FSEvents on macOS) reports a write through a held-open descriptor only when
    * the file closes, and Codex App holds each rollout open for the life of the app session. A watch
-   * on the file itself (kqueue) reports every write, so each visible session's transcript gets one. */
+   * on the file itself (kqueue) reports every write, so each visible session's transcript gets one,
+   * and so does each new transcript the store reported before it held enough to name a session. */
   private watchTranscripts(): void {
     if (!this.watching) return;
-    const paths = new Set(this.state.visibleTranscriptPaths());
+    const visible = new Set(this.state.visibleTranscriptPaths());
+    const cutoff = parseWindowMs(this.options.since ?? loadActiveWindow(), Date.now()) ?? 0;
+    for (const path of this.discovered) {
+      if (visible.has(path) || modifiedAt(path) < cutoff) this.discovered.delete(path);
+    }
+    const paths = new Set([...visible, ...this.discovered]);
     for (const [path, watcher] of this.transcriptWatchers) {
       if (!paths.has(path)) this.unwatchTranscript(path, watcher);
     }
@@ -237,10 +259,12 @@ export class SessionMonitor {
     this.timer = null;
     this.debounce = null;
     this.pendingFiles.clear();
+    this.fullScanPending = false;
     this.watching = false;
     this.watchRoots = undefined;
-    for (const watcher of this.watchers) watcher.close();
-    this.watchers = [];
+    for (const watcher of this.watchers.values()) watcher.close();
+    this.watchers.clear();
+    this.discovered.clear();
     for (const watcher of this.transcriptWatchers.values()) watcher.close();
     this.transcriptWatchers.clear();
   }
@@ -301,6 +325,10 @@ export class SessionMonitor {
       });
     }
   }
+}
+
+function modifiedAt(path: string): number {
+  try { return statSync(path).mtimeMs; } catch { return -Infinity; }
 }
 
 export { scanTranscripts };
