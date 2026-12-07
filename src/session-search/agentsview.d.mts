@@ -15,10 +15,12 @@ export interface TranscriptMessage {
 /** The fields of an agentsview content-search hit that Owner Operator reads. */
 export interface AgentsviewHit {
   session_id: string;
+  agent: string;
   ordinal: number;
   timestamp: string;
   location?: string;
   snippet?: string;
+  score?: number;
 }
 
 /** A message from agentsview's session messages API. */
@@ -39,8 +41,8 @@ export declare function searchAgentsview(
     limit: number;
     agent: string;
     includeTools?: boolean;
-    activeSince?: string;
-    activeUntil?: string;
+    activeSince?: string | null;
+    activeUntil?: string | null;
     cursor?: number;
   },
 ): Promise<{ matches: AgentsviewHit[]; nextCursor: number }>;
