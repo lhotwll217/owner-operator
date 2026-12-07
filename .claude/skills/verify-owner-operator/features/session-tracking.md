@@ -9,6 +9,7 @@ Owner Operator observes the child's transcript as a session thread, sees the tur
 - `finished` leaves the latest `thread_details` state off `working` once the run ends.
 - `reply` has the transcript reader return the assistant message containing the nonce.
 - `summary` gives the thread a `written_by='model'` status summary.
+- `busy-summary` keeps a continuously active session's status line updating while it works (#286).
 
 ## How to get to it (user POV)
 
@@ -27,6 +28,7 @@ Preconditions:
 - **Finished.** Run `oo db query "select version, written_by, state from thread_details where thread_id = '<child>' order by version desc limit 1" --json`. `state` is `idle` or `needs-you` within 120 seconds. `working` after the run ended means the reader missed the reply.
 - **Reply.** Run `oo search --session <child> --query <nonce> --role assistant --json`. A match whose role is `assistant`.
 - **Summary.** Run `oo db query "select status_summary from thread_details where thread_id = '<child>' and written_by = 'model' and status_summary is not null order by version desc limit 1" --json`. One non-null row within 60 seconds.
+- **Busy summary.** The `busy` turn runs 30 short tool calls back to back, so its child keeps writing while summaries run. While the child is `working`, each poll records its `threads.last_message_at` and `enriched_through_message_at` in `busy-watermarks-<label>.json`. Both take at least two distinct values: the child kept writing, and accepted assessments kept advancing. Fewer than two last messages means the child never kept writing, so the check reports `skip`. Status line wording is evidence only, because enrichment keeps the previous line when the task's state has not changed. A pass proves the line keeps updating, not that any one assessment was overtaken; `src/session-monitor/busy-session-summary.integration.test.ts` forces that race.
 
 ## Gotchas
 

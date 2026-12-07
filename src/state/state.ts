@@ -202,7 +202,7 @@ export class State {
         threadId,
         state: current.state,
         lastMessageAt: current.lastMessageAt,
-        needsEnrichment: false,
+        needsEnrichment: current.lastMessageAt !== throughMessageAt,
       });
     }
     return true;

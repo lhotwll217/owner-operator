@@ -37,6 +37,7 @@ const TURN_KINDS = {
   implementor: { role: "implementor", task: reply },
   custom: { role: CUSTOM_ROLE, task: reply },
   widget: { role: null, task: (nonce) => `This is an Owner Operator verification turn. Run the shell command \`python3 -c "import time; time.sleep(45)"\` in the foreground and wait for it to exit, then reply with exactly ${nonce} and nothing else.` },
+  busy: { role: null, task: (nonce) => `This is an Owner Operator verification turn. Run the shell command \`sleep 2\` 30 times, each as its own separate tool call, one after another, without stopping in between. Then reply with exactly ${nonce} and nothing else.` },
 };
 const FEATURES = ["doctor", "harness-turn", "session-tracking", "widget", "search", "roles", "run-origin", "run-finished", "daemon-e2e"];
 
@@ -253,13 +254,19 @@ async function followRuns(launched) {
     timeline.push({
       at: new Date().toISOString(),
       runs: launched.filter((item) => item.run).map(({ run }) => ({ id: run.id, status: run.status, childSessionId: run.childSessionId })),
-      childRows: rows.filter((row) => ids.has(row.id)).map(({ id, source, topic, section, depth, parentThreadId, state, awaitingTranscript }) => ({ id, source, topic, section, depth, parentThreadId, state, awaitingTranscript })),
+      childRows: rows.filter((row) => ids.has(row.id)).map(({ id, source, topic, section, depth, parentThreadId, state, awaitingTranscript, statusSummary }) => ({ id, source, topic, section, depth, parentThreadId, state, awaitingTranscript, statusSummary })),
       visibleParents: rows.filter((row) => parents.has(row.id)).map((row) => row.id),
     });
     const widgetTurn = launched.find((item) => item.kind === "widget" && item.run && !TERMINAL.has(item.run.status));
     if (widgetTurn && !widgetTurn.renderedWhileRunning && rows.some((row) => row.id === widgetTurn.run.childSessionId)) {
       widgetTurn.renderedWhileRunning = (await renderWidget()).stdout;
       save("widget-while-running.txt", widgetTurn.renderedWhileRunning);
+    }
+    const busyTurn = launched.find((item) => item.kind === "busy" && item.run?.childSessionId && !TERMINAL.has(item.run.status));
+    if (busyTurn) {
+      const [thread] = await sql(`select last_message_at, enriched_through_message_at from threads where id = ${quote(busyTurn.run.childSessionId)}`);
+      const row = rows.find((item) => item.id === busyTurn.run.childSessionId);
+      if (thread && row?.state === "working") (busyTurn.watermarks ??= []).push({ at: timeline.at(-1).at, lastMessageAt: thread.last_message_at, enrichedThrough: thread.enriched_through_message_at, statusSummary: row.statusSummary });
     }
     await sleep(3000);
   }
@@ -280,7 +287,7 @@ async function threadEvidence(childId) {
   return { thread, detail, summary };
 }
 
-async function verifyTurn({ harness, kind, nonce, run, error, renderedWhileRunning }, timeline) {
+async function verifyTurn({ harness, kind, nonce, run, error, renderedWhileRunning, watermarks = [] }, timeline) {
   const label = kind === "plain" ? harness : `${harness}+${kind}`;
   const { role } = TURN_KINDS[kind];
   if (error) return record("harness-turn", "launch", label, false, `delegate refused: ${error}`);
@@ -353,6 +360,19 @@ async function verifyTurn({ harness, kind, nonce, run, error, renderedWhileRunni
   const summary = (await waitFor(async () => (await threadEvidence(childId)).summary, 60_000))?.status_summary;
   record("session-tracking", "summary", label, Boolean(summary),
     summary ? `status summary: ${JSON.stringify(summary.slice(0, 200))}` : "no model status summary 60s after the turn settled");
+
+  if (kind === "busy") {
+    // A session that keeps writing must keep getting assessed while it works (#286). The watermark is
+    // the message an accepted assessment read through; the wording may repeat, since enrichment keeps
+    // the previous line when the task's state has not changed.
+    save(`busy-watermarks-${label}.json`, watermarks);
+    const distinct = (key) => new Set(watermarks.map((sample) => sample[key]).filter(Boolean)).size;
+    const messages = distinct("lastMessageAt");
+    const assessed = distinct("enrichedThrough");
+    const lines = [...new Set(watermarks.map((sample) => sample.statusSummary).filter(Boolean))];
+    record("session-tracking", "busy-summary", label, messages >= 2 ? assessed >= 2 : null,
+      `${messages >= 2 ? "" : "not exercised: the child did not keep writing while working; "}across ${watermarks.length} working poll(s): ${messages} distinct last messages, ${assessed} accepted assessment watermarks; status lines ${JSON.stringify(lines.map((line) => line.slice(0, 80)))} (busy-watermarks-${label}.json)`);
+  }
 
   if (kind === "plain") {
     const discovery = await waitFor(async () => {
@@ -613,10 +633,11 @@ async function main(checkout) {
       const why = `role harness ${roleHarness} is ${wanted.includes(roleHarness) ? "not installed" : "outside --harness"}; pass --role-harness`;
       for (const kind of ["worker", "implementor", "custom"]) record("roles", "delivered", `${roleHarness}+${kind}`, null, why);
       record("widget", "child-row", `${roleHarness}+widget`, null, why);
+      record("session-tracking", "busy-summary", `${roleHarness}+busy`, null, why);
     } else {
       await verifyUnconfiguredRole(roleHarness);
     }
-    const roleKinds = ["worker", "implementor", ...(checkout.ooHome ? ["custom"] : []), "widget"];
+    const roleKinds = ["worker", "implementor", ...(checkout.ooHome ? ["custom"] : []), "widget", "busy"];
     if (!checkout.ooHome) record("roles", "delivered", `${roleHarness}+custom`, null, "checkout target only: the check writes a role into the workspace");
     const turns = [
       ...installed.map((harness) => ({ harness, kind: "plain" })),
