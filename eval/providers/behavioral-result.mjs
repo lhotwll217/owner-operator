@@ -48,7 +48,7 @@ export function normalizeBehavioralTrialResult(payload) {
     }
   }
 
-  const metadata = {
+  const baseMetadata = {
     trialVersion: payload?.version ?? null,
     caseId: payload?.caseId ?? null,
     behaviorProfile: payload?.behaviorProfile ?? (payload?.completion ? "mark-done" : null),
@@ -75,9 +75,12 @@ export function normalizeBehavioralTrialResult(payload) {
     stateAfter: payload?.stateAfter ?? null,
     sandbox: payload?.sandbox ?? null,
   };
-  const harnessProblems = behavioralHarnessProblems(metadata);
-  metadata.harnessValid = harnessProblems.length === 0;
-  metadata.harnessProblems = harnessProblems;
+  const harnessProblems = behavioralHarnessProblems(baseMetadata);
+  const metadata = {
+    ...baseMetadata,
+    harnessValid: harnessProblems.length === 0,
+    harnessProblems,
+  };
   return {
     output: String(payload?.assistantText ?? "").trim(),
     metadata,

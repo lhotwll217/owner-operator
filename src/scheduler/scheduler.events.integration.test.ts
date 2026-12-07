@@ -16,7 +16,10 @@ import { State } from "../state/state";
 import { Scheduler } from "./scheduler";
 
 const dir = mkdtempSync(join(tmpdir(), "oo-scheduler-events-"));
-const state = new State(join(dir, "state.db"));
+// Snooze expiry is this clock, not the wall clock: a 100ms snooze expired before the
+// "still held" assertion when the runner's event loop stalled (CI on ddac36f).
+let nowMs = Date.parse("2026-07-09T12:00:00.000Z");
+const state = new State(join(dir, "state.db"), { now: () => new Date(nowMs).toISOString() });
 const contexts: unknown[] = [];
 const scheduler = new Scheduler(state, {
   tickMs: 60_000,
@@ -135,11 +138,11 @@ try {
   });
 
   state.recordObservation(row("timed-snooze", "2026-07-09T10:07:00.000Z"));
-  assert.equal(state.snoozeThread("timed-snooze", { kind: "until", until: new Date(Date.now() + 100).toISOString() }), "applied");
+  assert.equal(state.snoozeThread("timed-snooze", { kind: "until", until: new Date(nowMs + 60_000).toISOString() }), "applied");
   assert.ok(state.appendEnrichment("timed-snooze", owed("Choose the retention period."), "2026-07-09T10:07:00.000Z"));
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(contexts.length, 5, "a held timed snooze never triggers a schedule");
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  nowMs += 60_000;
   await scheduler.tick();
   await waitFor(() => contexts.length === 6, 1_000, "a timed snooze that ends without a new message triggers on the next tick");
   assert.deepEqual(contexts[5], { threadIds: ["timed-snooze"], observedThrough: "2026-07-09T10:07:00.000Z" });

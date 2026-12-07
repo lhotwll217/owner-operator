@@ -1,5 +1,4 @@
-// Hand-written declarations for opencode-sessions.mjs (plain ESM so the scan and search wrappers
-// import it without a build step). Keep in lockstep with opencode-sessions.mjs.
+// Declarations for opencode-sessions.mjs (plain ESM so the scan and search wrappers import it without a build step).
 
 export interface OpenCodeDatabase {
   readonly v1: boolean;

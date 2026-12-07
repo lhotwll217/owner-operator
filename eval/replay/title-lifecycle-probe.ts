@@ -22,8 +22,8 @@ import { closeSandboxUser, materializeSandboxUser } from "../sandbox-user.ts";
 import { evalSandboxPath } from "../sandbox.mjs";
 import { buildReplayHome } from "./build-replay-home.mjs";
 import { startDaemon } from "../../src/daemon/runtime.ts";
-import { sampleEnrichment } from "../../src/session-monitor/scan.ts";
-import { enrichThread } from "../../src/agent/enrichment.ts";
+import { createCandidateAssessment } from "../../src/daemon/assess-candidate.ts";
+import { createTitlePass } from "./title-pass.ts";
 
 const ISO = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/;
 const TIMESTAMP_FIELD = new RegExp(`("timestamp"\\s*:\\s*")(${ISO.source})(")`, "g");
@@ -147,6 +147,12 @@ try {
       .map((row) => [basename(row.path), row.id] as const),
   );
   sandboxDb.close();
+  // Each pass runs the daemon's own assessment (Need You plus title and summary) and counts only
+  // once the owner sees its title: a rejected write, or an accepted one whose title call failed,
+  // fails the trial instead of comparing titles nobody saw.
+  const assessAndApply = createTitlePass(daemon.state, createCandidateAssessment(daemon.state, (record) => {
+    process.stderr.write(`${JSON.stringify({ component: "title-probe", ...record })}\n`);
+  }));
   for (const { path, lines } of sandboxTranscripts) {
     const id = idOf.get(basename(path));
     const row = id ? daemon.state.listCurrentSessionState().find((item) => item.id === id) : undefined;
@@ -163,13 +169,10 @@ try {
       if (!early) throw new Error("the truncated thread left the visible set");
       probe.earlyPromptShown = early.topic;
       const earlyStart = Date.now();
-      const earlySample = await sampleEnrichment(early);
-      probe.earlySampleMs = Date.now() - earlyStart;
-      const earlyDetails = await enrichThread(earlySample, { currentTitle: early.generatedTopic });
+      const earlyDetails = await assessAndApply(early, "early");
       probe.earlyTitleMs = Date.now() - earlyStart;
       probe.earlyTitle = earlyDetails.topic;
       probe.earlySummary = earlyDetails.statusSummary;
-      daemon.state.appendEnrichment(row.id, earlyDetails, early.lastMessageAt!, early.children);
 
       // ---- late: the same work, the whole conversation ---------------------------------
       writeFileSync(path, `${shiftTo(readFileSync(whole, "utf8").split("\n").filter(Boolean), Date.now()).join("\n")}\n`);
@@ -181,15 +184,11 @@ try {
       probe.titleShownWhilePending = late.topic;
       probe.recapShownWhilePending = late.statusSummary;
       const lateStart = Date.now();
-      const lateSample = await sampleEnrichment(late);
-      probe.lateSampleMs = Date.now() - lateStart;
-      const lateDetails = await enrichThread(lateSample, { currentTitle: late.generatedTopic });
+      const lateDetails = await assessAndApply(late, "late");
       probe.lateTitleMs = Date.now() - lateStart;
       probe.lateTitle = lateDetails.topic;
       probe.lateSummary = lateDetails.statusSummary;
-      daemon.state.appendEnrichment(row.id, lateDetails, late.lastMessageAt!, late.children);
       probe.titleHeld = lateDetails.topic === earlyDetails.topic;
-      probe.finalTitle = daemon.state.listSessionState().find((item) => item.id === row.id)?.topic;
     } catch (error) {
       probe.error = error instanceof Error ? error.message : String(error);
       copyFileSync(whole, path);

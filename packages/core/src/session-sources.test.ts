@@ -90,7 +90,7 @@ try {
   assert.ok(!cfg.some((s) => s.source === "cursor"), "disable drops the default cursor root");
   assert.ok(has(cfg, "posthog-code", "/work/ph/sessions"), "add appends an extra root");
   assert.ok(has(cfg, "claude", join(homedir(), "alt/claude")), "~/ expands to $HOME");
-  assert.ok(!cfg.some((s) => s.source === "bogus"), "unknown source ignored — no parser for it");
+  assert.ok(!cfg.some((s) => (s.source as string) === "bogus"), "unknown source ignored — no parser for it");
   assert.ok(has(cfg, "claude", join(homedir(), ".claude", "projects")), "non-disabled defaults remain");
 
   const access = loadTranscriptAccess(ooHome);
