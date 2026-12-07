@@ -87,6 +87,7 @@ export class SessionMonitor {
   /** Transcripts in a watched store last written within the active window. */
   private recent = new Set<string>();
   private storeRoots: string[] = [];
+  private databases: string[] = [];
   private watching = false;
   private watchRoots: readonly string[] | undefined;
   private polling = false;
@@ -178,6 +179,7 @@ export class SessionMonitor {
         if (written.has(file)) this.scheduleReconcile(database);
       });
     }
+    this.databases = [...new Set(databases)].filter((database) => this.watchers.has(dirname(database)));
   }
 
   private arm(path: string, options: { recursive?: boolean }, onFile: (file: string) => void): void {
@@ -196,14 +198,15 @@ export class SessionMonitor {
 
   /** The store watch misses a write through a held-open descriptor (see `watchTranscripts`), so it
    * never reports a transcript written before it went live, one too short to name a session when
-   * it was created, or an old one a resumed session appends to. Each tick finds every transcript
-   * written within the active window, and each gets its own watch. */
+   * it was created, or an old one a resumed session appends to; nor does a database watch report an
+   * OpenCode database written before it went live. Each tick finds every transcript and database
+   * written within the active window, and each gets its own watch and a reread. */
   private async sweep(): Promise<void> {
     const cutoff = parseWindowMs(this.options.since ?? loadActiveWindow(), Date.now()) ?? 0;
-    const files = (await Promise.all(this.storeRoots.map(async (root) => {
+    const files = [...this.databases, ...(await Promise.all(this.storeRoots.map(async (root) => {
       const names = await readdir(root, { recursive: true }).catch(() => []);
       return names.filter((file) => TRANSCRIPT_FILE.test(file)).map((file) => join(root, file));
-    }))).flat();
+    }))).flat()];
     for (let start = 0; start < files.length; start += SWEEP_STAT_BATCH) {
       const batch = files.slice(start, start + SWEEP_STAT_BATCH);
       const modified = await Promise.all(batch.map((path) => stat(path).then((stats) => stats.mtimeMs, () => -Infinity)));
@@ -285,6 +288,7 @@ export class SessionMonitor {
     this.watchers.clear();
     this.recent.clear();
     this.storeRoots = [];
+    this.databases = [];
     for (const watcher of this.transcriptWatchers.values()) watcher.close();
     this.transcriptWatchers.clear();
   }
