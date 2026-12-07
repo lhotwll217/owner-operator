@@ -1,101 +1,70 @@
-// Unit: package-lock.json satisfies every peer edge the way npm 10 checks it, so `npm ci` on
-// Node 22 / npm 10 never fails after a local npm 11 install prunes a nested optional peer
-// (mongoose/node_modules/gcp-metadata, seven times in this repo's history). The fixtures pin
-// both directions: the guard fails what npm 10 rejects and passes what npm 10 accepts.
+// Unit: package-lock.json passes the check `npm ci` runs on Node 22 / npm 10, so CI never fails
+// after a local npm 11 install prunes a nested optional peer
+// (mongoose/node_modules/gcp-metadata, seven times in this repo's history). The check is npm's
+// own: npm 10's Arborist loads the lock, builds the ideal tree, and every package the ideal tree
+// needs must already be in the lock at the same version. A sound lock resolves offline; a broken
+// one makes Arborist fetch the missing manifest from the registry, as `npm ci` does.
 import assert from "node:assert";
-import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { repoRoot } from "../src/shared/repo-root";
-import { findUnsatisfiedPeerConflicts, type Lockfile, type Overrides } from "./lockfile-peers";
 
-const check = (packages: Lockfile["packages"], overrides?: Overrides) =>
-  findUnsatisfiedPeerConflicts({ packages: { "": {}, ...packages } }, overrides);
-
-// The weed: npm 11 prunes the nested optional peer, so resolution climbs to the hoisted 8.x.
-const pruned = check({
-  "node_modules/gcp-metadata": { version: "8.1.2" },
-  "node_modules/mongoose/node_modules/mongodb": {
-    version: "7.2.0",
-    peerDependencies: { "gcp-metadata": "^7.0.1" },
-    peerDependenciesMeta: { "gcp-metadata": { optional: true } },
-  },
-});
-assert.equal(pruned.length, 1, "pruned nested optional peer must report one conflict");
-assert.match(pruned[0]!, /gcp-metadata@\^7\.0\.1.*8\.1\.2/);
-
-// The npm 10 lockfile for the same tree keeps the nested 7.x entry and passes.
-assert.deepEqual(check({
-  "node_modules/gcp-metadata": { version: "8.1.2" },
-  "node_modules/mongoose/node_modules/gcp-metadata": { version: "7.0.1" },
-  "node_modules/mongoose/node_modules/mongodb": {
-    version: "7.2.0",
-    peerDependencies: { "gcp-metadata": "^7.0.1" },
-    peerDependenciesMeta: { "gcp-metadata": { optional: true } },
-  },
-}), []);
-
-// `^0` admits every 0.x (npm 10 generated and installed this tree).
-assert.deepEqual(check({
-  "node_modules/provider": { version: "0.5.0" },
-  "node_modules/consumer": { version: "1.0.0", peerDependencies: { provider: "^0" } },
-}), []);
-
-// A prerelease does not satisfy a release range.
-assert.equal(check({
-  "node_modules/gcp-metadata": { version: "7.0.1-beta.0" },
-  "node_modules/mongodb": { version: "7.2.0", peerDependencies: { "gcp-metadata": "^7.0.1" } },
-}).length, 1);
-
-// A required peer missing from the lock fails; a missing optional peer is valid.
-assert.match(check({
-  "node_modules/consumer": { version: "1.0.0", peerDependencies: { semver: "^7" } },
-}).join("\n"), /requires peer semver@\^7/);
-assert.deepEqual(check({
-  "node_modules/consumer": {
-    version: "1.0.0",
-    peerDependencies: { semver: "^7" },
-    peerDependenciesMeta: { semver: { optional: true } },
-  },
-}), []);
-
-// A workspace link resolves to its target's version, in both directions.
-const workspace = (range: string) => check({
-  "packages/core": { version: "0.0.0" },
-  "node_modules/@owner-operator/core": { link: true, resolved: "packages/core" },
-  "node_modules/plugin": { version: "1.0.0", peerDependencies: { "@owner-operator/core": range } },
-});
-assert.deepEqual(workspace("*"), []);
-assert.equal(workspace("^1").length, 1);
-
-// Overrides: a scoped override silences the peer only inside its scope, whether the key is a
-// bare name or `name@spec` (npm 10 accepts both against an unchanged lockfile).
-const overridden = {
-  "node_modules/pi-tool-display": { version: "0.5.0" },
-  "node_modules/@earendil-works/pi-tui": { version: "1.7.0" },
-  "node_modules/pi-tool-display/node_modules/widget": {
-    version: "1.0.0",
-    peerDependencies: { "@earendil-works/pi-tui": "^0.9.0" },
-  },
+interface TreeNode {
+  name: string;
+  version: string;
+}
+interface Tree {
+  inventory: Map<string, TreeNode>;
+}
+const Arborist = createRequire(import.meta.url)("@npmcli/arborist") as new (options: { path: string }) => {
+  loadVirtual(): Promise<Tree>;
+  buildIdealTree(): Promise<Tree>;
 };
-const scoped = (key: string): Overrides => ({ [key]: { "@earendil-works/pi-tui": "$@earendil-works/pi-tui" } });
-assert.equal(check(overridden).length, 1, "without the override the stale peer is reported");
-assert.deepEqual(check(overridden, scoped("pi-tool-display")), []);
-assert.deepEqual(check(overridden, scoped("pi-tool-display@0.5.0")), []);
-assert.equal(check(overridden, scoped("pi-tool-display@0.4.0")).length, 1, "a spec that misses the version does not apply");
-assert.equal(check(overridden, scoped("other-package")).length, 1, "an override scoped elsewhere does not apply");
-assert.deepEqual(check(overridden, { "@earendil-works/pi-tui": "1.7.0" }), [], "a top-level override applies everywhere");
+
+/**
+ * The errors `npm ci` reports for the lock in `path`: npm 10.9.11's ci command
+ * (https://github.com/npm/cli/blob/3475294c2ef9d57a96e8778a1cf02afefe0130ae/lib/commands/ci.js#L49-L68)
+ * and its lockfile comparison
+ * (https://github.com/npm/cli/blob/3475294c2ef9d57a96e8778a1cf02afefe0130ae/lib/utils/validate-lockfile.js#L7-L27).
+ */
+async function npmCiLockfileErrors(path: string): Promise<string[]> {
+  const arb = new Arborist({ path });
+  const locked = new Map((await arb.loadVirtual()).inventory);
+  const ideal = await arb.buildIdealTree();
+  const errors: string[] = [];
+  for (const [location, node] of ideal.inventory) {
+    const lock = locked.get(location);
+    if (!lock) errors.push(`Missing: ${node.name}@${node.version} from lock file`);
+    else if (lock.version !== node.version) {
+      errors.push(`Invalid: lock file's ${lock.name}@${lock.version} does not satisfy ${node.name}@${node.version}`);
+    }
+  }
+  return errors;
+}
+
+// Fixtures are npm 10.9 lockfiles over local tarballs; each comment states what `npm ci` did.
+const fixture = (name: string) => npmCiLockfileErrors(join(repoRoot, "test/fixtures/lockfile-npm10", name));
+
+// The weed: npm 10's lock with the nested optional peer `host/node_modules/semver@6` removed,
+// the shape npm 11 left behind for gcp-metadata. npm ci: `Missing: semver@6.3.2 from lock file`.
+assert.deepEqual(await fixture("pruned-optional-peer"), ["Missing: semver@6.3.2 from lock file"]);
+
+// A scoped override (`parent > semver`) still applies after npm hoists parent's dependency
+// `child` to the root. npm ci: installs three packages.
+assert.deepEqual(await fixture("hoisted-scoped-override"), []);
+
+// An override changes a required peer's version but does not make it optional; the lock lacks
+// the overridden semver. npm ci: `Missing: semver@7.8.5 from lock file`.
+assert.deepEqual(await fixture("overridden-missing-peer"), ["Missing: semver@7.8.5 from lock file"]);
 
 // ---- the repository's lockfile ---------------------------------------------------------------
-const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as { overrides?: Overrides };
-const lock = JSON.parse(readFileSync(join(repoRoot, "package-lock.json"), "utf8")) as Lockfile;
-const conflicts = findUnsatisfiedPeerConflicts(lock, pkg.overrides);
-
+const errors = await npmCiLockfileErrors(repoRoot);
 assert.deepEqual(
-  conflicts,
+  errors,
   [],
-  `package-lock.json has peer-resolution conflicts that break \`npm ci\` on Node 22 / npm 10:\n` +
-    conflicts.map((line) => `  - ${line}`).join("\n") +
+  `package-lock.json fails \`npm ci\` on Node 22 / npm 10:\n` +
+    errors.map((line) => `  - ${line}`).join("\n") +
     `\nFix: regenerate the lockfile with npm 10 (npx npm@10 install --package-lock-only).`,
 );
 
-process.stdout.write("ok — lockfile-npm10: package-lock.json satisfies every peer edge npm 10 checks\n");
+process.stdout.write("ok — lockfile-npm10: package-lock.json passes npm 10's `npm ci` lockfile check\n");

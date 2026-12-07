@@ -1,0 +1,1 @@
+{"name":"hoisted-scoped-override","version":"1.0.0","dependencies":{"parent":"file:tarballs/parent-1.0.0.tgz"},"overrides":{"parent":{"semver":"7.8.5"}}}
