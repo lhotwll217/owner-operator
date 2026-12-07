@@ -87,7 +87,8 @@ export class SessionMonitor {
   /** Transcripts in a watched store last written within the active window. */
   private recent = new Set<string>();
   private storeRoots: string[] = [];
-  private databases: string[] = [];
+  /** Each watched OpenCode database and its WAL, keyed by file, mapped to the database the scan reads. */
+  private databaseFiles = new Map<string, string>();
   private watching = false;
   private watchRoots: readonly string[] | undefined;
   private polling = false;
@@ -179,7 +180,9 @@ export class SessionMonitor {
         if (written.has(file)) this.scheduleReconcile(database);
       });
     }
-    this.databases = [...new Set(databases)].filter((database) => this.watchers.has(dirname(database)));
+    this.databaseFiles = new Map([...new Set(databases)]
+      .filter((database) => this.watchers.has(dirname(database)))
+      .flatMap((database) => [[database, database], [`${database}-wal`, database]]));
   }
 
   private arm(path: string, options: { recursive?: boolean }, onFile: (file: string) => void): void {
@@ -198,12 +201,13 @@ export class SessionMonitor {
 
   /** The store watch misses a write through a held-open descriptor (see `watchTranscripts`), so it
    * never reports a transcript written before it went live, one too short to name a session when
-   * it was created, or an old one a resumed session appends to; nor does a database watch report an
-   * OpenCode database written before it went live. Each tick finds every transcript and database
-   * written within the active window, and each gets its own watch and a reread. */
+   * it was created, or an old one a resumed session appends to. Nor does the database watch report an
+   * OpenCode database written before it went live, or a commit into its held-open WAL. Each tick finds
+   * every transcript, database, and WAL written within the active window, and each gets its own watch
+   * and a reread. */
   private async sweep(): Promise<void> {
     const cutoff = parseWindowMs(this.options.since ?? loadActiveWindow(), Date.now()) ?? 0;
-    const files = [...this.databases, ...(await Promise.all(this.storeRoots.map(async (root) => {
+    const files = [...this.databaseFiles.keys(), ...(await Promise.all(this.storeRoots.map(async (root) => {
       const names = await readdir(root, { recursive: true }).catch(() => []);
       return names.filter((file) => TRANSCRIPT_FILE.test(file)).map((file) => join(root, file));
     }))).flat()];
@@ -232,20 +236,21 @@ export class SessionMonitor {
     }
     for (const path of paths) {
       if (this.transcriptWatchers.has(path)) continue;
+      const scanned = this.databaseFiles.get(path) ?? path;
       try {
         const watcher = fsWatch(path, (event) => {
           // A replaced or removed file keeps no watch; the poll this schedules re-arms a live one.
           if (event === "rename") this.unwatchTranscript(path, watcher);
-          this.scheduleReconcile(path);
+          this.scheduleReconcile(scanned);
         });
         watcher.on("error", () => {
           this.unwatchTranscript(path, watcher);
-          this.scheduleReconcile(path);
+          this.scheduleReconcile(scanned);
         });
         watcher.unref?.();
         this.transcriptWatchers.set(path, watcher);
         // A write between this poll's read and the watch going live was reported to no one.
-        this.pendingFiles.add(path);
+        this.pendingFiles.add(scanned);
       } catch {
         // Not a file on disk (an OpenCode `<db>#<id>` session, or one already removed).
         this.recent.delete(path);
@@ -288,7 +293,7 @@ export class SessionMonitor {
     this.watchers.clear();
     this.recent.clear();
     this.storeRoots = [];
-    this.databases = [];
+    this.databaseFiles.clear();
     for (const watcher of this.transcriptWatchers.values()) watcher.close();
     this.transcriptWatchers.clear();
   }
