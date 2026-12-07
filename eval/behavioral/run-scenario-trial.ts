@@ -1,6 +1,5 @@
 import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import {
   AgentRunHarness,
   AgentRunStatus,
@@ -22,7 +21,7 @@ import {
 import type { DaemonOptions, RunningDaemon } from "../../src/daemon/runtime";
 import { stateDatabasePath } from "../../src/shared/paths";
 import { createSandboxUser } from "../sandbox-user";
-import { materializeMarkDoneScenario } from "./scenario-operations";
+import { materializeMarkDoneScenario, readLatestThreadStates, seedMarkDoneScenario } from "./scenario-operations";
 
 /**
  * One Harbor-style trial lifecycle for every mutable behavioral sample:
@@ -212,7 +211,7 @@ function markDoneAdapter(
         result: scenario.result,
         shouldMarkDone: scenario.shouldMarkDone,
       });
-      for (const row of fixture.rows) environment.daemon.state.recordObservation(row);
+      seedMarkDoneScenario(environment.daemon.state, fixture, (ids) => readLatestThreadStates(stateDatabasePath(), ids));
       return { fixture };
     },
     capture(environment, context) {
@@ -343,25 +342,11 @@ function captureMarkDoneState(
   rows: Array<{ id: string; transcriptPath: string }>,
 ) {
   const ids = [expected.childSessionId, expected.sentinelSessionId];
-  const database = new DatabaseSync(stateDatabasePath(), { readOnly: true });
-  try {
-    const rawThreadStates = Object.fromEntries(ids.map((id) => {
-      const row = database.prepare(`
-        SELECT detail.state AS state
-        FROM thread_details detail
-        WHERE detail.thread_id = ?
-        ORDER BY detail.version DESC LIMIT 1
-      `).get(id) as { state?: string } | undefined;
-      return [id, row?.state ?? null];
-    }));
-    return {
-      rawThreadStates,
-      activeIds: running.state.listCurrentSessionState().map(({ id }) => id),
-      transcriptExists: Object.fromEntries(rows.map((row) => [row.id, existsSync(row.transcriptPath)])),
-    };
-  } finally {
-    database.close();
-  }
+  return {
+    rawThreadStates: readLatestThreadStates(stateDatabasePath(), ids),
+    activeIds: running.state.listCurrentSessionState().map(({ id }) => id),
+    transcriptExists: Object.fromEntries(rows.map((row) => [row.id, existsSync(row.transcriptPath)])),
+  };
 }
 
 function captureDelegationState(running: RunningDaemon, home: string, preferences: string) {
