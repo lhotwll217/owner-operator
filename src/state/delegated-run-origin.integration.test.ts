@@ -29,10 +29,11 @@ const scanRow = (id: string, topic: string, working = true): ScanRow => ({
 });
 
 let closeState: (() => void) | undefined;
+let clock = "2026-07-17T10:06:00.000Z";
 try {
   const state = new State(join(dir, "state.db"), {
     bus: new InMemoryEventBus(),
-    now: () => "2026-07-17T10:06:00.000Z",
+    now: () => clock,
     activeWindow: "1d",
   });
   closeState = () => state.close();
@@ -160,6 +161,28 @@ try {
   state.markThreadsDone(["untitled-child"]);
   assert.equal(rowById("untitled-child"), undefined, "the owner's Done hides a live child, as it does an origin run");
   state.finishAgentRun(untitled.id, { status: AgentRunStatus.Completed, resultTail: "done", error: null });
+
+  clock = "2026-07-17T10:07:00.000Z";
+  const resumedDone = state.createAgentRun({
+    harness: AgentRunHarness.Codex,
+    task: "resume the finished child",
+    cwd: dir,
+    parentThreadId: "operator-thread",
+    depth: 1,
+    timeoutSeconds: 3_600,
+    childSessionId: "untitled-child",
+    resumeOfRunId: untitled.id,
+  });
+  const relaunched = rowById("untitled-child");
+  assert.ok(relaunched, "a Done mark made before this launch does not hide the resumed child");
+  assert.equal(relaunched.depth, 1);
+  assert.equal(relaunched.topic, "resume the finished child");
+  clock = "2026-07-17T10:08:00.000Z";
+  state.markThreadsDone(["untitled-child"]);
+  assert.equal(rowById("untitled-child"), undefined, "a Done mark made during the run hides it");
+  state.claimNextPendingAgentRun(3);
+  state.finishAgentRun(resumedDone.id, { status: AgentRunStatus.Completed, resultTail: "done", error: null });
+  clock = "2026-07-17T10:06:00.000Z";
 
   state.recordObservation({
     ...scanRow("stale-origin-child", "old remote work", false),
