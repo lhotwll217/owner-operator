@@ -23,7 +23,7 @@ import { evalSandboxPath } from "../sandbox.mjs";
 import { buildReplayHome } from "./build-replay-home.mjs";
 import { startDaemon } from "../../src/daemon/runtime.ts";
 import { createCandidateAssessment } from "../../src/daemon/assess-candidate.ts";
-import type { EnrichmentCandidate, ThreadEnrichment } from "@owner-operator/core";
+import { createTitlePass } from "./title-pass.ts";
 
 const ISO = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/;
 const TIMESTAMP_FIELD = new RegExp(`("timestamp"\\s*:\\s*")(${ISO.source})(")`, "g");
@@ -147,19 +147,12 @@ try {
       .map((row) => [basename(row.path), row.id] as const),
   );
   sandboxDb.close();
-  // Each pass runs the daemon's own assessment (Need You plus title and summary), and a pass
-  // counts only once the store accepted it: a rejected write leaves the owner looking at the
-  // previous title, so comparing the model's answers would measure a title nobody saw.
-  const assess = createCandidateAssessment(daemon.state, (record) => {
+  // Each pass runs the daemon's own assessment (Need You plus title and summary) and counts only
+  // once the owner sees its title: a rejected write, or an accepted one whose title call failed,
+  // fails the trial instead of comparing titles nobody saw.
+  const assessAndApply = createTitlePass(daemon.state, createCandidateAssessment(daemon.state, (record) => {
     process.stderr.write(`${JSON.stringify({ component: "title-probe", ...record })}\n`);
-  });
-  const assessAndApply = async (candidate: EnrichmentCandidate, pass: string): Promise<ThreadEnrichment> => {
-    const details = await assess(candidate);
-    if (!daemon!.state.appendEnrichment(candidate.id, details, candidate.lastMessageAt!, candidate.children)) {
-      throw new Error(`the ${pass} assessment was rejected by the store, so its title was never shown`);
-    }
-    return details;
-  };
+  }));
   for (const { path, lines } of sandboxTranscripts) {
     const id = idOf.get(basename(path));
     const row = id ? daemon.state.listCurrentSessionState().find((item) => item.id === id) : undefined;
@@ -180,7 +173,6 @@ try {
       probe.earlyTitleMs = Date.now() - earlyStart;
       probe.earlyTitle = earlyDetails.topic;
       probe.earlySummary = earlyDetails.statusSummary;
-      probe.earlyTitleShown = daemon.state.listSessionState().find((item) => item.id === row.id)?.topic;
 
       // ---- late: the same work, the whole conversation ---------------------------------
       writeFileSync(path, `${shiftTo(readFileSync(whole, "utf8").split("\n").filter(Boolean), Date.now()).join("\n")}\n`);
@@ -197,7 +189,6 @@ try {
       probe.lateTitle = lateDetails.topic;
       probe.lateSummary = lateDetails.statusSummary;
       probe.titleHeld = lateDetails.topic === earlyDetails.topic;
-      probe.finalTitle = daemon.state.listSessionState().find((item) => item.id === row.id)?.topic;
     } catch (error) {
       probe.error = error instanceof Error ? error.message : String(error);
       copyFileSync(whole, path);
