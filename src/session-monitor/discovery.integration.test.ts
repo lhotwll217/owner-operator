@@ -48,6 +48,8 @@ const monitor = new SessionMonitor(state, {
 });
 
 try {
+  const preexisting = heldTranscript(join(root, "preexisting.jsonl"));
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
   monitor.watch([root, lateRoot]);
   await monitor.poll();
   monitor.start();
@@ -58,6 +60,9 @@ try {
   assert.equal(visible("rollout-created.jsonl"), false, "a one-line rollout names no session yet");
   writeSync(fd, "{\"type\":\"user_message\"}\n");
   await waitFor(() => visible("rollout-created.jsonl"), 2_000, "a write through the held descriptor to surface the session");
+
+  writeSync(preexisting, "{}\n");
+  await waitFor(() => visible("preexisting.jsonl"), 2_000, "a write to a rollout created before the store was watched to surface it");
 
   mkdirSync(lateRoot);
   heldTranscript(join(lateRoot, "early.jsonl"));
