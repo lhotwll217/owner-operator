@@ -133,8 +133,10 @@ setrlimit(2) directs.
 The message watermark, sampled child evidence, enrichment-contract version, and whether
 enrichment landed during working status determine freshness.
 A newer message or a change in working status queues another assessment. Failed calls leave
-the row eligible for retry. Owner Done and newer messages reject stale results; regressed
-transcript timestamps cannot overwrite a newer watermark. Unchanged settled assessments survive
+the row eligible for retry. Owner Done rejects a late result. Newer evidence rejects a stale result
+for a settled session. A working session's result still replaces an older status summary when
+its evidence moved during the call, and the row stays pending, so a session that never pauses
+keeps a current line. Regressed transcript timestamps cannot overwrite a newer watermark. Unchanged settled assessments survive
 polling and restart. A contract change makes an older assessment eligible for one refresh. Titles
 preserve owner renames, and a generated title holds still until the
 work changes categorically. The projection keeps the last generated status summary while a newer
@@ -144,7 +146,8 @@ was written from, so a reader can return to that point; a reassessment that land
 understanding advances the clock alone. Working sessions are reassessed about every four minutes.
 The monitor never awaits the model in its scan hot path.
 Observed child transcripts and run statuses accompany the parent sample within a bounded context.
-Child message or run-status changes refresh the parent status summary and reject an in-flight older result.
+Child message or run-status changes refresh the parent status summary, under the same rule as the
+parent's own messages.
 The synchronous transcript parser and git inspection run in a child process, so reconciliation
 cannot block Gateway health, SSE, or widget requests. Periodic scan failures are logged and retried
 at the next normal reconciliation instead of becoming unhandled rejections; enrichment failures use

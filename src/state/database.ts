@@ -982,7 +982,9 @@ export class ThreadDb {
       const fresh = current?.lastMessageAt === throughMessageAt && current.childrenEvidence === evidence;
       // A working session, or a busy delegated child below it, can move the evidence during every
       // assessment, so one made against evidence that has since moved still replaces an older
-      // status line. The thread stays a candidate, and the next assessment catches up.
+      // status line. The thread stays a candidate, and the next assessment catches up. Child
+      // evidence has no order of its own, so an older child sample is kept from replacing a newer
+      // one only by the monitor assessing each thread once per serialized pass.
       const behind = working && !fresh && throughMessageAt <= (current?.lastMessageAt ?? "");
       const progressed = current?.enrichedThroughMessageAt !== throughMessageAt || current.enrichedChildren !== evidence;
       // Guards that reject an assessment: the owner closed the thread, a stopped session has no
