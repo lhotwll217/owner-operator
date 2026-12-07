@@ -471,7 +471,8 @@ indexed yet and an indexed thread the view filters out, such as a resumed child 
 window or a thread with no title yet. Some harness transcripts are found late or never, so the
 ledger, not the scanner, decides that the child exists. The row's id is the child session once ACP
 records it, so a shown thread takes over the same row. The owner's Done mark on the child hides it
-even while a run is live, as it does an origin run. When the monitor observes the child's transcript through
+even while a run is live, as it does an origin run, when the mark was made since that run launched.
+A mark made before a resume or retry belongs to the finished work, so the new launch shows the child. When the monitor observes the child's transcript through
 its ordinary scan path, the observed thread joins to its `agent_runs` row by identity
 (`child_session_id`), so the session-state projection exposes `parentThreadId`. This is an
 identity join, never inference from transcript-file growth. When the monitored OO parent is also
