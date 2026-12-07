@@ -5,6 +5,7 @@ Owner Operator observes the child's transcript as a session thread, sees the tur
 ## Sub-features
 
 - `observed` gives the child session a `threads` row under the harness's transcript format (`claude`, `codex`, `cursor`, `opencode`, `antigravity`).
+- `project` records the run's working folder as the thread's `project`, and a known `repo`.
 - `finished` leaves the latest `thread_details` state off `working` once the run ends.
 - `reply` has the transcript reader return the assistant message containing the nonce.
 - `summary` gives the thread a `written_by='model'` status summary.
@@ -22,6 +23,7 @@ Preconditions:
 - A completed harness turn with its `childSessionId`.
 
 - **Observed.** Run `oo db query "select id, source, app, transcript_path from threads where id = '<child>'" --json`. One row whose `source` matches the harness.
+- **Project.** Run `oo db query "select repo, project from threads where id = '<child>'" --json`. `project` resolves to the run's `cwd` and `repo` is not `(unknown)`.
 - **Finished.** Run `oo db query "select version, written_by, state from thread_details where thread_id = '<child>' order by version desc limit 1" --json`. `state` is `idle` or `needs-you` within 120 seconds. `working` after the run ended means the reader missed the reply.
 - **Reply.** Run `oo search --session <child> --query <nonce> --role assistant --json`. A match whose role is `assistant`.
 - **Summary.** Run `oo db query "select status_summary from thread_details where thread_id = '<child>' and written_by = 'model' and status_summary is not null order by version desc limit 1" --json`. One non-null row within 60 seconds.

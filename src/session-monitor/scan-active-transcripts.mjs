@@ -28,7 +28,8 @@ import { readFileSync, readdirSync, statSync, existsSync, realpathSync } from "n
 import { execFileSync } from "node:child_process";
 import { join, basename, dirname, relative, sep } from "node:path";
 import { homedir } from "node:os";
-import { pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveCandidates } from "../../packages/core/src/resolve.mjs";
 import { loadBlacklist, isBlacklisted, pathSlugs } from "../../packages/core/src/blacklist.mjs";
 import {
@@ -452,6 +453,31 @@ function posthogMainLog() {
   return _pcMainLog;
 }
 
+// Antigravity transcripts carry no cwd, and every CLI session shares the project
+// `default-cli-project`. The summary index beside `brain/` records each conversation's workspace
+// folders as file URIs. Read it once per store; a missing index leaves sessions `(unknown)`.
+const _agWorkspaces = new Map();
+function antigravityWorkspace(file, sessionId) {
+  const database = join(dirname(dirname(dirname(dirname(dirname(file))))), "conversation_summaries.db");
+  if (!_agWorkspaces.has(database)) {
+    const workspaces = new Map();
+    let db;
+    try {
+      const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+      db = new DatabaseSync(database, { readOnly: true });
+      for (const row of db.prepare("SELECT conversation_id, workspace_uris FROM conversation_summaries").all()) {
+        try {
+          const [uri] = JSON.parse(row.workspace_uris);
+          if (typeof uri === "string" && uri.startsWith("file:")) workspaces.set(row.conversation_id, fileURLToPath(uri));
+        } catch { /* malformed row */ }
+      }
+    } catch { /* no index */ }
+    try { db?.close(); } catch { /* already closed */ }
+    _agWorkspaces.set(database, workspaces);
+  }
+  return _agWorkspaces.get(database).get(sessionId) ?? null;
+}
+
 // ---------- parse one session ----------
 function parseSession({ file, source, mtime, btime, app, namespace, openCode }) {
   let raw = "";
@@ -627,7 +653,8 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
       // Antigravity brain transcript: one step per line — {step_index, source, type, status,
       // content, created_at}. USER_EXPLICIT USER_INPUT steps are the owner's prompts;
       // PLANNER_RESPONSE steps are the agent's narration (tool steps like SEARCH_WEB are
-      // activity, not conversation). No cwd in the records — identity is the brain/<id> dir.
+      // activity, not conversation). Identity is the brain/<id> dir; the cwd comes from
+      // antigravityWorkspace.
       if (o.type === "USER_INPUT" && o.source === "USER_EXPLICIT") {
         if (o.content && String(o.content).trim()) msgs.push({ role: "user", text: String(o.content), ts });
       } else if (o.type === "PLANNER_RESPONSE") {
@@ -686,6 +713,7 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
     else sessionId = basename(file).replace(/\.(jsonl|ndjson)$/, "");
   }
   if (classifierSample && sessionId !== threadArg) return null;
+  if (source === "antigravity") project = antigravityWorkspace(file, sessionId);
   if (!project) project = "(unknown)";
   // Repo name. For a git worktree (e.g. a Conductor workspace) the cwd's leaf is a random
   // codename ("bandung"), so resolve the *real* repo via the worktree's .git pointer. A
