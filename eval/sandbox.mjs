@@ -2,7 +2,10 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { CALLER_SESSION_ENV } from "../packages/core/src/caller-env.mjs";
 
-const CALLER_SESSION_KEY_PATTERN = CALLER_SESSION_ENV.map((key) => key.split("_").join("[_-]")).join("|");
+// Caller-session keys as diagnostics spell them: `CODEX_THREAD_ID`, `codex-thread-id`,
+// `codexThreadId`, or `codexthreadid`, so each word separator is optional.
+const CALLER_SESSION_KEY_PATTERN = CALLER_SESSION_ENV.map((key) => key.split("_").join("[_-]?")).join("|");
+const CALLER_SESSION_ASSIGNMENT = new RegExp(`\\b(${CALLER_SESSION_ENV.join("|")})=[^\\s"']+`, "g");
 
 export const EVAL_SANDBOX_ROOT = resolve(
   process.env.OO_EVAL_SANDBOX_BASE || join(tmpdir(), "oo-eval-sandbox"),
@@ -75,6 +78,7 @@ export function sanitizeEvalDiagnosticText(value, redactions = []) {
   return text
     .replace(/Bearer\s+\S+/gi, "Bearer <redacted>")
     .replace(/\b([A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)[A-Z0-9_]*)=\S+/g, "$1=<redacted>")
+    .replace(CALLER_SESSION_ASSIGNMENT, "$1=<redacted>")
     .replace(new RegExp(`("(?:auth(?:orization)?|credential|secret|password|key|access|api[_-]?key|access[_-]?token|refresh[_-]?token|${CALLER_SESSION_KEY_PATTERN})"\\s*:\\s*")[^"]+`, "gi"), "$1<redacted>");
 }
 

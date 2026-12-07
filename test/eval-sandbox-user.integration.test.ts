@@ -11,6 +11,7 @@ import {
   EVAL_SANDBOX_ROOT,
   evalSandboxPath,
   evalSandboxUserPaths,
+  sanitizeEvalDiagnosticText,
   sanitizeEvalDiagnosticValue,
   sanitizeEvalSessionTrace,
   sanitizeEvalWorkerOutput,
@@ -118,6 +119,27 @@ try {
   ))}\n`, []).trim()) as Record<string, string>;
   for (const key of CALLER_SESSION_ENV) {
     assert.equal(callerTrace[key], "<redacted>", `${key} is redacted in eval diagnostics`);
+  }
+  // Every spelling a caller id reaches diagnostics in: parsed keys in any case or separator
+  // style, the malformed-line fallback, and shell-style assignments in retained stdout/stderr.
+  for (const key of CALLER_SESSION_ENV) {
+    const words = key.toLowerCase().split("_");
+    const spellings = [key, words.join(""), words.join("-"), words.map((word, index) => index ? word[0]!.toUpperCase() + word.slice(1) : word).join("")];
+    for (const spelling of spellings) {
+      const parsed = JSON.parse(sanitizeEvalSessionTrace(`${JSON.stringify({ [spelling]: "owner-id" })}\n`, []).trim()) as Record<string, string>;
+      assert.equal(parsed[spelling], "<redacted>", `parsed ${spelling} is redacted`);
+      assert.equal(
+        sanitizeEvalSessionTrace(`malformed "${spelling}":"owner-id"`, []),
+        `malformed "${spelling}":"<redacted>"`,
+        `fallback ${spelling} is redacted`,
+      );
+    }
+    assert.equal(
+      sanitizeEvalWorkerOutput(`env ${key}=owner-id PATH=/usr/bin\n`, []),
+      `env ${key}=<redacted> PATH=/usr/bin\n`,
+      `shell-style ${key} is redacted in retained stdout`,
+    );
+    assert.equal(sanitizeEvalDiagnosticText(`${key}=owner-id`, []), `${key}=<redacted>`, `shell-style ${key} is redacted in stderr`);
   }
   assert.equal(
     sanitizeEvalWorkerOutput(`noise\nOO_BEHAVIOR_RESULT=${Buffer.from("raw secret payload").toString("base64url")}\n`, []),
