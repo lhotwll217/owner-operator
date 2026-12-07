@@ -178,6 +178,8 @@ try {
   assert.equal(relaunched.depth, 1);
   assert.equal(relaunched.topic, "resume the finished child");
   clock = "2026-07-17T10:08:00.000Z";
+  state.recordObservation({ ...scanRow("untitled-child", "resumed child work"), lastMessageAt: "2026-07-17T10:07:30.000Z" });
+  assert.equal(rowById("untitled-child")?.awaitingTranscript, false, "a newer message releases the old mark and the thread takes over");
   state.markThreadsDone(["untitled-child"]);
   assert.equal(rowById("untitled-child"), undefined, "a Done mark made during the run hides it");
   state.claimNextPendingAgentRun(3);

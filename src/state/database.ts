@@ -1235,7 +1235,8 @@ export class ThreadDb {
     return this.db.prepare("SELECT 1 FROM threads WHERE id = ? AND surface = 'widget'").get(chatId) ? "unchanged" : "missing";
   }
 
-  /** Live runs, except a child the owner marked Done. The caller shows each one whose child has
+  /** Live runs, except a child the owner marked Done since the run launched. A mark made before
+   * a resume or retry belongs to the finished work, not to this launch. The caller shows each one whose child has
    * no shown thread row. The launch record already knows the child, so a transcript that is not
    * indexed yet, or an indexed thread the view filters out (outside the window, no title yet),
    * never hides a child while its run is live. */
@@ -1246,7 +1247,7 @@ export class ThreadDb {
        FROM agent_runs run
        WHERE status IN ${LIVE_AGENT_RUN_STATUS_SQL}
          AND NOT EXISTS (SELECT 1 FROM thread_details detail WHERE detail.thread_id = run.child_session_id
-           AND detail.state = 'done'
+           AND detail.state = 'done' AND detail.created_at >= run.created_at
            AND detail.version = (SELECT MAX(version) FROM thread_details WHERE thread_id = run.child_session_id))
        ORDER BY id`,
     ).all() as unknown as LiveRun[];
