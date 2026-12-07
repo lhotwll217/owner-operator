@@ -23,6 +23,9 @@ Why something was *not* adopted belongs in the issue/PR where that call was made
     optional `oo search` discovery backend, detected through
     [`serve status`](https://github.com/kenn-io/agentsview/blob/65523169ae016d10112b70ed3410487204764fbc/cmd/agentsview/serve_lifecycle.go#L265-L268); hits are mapped back to
     session-grep pointers in `src/session-search/agentsview.mjs`.
+  - Borrowed: its [official installer](https://github.com/kenn-io/agentsview/blob/b2e5503bb94ba471996c027ac0e82f3a79d73028/README.md#L26-L32)
+    and [explicit `daemon start`](https://github.com/kenn-io/agentsview/blob/b2e5503bb94ba471996c027ac0e82f3a79d73028/docs/configuration.md#L632-L635),
+    which onboarding runs to install and keep the daemon up (`src/agent/agentsview-setup.ts`).
 - **[OpenClaw](https://github.com/openclaw/openclaw/tree/372b527da4a1cee5b819e7852f6e26ef11160e85)** —
   local coding-agent daemon; both the scheduler and the delegated-run substrate borrow from it.
   - Borrowed (scheduler): an explicit

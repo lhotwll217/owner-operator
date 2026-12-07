@@ -28,6 +28,7 @@ import {
   recordPiImportDecision,
   type OnboardingStep,
   type SessionHostCandidate,
+  type SessionSearchResult,
   type SessionSourceCandidate,
 } from "@owner-operator/core";
 import {
@@ -44,6 +45,8 @@ import {
   type SessionCatalogReviewResult,
 } from "./session-catalog-review";
 import { PERMISSION_MODE_CHOICES, permissionModeForChoice } from "./permission-settings";
+import { describeAgentSkillSetup, setupAgentSkill } from "./agent-skill-setup";
+import { setupAgentsview, verifyAgentsviewSearch, type AgentsviewSetupOptions } from "./agentsview-setup";
 
 const execFileAsync = promisify(execFile);
 let running = false;
@@ -60,6 +63,13 @@ export interface OnboardingFlowOptions {
   reviewCatalog?: (catalog: SessionCatalogReview) => Promise<SessionCatalogReviewResult | undefined>;
   resolveModel?: (provider: string, model: string) => boolean;
   installAlwaysOn?: (ooHome: string) => Promise<void>;
+  /** The owner's home, where agentsview and the harness skill folders live. */
+  userHome?: string;
+  setupSearchIndex?: (options: AgentsviewSetupOptions) => Promise<unknown>;
+  /** Runs the search wrapper with these arguments the way `oo search` does. */
+  searchTranscripts?: (args: string[]) => Promise<SessionSearchResult>;
+  /** The checkout whose `skills/owner-operator` is linked; defaults to the running one. */
+  skillCheckoutRoot?: string;
   refreshConfiguration?: () => Promise<void>;
 }
 
@@ -78,6 +88,12 @@ function privacyEntries(raw: string): { paths: string[]; repos: string[] } {
   }
   return { paths, repos };
 }
+
+/** `oo search` through the daemon, which runs the search wrapper in its own environment. */
+const searchThroughDaemon = async (args: string[]): Promise<SessionSearchResult> => {
+  const { gateway } = await import("../cli/operations/operation");
+  return (await gateway()).sessionSearch({ args, callerSessionId: null, currentSessionId: null, cwd: homedir() });
+};
 
 const installAlwaysOn = async (ooHome: string): Promise<void> => {
   await execFileAsync(path.join(repoRoot, "scripts", "install-runtime.sh"), [], {
@@ -239,6 +255,46 @@ export async function runOnboarding(
       markOnboardingStep(paths.home, "always-on");
     }
 
+    if (needs("search-index")) {
+      let searchIndex: "agentsview" | "declined" | "failed" | "unsupported-platform" = "unsupported-platform";
+      if ((options.platform ?? process.platform) === "darwin") {
+        const accepted = await ctx.ui.confirm(
+          "Index transcripts with AgentsView?",
+          "Install AgentsView (github.com/kenn-io/agentsview) with its official installer if it is missing, " +
+            `index your local agent transcripts and Owner Operator’s own sessions into its local archive, and start it at login so oo search can use it? ` +
+            "AgentsView indexes every session it finds, including blacklisted projects; Owner Operator still drops blacklisted results. Usage telemetry stays off.",
+        );
+        searchIndex = "declined";
+        if (accepted) {
+          ctx.ui.notify("Setting up AgentsView and indexing local transcripts; a first index can take several minutes.", "info");
+          try {
+            await (options.setupSearchIndex ?? setupAgentsview)({ ooHome: paths.home, ...(options.userHome ? { userHome: options.userHome } : {}) });
+            await verifyAgentsviewSearch(options.searchTranscripts ?? searchThroughDaemon);
+            ctx.ui.notify("AgentsView is indexing your transcripts, and oo search answered through it.", "info");
+            searchIndex = "agentsview";
+          } catch (error) {
+            ctx.ui.notify(
+              `AgentsView setup did not finish: ${error instanceof Error ? error.message : String(error)}. ` +
+                "oo search uses session-grep until it does; run /onboarding to retry.",
+              "warning",
+            );
+            searchIndex = "failed";
+          }
+        }
+      }
+      markOnboardingStep(paths.home, "search-index", { searchIndex });
+    }
+
+    if (needs("agent-skill")) {
+      const agentSkill = setupAgentSkill({
+        ooHome: paths.home,
+        ...(options.userHome ? { userHome: options.userHome } : {}),
+        ...(options.skillCheckoutRoot ? { checkoutRoot: options.skillCheckoutRoot } : {}),
+      });
+      ctx.ui.notify(describeAgentSkillSetup(agentSkill), agentSkill.unresolved.length ? "warning" : "info");
+      markOnboardingStep(paths.home, "agent-skill", { agentSkill });
+    }
+
     if (needs("active-window")) {
       const window = await ctx.ui.select("How far back counts as active?", ["1d", "36h", "3d", "7d"]);
       saveActiveWindow(paths.home, window ?? "1d");
@@ -297,7 +353,7 @@ export function createOnboardingExtension(options: Omit<OnboardingFlowOptions, "
       if (model) await pi.setModel(model);
     };
     pi.registerCommand("onboarding", {
-      description: "Configure Owner Operator privacy, model, session access, skills, and always-on services.",
+      description: "Configure Owner Operator privacy, model, session access, transcript search, skills, and always-on services.",
       handler: async (_args, ctx) => {
         if (await runOnboarding(ctx, { ...options, force: isOnboarded(options.ooHome) })) await activateConfiguredModel(ctx);
       },

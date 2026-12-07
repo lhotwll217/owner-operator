@@ -63,19 +63,22 @@ scripts/install-runtime.sh [<git-ref>]   # default HEAD, e.g. origin/main
 
 How the pinned runtime works: [docs/daemon.md](docs/daemon.md#pinned-runtime).
 
-### Optional: agentsview search backend
+### Transcript search with AgentsView
 
 `oo search` uses [agentsview](https://github.com/kenn-io/agentsview) for discovery queries when
 its daemon is running, and adds `--semantic` and `--hybrid` (search by meaning) on top of
-session-grep's exact search. Without a running daemon, `oo search` behaves as before. Owner
-Operator only detects agentsview; it never installs, configures, or starts it.
+session-grep's exact search. Without a running daemon, `oo search` falls back to session-grep.
+
+On macOS, onboarding offers to install agentsview, add Owner Operator's own sessions to its
+sources, start it at login with telemetry off, index everything, and prove `oo search` answers
+through it ([docs/onboarding.md](docs/onboarding.md#transcript-search-index)). Run `/onboarding`
+to set it up later or retry. To set it up by hand instead:
 
 1. Install agentsview ([install options](https://github.com/kenn-io/agentsview/blob/65523169ae016d10112b70ed3410487204764fbc/README.md#L23-L44)) and start its daemon with
-   `DO_NOT_TRACK=1 agentsview daemon start`. agentsview sends anonymous usage telemetry unless
-   that variable (or `AGENTSVIEW_TELEMETRY_ENABLED=0`) is set in the daemon's environment
-   ([privacy](https://github.com/kenn-io/agentsview/blob/65523169ae016d10112b70ed3410487204764fbc/README.md#L804-L829)).
+   `DO_NOT_TRACK=1 agentsview daemon start`, which keeps any usage telemetry off
+   ([privacy](https://github.com/kenn-io/agentsview/blob/b2e5503bb94ba471996c027ac0e82f3a79d73028/docs/configuration.md#L2904-L2909)).
 2. To include Owner Operator's own history, add its store to `~/.agentsview/config.toml`,
-   using your absolute `OO_HOME` path:
+   using your absolute `OO_HOME` path, then run `agentsview daemon restart`:
 
    ```toml
    [[session_sources]]

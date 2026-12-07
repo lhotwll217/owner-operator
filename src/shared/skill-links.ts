@@ -30,11 +30,17 @@ export interface SkillLinkOptions {
   ooHome?: string;
   checkoutRoot?: string;
   now?: () => Date;
+  /** Only these folders; every folder when omitted. */
+  labels?: readonly SkillLinkLabel[];
 }
 
+/** `agents` is the canonical shared root; the rest are harness folders, named by the transcript
+ * format of the harness that reads them. */
+export const SKILL_LINK_LABELS = ["agents", "claude", "codex", "cursor"] as const;
+export type SkillLinkLabel = typeof SKILL_LINK_LABELS[number];
+
 export interface SkillLinkTarget {
-  /** `agents` is the canonical shared root; the rest are harness folders. */
-  label: "agents" | "claude" | "codex" | "cursor";
+  label: SkillLinkLabel;
   folder: string;
   path: string;
   /** What the link must point at. */
@@ -63,19 +69,23 @@ function locations(options: SkillLinkOptions) {
   const canonical = join(canonicalFolder, SKILL_NAME);
   const harness = (label: SkillLinkTarget["label"], folder: string): SkillLinkTarget =>
     ({ label, folder, path: join(folder, SKILL_NAME), target: canonical });
+  const targets: SkillLinkTarget[] = [
+    { label: "agents", folder: canonicalFolder, path: canonical, target: source },
+    // Harness homes honor the same overrides `npx skills` does (src/agents.ts#L10-L11 at the SHA above).
+    harness("claude", join(process.env.CLAUDE_CONFIG_DIR?.trim() || join(home, ".claude"), "skills")),
+    harness("codex", join(process.env.CODEX_HOME?.trim() || join(home, ".codex"), "skills")),
+    harness("cursor", join(home, ".cursor", "skills")),
+  ];
   return {
     source,
     manifest: join(options.ooHome ?? ownerOperatorHome(), "skill-links.json"),
     backups: join(options.ooHome ?? ownerOperatorHome(), "skill-backups"),
-    targets: [
-      { label: "agents" as const, folder: canonicalFolder, path: canonical, target: source },
-      // Harness homes honor the same overrides `npx skills` does (src/agents.ts#L10-L11 at the SHA above).
-      harness("claude", join(process.env.CLAUDE_CONFIG_DIR?.trim() || join(home, ".claude"), "skills")),
-      harness("codex", join(process.env.CODEX_HOME?.trim() || join(home, ".codex"), "skills")),
-      harness("cursor", join(home, ".cursor", "skills")),
-    ],
+    targets: targets.filter(({ label }) => selected(options, label)),
   };
 }
+
+const selected = (options: SkillLinkOptions, label: SkillLinkLabel): boolean =>
+  !options.labels || options.labels.includes(label);
 
 const lstatOrNull = (path: string) => { try { return lstatSync(path); } catch { return null; } };
 const realOrNull = (path: string) => { try { return realpathSync(path); } catch { return null; } };
@@ -93,14 +103,12 @@ function inspect(path: string): { stat: ReturnType<typeof lstatSync> | null } | 
 /** Link path → the link oo wrote there: its exact target and which folder it served. */
 type OwnedLinks = Map<string, SkillLinkTarget>;
 
-const LABELS: ReadonlyArray<SkillLinkTarget["label"]> = ["agents", "claude", "codex", "cursor"];
-
 function readManifest(path: string): OwnedLinks {
   try {
     const links = (JSON.parse(readFileSync(path, "utf8")) as { links?: unknown }).links;
     return new Map(Array.isArray(links)
       ? links.flatMap((link) => typeof link?.path === "string" && typeof link?.target === "string" &&
-          typeof link?.folder === "string" && LABELS.includes(link?.label)
+          typeof link?.folder === "string" && SKILL_LINK_LABELS.includes(link?.label)
         ? [[link.path, { label: link.label, folder: link.folder, path: link.path, target: link.target }] as const]
         : [])
       : []);
@@ -147,15 +155,18 @@ export function skillLinkStatus(options: SkillLinkOptions = {}): SkillLinkStatus
   return locations(options).targets.map(statusOf);
 }
 
-export function installSkillLinks(options: SkillLinkOptions = {}): SkillLinkChange[] {
+/** `keepCopies` skips a copied install instead of moving it aside, for callers that never touch
+ * files oo did not make. */
+export function installSkillLinks(options: SkillLinkOptions & { keepCopies?: boolean } = {}): SkillLinkChange[] {
   const { source, manifest, backups, targets } = locations(options);
   if (!existsSync(join(source, "SKILL.md"))) throw new Error(`no skill at ${source}`);
   const owned = readManifest(manifest);
   const stamp = (options.now?.() ?? new Date()).toISOString().replaceAll(":", "-");
+  const keepCopies = options.keepCopies ?? false;
   const changes: SkillLinkChange[] = [];
   for (const target of targets) {
     try {
-      changes.push(installOne(target, { source, manifest, backups, stamp, owned }));
+      changes.push(installOne(target, { source, manifest, backups, stamp, owned, keepCopies }));
     } catch (error) {
       // One folder's failure is reported; the others still install, and ownership is on disk.
       changes.push({ ...target, action: "skipped", detail: `failed: ${error instanceof Error ? error.message : String(error)}` });
@@ -166,9 +177,9 @@ export function installSkillLinks(options: SkillLinkOptions = {}): SkillLinkChan
 
 function installOne(
   target: SkillLinkTarget,
-  context: { source: string; manifest: string; backups: string; stamp: string; owned: OwnedLinks },
+  context: { source: string; manifest: string; backups: string; stamp: string; owned: OwnedLinks; keepCopies: boolean },
 ): SkillLinkChange {
-  const { source, manifest, backups, stamp, owned } = context;
+  const { source, manifest, backups, stamp, owned, keepCopies } = context;
   const status = statusOf(target);
   // Harness links point at the canonical entry, so they are only made while it is this checkout's.
   if (target.label !== "agents" && realOrNull(target.target) !== realOrNull(source)) {
@@ -180,6 +191,9 @@ function installOne(
   if (status.state === "copy") {
     if (!isSkillCopy(target.path)) {
       return { ...target, action: "skipped", detail: `${target.path} is not an ${SKILL_NAME} skill; left untouched` };
+    }
+    if (keepCopies) {
+      return { ...target, action: "skipped", detail: `${target.path} is a copy oo did not make; left untouched (oo skill install replaces it)` };
     }
     // Move the stale copy aside, outside every skills folder, so no harness loads it twice.
     const backup = join(backups, stamp, target.label);
@@ -212,7 +226,10 @@ export function uninstallSkillLinks(options: SkillLinkOptions = {}): SkillLinkCh
   const owned = readManifest(manifest);
   // Every recorded link is visited, even one in a harness home the current environment no longer
   // names, alongside today's folders.
-  const visit = new Map<string, SkillLinkTarget>([...targets.map((target) => [target.path, target] as const), ...owned]);
+  const visit = new Map<string, SkillLinkTarget>([
+    ...targets.map((target) => [target.path, target] as const),
+    ...[...owned].filter(([, target]) => selected(options, target.label)),
+  ]);
   const changes = [...visit.values()].map((target): SkillLinkChange => {
     const inspected = inspect(target.path);
     if ("error" in inspected) {

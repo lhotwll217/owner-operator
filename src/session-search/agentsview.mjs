@@ -1,10 +1,12 @@
-// agentsview (https://github.com/kenn-io/agentsview) as an optional discovery backend for
-// `oo search`. Owner Operator only detects a running agentsview daemon and queries its HTTP API;
-// it never installs, configures, or starts one. Each hit is mapped back to the transcript file
-// and session-grep message index Owner Operator already uses, so the wrapper's privacy policy,
-// output budget, rendering, and `--session ID --at IDX` drill-in apply unchanged.
+// agentsview (https://github.com/kenn-io/agentsview) as the discovery backend for `oo search`.
+// Search only detects a running agentsview daemon and queries its HTTP API; onboarding's
+// search-index step installs and starts it (src/agent/agentsview-setup.ts). Each hit is mapped
+// back to the transcript file and session-grep message index Owner Operator already uses, so the
+// wrapper's privacy policy, output budget, rendering, and `--session ID --at IDX` drill-in apply
+// unchanged.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import claude from "./vendor/session-grep/adapters/claude.mjs";
 import codex from "./vendor/session-grep/adapters/codex.mjs";
@@ -12,11 +14,28 @@ import pi from "./vendor/session-grep/adapters/pi.mjs";
 
 const ADAPTERS = { claude, codex, pi };
 
+/** The agentsview executable: the first on PATH, else ~/.local/bin. Its installer picks
+ * /usr/local/bin when writable, else ~/.local/bin (see AGENTSVIEW_INSTALLER in
+ * src/agent/agentsview-setup.ts), and the daemon LaunchAgent's PATH lacks ~/.local/bin. */
+export function agentsviewBinary(env = process.env, home = os.homedir()) {
+  const dirs = [...(env.PATH ?? "").split(path.delimiter), path.join(home, ".local", "bin")];
+  for (const dir of dirs) {
+    if (!dir) continue;
+    const candidate = path.join(dir, "agentsview");
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch { /* not here */ }
+  }
+  return null;
+}
+
 /** The running daemon's base URL, or why there is none. `agentsview serve status` reports a
  * running server without starting one. */
 export function detectAgentsview() {
-  const status = spawnSync("agentsview", ["serve", "status"], { encoding: "utf8", timeout: 5_000 });
-  if (status.error?.code === "ENOENT") return { unavailable: "not installed" };
+  const binary = agentsviewBinary();
+  if (!binary) return { unavailable: "not installed" };
+  const status = spawnSync(binary, ["serve", "status"], { encoding: "utf8", timeout: 5_000 });
   if (status.error || status.status !== 0) return { unavailable: "status check failed" };
   const url = /agentsview running at (\S+)/.exec(status.stdout)?.[1];
   return url ? { url } : { unavailable: "not running" };
