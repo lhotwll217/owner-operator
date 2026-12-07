@@ -140,6 +140,16 @@ try {
       `shell-style ${key} is redacted in retained stdout`,
     );
     assert.equal(sanitizeEvalDiagnosticText(`${key}=owner-id`, []), `${key}=<redacted>`, `shell-style ${key} is redacted in stderr`);
+    // Bash `export -p` double-quotes values and backslash-escapes quotes inside them.
+    for (const value of ['"owner id"', '"owner \\"id\\""', "'owner id'"]) {
+      assert.equal(
+        sanitizeEvalWorkerOutput(`declare -x ${key}=${value}\ndeclare -x PATH="/usr/bin"\n`, []),
+        `declare -x ${key}=<redacted>\ndeclare -x PATH="/usr/bin"\n`,
+        `quoted ${key}=${value} is redacted in retained stdout`,
+      );
+      assert.equal(sanitizeEvalDiagnosticText(`export ${key}=${value}`, []), `export ${key}=<redacted>`,
+        `quoted ${key}=${value} is redacted in stderr`);
+    }
   }
   assert.equal(
     sanitizeEvalWorkerOutput(`noise\nOO_BEHAVIOR_RESULT=${Buffer.from("raw secret payload").toString("base64url")}\n`, []),

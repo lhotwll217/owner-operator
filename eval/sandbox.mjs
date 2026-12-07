@@ -5,7 +5,12 @@ import { CALLER_SESSION_ENV } from "../packages/core/src/caller-env.mjs";
 // Caller-session keys as diagnostics spell them: `CODEX_THREAD_ID`, `codex-thread-id`,
 // `codexThreadId`, or `codexthreadid`, so each word separator is optional.
 const CALLER_SESSION_KEY_PATTERN = CALLER_SESSION_ENV.map((key) => key.split("_").join("[_-]?")).join("|");
-const CALLER_SESSION_ASSIGNMENT = new RegExp(`\\b(${CALLER_SESSION_ENV.join("|")})=[^\\s"']+`, "g");
+// Shell assignments as stdout/stderr carry them: bare `NAME=id`, Bash `export -p`'s `NAME="id"`
+// (backslash escapes inside), or `NAME='id'`. An unclosed quote redacts to the end of the line.
+const CALLER_SESSION_ASSIGNMENT = new RegExp(
+  `\\b(${CALLER_SESSION_ENV.join("|")})=(?:"(?:\\\\.|[^"\\\\\\n])*"?|'[^'\\n]*'?|[^\\s"']+)`,
+  "g",
+);
 
 export const EVAL_SANDBOX_ROOT = resolve(
   process.env.OO_EVAL_SANDBOX_BASE || join(tmpdir(), "oo-eval-sandbox"),
