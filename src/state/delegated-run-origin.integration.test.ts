@@ -83,14 +83,23 @@ try {
     depth: 1,
     timeoutSeconds: 3_600,
   });
-  assert.equal(rowById(local.id), undefined, "a run without an origin waits for its transcript");
+  const launched = rowById(local.id);
+  assert.ok(launched, "a delegated child shows from launch, before any transcript exists");
+  assert.equal(launched.origin, null);
+  assert.equal(launched.parentThreadId, "operator-thread");
+  assert.equal(launched.depth, 1, "the ledger row nests under its parent");
+  assert.equal(launched.section, "working");
+  assert.equal(launched.awaitingTranscript, true);
   state.claimNextPendingAgentRun(3);
   state.recordAgentRunActivity(local.id, { childSessionId: "local-child" });
+  assert.equal(rowById("local-child")?.depth, 1, "a running child nests under its parent before its transcript is indexed");
   state.recordObservation(scanRow("local-child", "local follow-up work"));
-  const nested = rowById("local-child");
-  assert.equal(nested?.origin, null);
-  assert.equal(nested?.parentThreadId, "operator-thread");
-  assert.equal(nested?.depth, 1, "a run without an origin nests under its parent");
+  const nested = state.listCurrentSessionState().filter((row) => row.id === "local-child");
+  assert.equal(nested.length, 1, "the indexed thread replaces the ledger row");
+  assert.equal(nested[0].origin, null);
+  assert.equal(nested[0].parentThreadId, "operator-thread");
+  assert.equal(nested[0].depth, 1, "a run without an origin nests under its parent");
+  assert.equal(nested[0].awaitingTranscript, false);
 
   const orphan = state.createAgentRun({
     harness: AgentRunHarness.Codex,
