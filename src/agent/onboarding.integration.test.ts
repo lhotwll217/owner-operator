@@ -15,6 +15,7 @@ import {
   type SessionSourceCandidate,
 } from "@owner-operator/core";
 import { runOnboarding } from "./onboarding";
+import { installStarterRoles, STARTER_ROLES_DIR } from "../agent-runs/roles";
 import type { SessionCatalogReview } from "./session-catalog-review";
 
 const root = mkdtempSync(join(tmpdir(), "oo-onboarding-flow-"));
@@ -28,7 +29,7 @@ writeFileSync(join(codexRoot, "one.jsonl"), "{}\n");
 writeFileSync(join(piAgentDir, "auth.json"), JSON.stringify({ codex: { type: "api_key", key: "token" } }));
 writeFileSync(join(piAgentDir, "settings.json"), JSON.stringify({ defaultProvider: "codex", defaultModel: "gpt-test", extensions: ["ambient"] }));
 
-const confirms = [true, true, false]; // intro, Pi import, always-on
+const confirms = [true, true, false, true]; // intro, Pi import, always-on, starter roles
 const inputs = [blocked, "calendar, mail"];
 const selects = ["Allow shell commands and changes by default (recommended)", "36h", "Selected personal skills"];
 const asked: string[] = [];
@@ -106,6 +107,14 @@ try {
     "Agent session access",
   ], "privacy, model, and permissions precede the single catalog review");
   assert.ok(asked.indexOf("Keep Owner Operator running?") < asked.indexOf("How far back counts as active?"), "always-on precedes the active window");
+  const rolePrompt = (role: string) => readFileSync(join(ooHome, "workspace", "roles", role, "prompt.md"), "utf8");
+  assert.equal(asked.at(-1), "Install starter roles?", "setup ends by offering the starter roles");
+  assert.equal(rolePrompt("worker"), readFileSync(join(STARTER_ROLES_DIR, "worker", "prompt.md"), "utf8"),
+    "accepting copies the starter prompts into the workspace");
+  writeFileSync(join(ooHome, "workspace", "roles", "implementor", "prompt.md"), "Owner's own implementor.\n");
+  rmSync(join(ooHome, "workspace", "roles", "worker"), { recursive: true });
+  assert.deepEqual(installStarterRoles(join(ooHome, "workspace", "roles")), ["worker"], "only a missing starter role is installed");
+  assert.equal(rolePrompt("implementor"), "Owner's own implementor.\n", "installing never replaces the owner's prompt");
 
   const detectionHome = join(root, "source-environment-home");
   const standaloneSourcePi = join(root, "standalone-source-pi");

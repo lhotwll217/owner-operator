@@ -36,6 +36,7 @@ import {
   type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
 import { repoRoot } from "../shared/repo-root";
+import { installStarterRoles, missingStarterRoles } from "../agent-runs/roles";
 import {
   buildSessionCatalogReview,
   reviewSessionCatalog,
@@ -261,6 +262,15 @@ export async function runOnboarding(
       }
       markOnboardingStep(paths.home, "skills");
     }
+
+    // An offer, not a consent step: a new step would reopen setup, and fail closed, on every
+    // finished install.
+    const starterRoles = missingStarterRoles(paths.workspaceRoles);
+    if (starterRoles.length && await ctx.ui.confirm(
+      "Install starter roles?",
+      `Copy the starter ${starterRoles.join(" and ")} role prompts into ${paths.workspaceRoles}? ` +
+        "A role exists only while its prompt.md does; edit or delete them there.",
+    )) installStarterRoles(paths.workspaceRoles);
 
     if (pendingOnboardingSteps(paths.home).length === 0) {
       markOnboarded(paths.home, { via: options.force ? "command" : "first-run" });

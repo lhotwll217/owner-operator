@@ -16,7 +16,9 @@ remain unavailable. Standalone Pi is optional; fresh installs use Owner Operator
 provider login and store credentials under `~/.owner-operator/pi`. Harnesses start included;
 mark any to ignore. It then configures macOS always-on services, which run a
 [pinned runtime](daemon.md#pinned-runtime) of the current commit, the active window, and
-skills. The copy does not change standalone Pi.
+skills. The copy does not change standalone Pi. Setup ends by offering to install the starter
+delegated-run roles; the offer is not a setup step, so declining it, or an install that finished
+setup before the offer existed, leaves setup complete ([delegated-runs.md](delegated-runs.md#execution)).
 
 Until setup finishes, headless calls and transcript/model processing fail closed: the daemon
 does not scan or enrich transcripts, headless model calls return setup-required, and the

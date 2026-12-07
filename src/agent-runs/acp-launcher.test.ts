@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { accessSync, constants, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AcpRuntime } from "acpx/runtime";
@@ -15,8 +15,8 @@ import {
   codexInitialAgentMode,
   createAcpLauncher,
   cursorAcpAgentCommand,
-  delegatedChildTaskEnvelope,
 } from "./acp-launcher";
+import { rolePrompt, STARTER_ROLES_DIR } from "./roles";
 
 // The command is `[INITIAL_AGENT_MODE=<mode>] "<node>" "<entrypoint>"`; the entrypoint must be a real installed file, not
 // just a plausible path — Claude's is joined by convention rather than export resolution.
@@ -168,7 +168,7 @@ const run: AgentRun = {
   timeoutSeconds: 3_600,
   origin: null,
   wakeScheduleId: null,
-  role: "implementor",
+  role: null,
 };
 
 const ooHome = mkdtempSync(join(tmpdir(), "oo-acp-launcher-"));
@@ -203,23 +203,10 @@ assert.deepEqual(
   ["ensure", "status", "set-effort", "status", "turn"],
   "the delegated task starts only after exact state is read back",
 );
-const depthOneBoundary = "You may delegate through Owner Operator up to depth 5. "
-  + "Use OO_AGENT=1 oo runs delegate --from-session child-session so the child is linked to this conversation and returns a pending run id. "
-  + "If the child is still running, report its id and remaining work. Owner Operator will continue this saved conversation automatically when its children finish. "
-  + "Do not launch untracked harness-native or background agents.";
-assert.equal(turnTexts[0], `produce a report\n\n${depthOneBoundary}`,
-  "with no instructions file the first message is the task and the delegation boundary");
-assert.match(turnTexts[0] ?? "", /may delegate through Owner Operator up to depth 5/i);
-assert.doesNotMatch(turnTexts[0] ?? "", /Do not launch nested or background agents/i);
-assert.match(turnTexts[0] ?? "", /--from-session child-session/);
-assert.match(turnTexts[0] ?? "", /continue this saved conversation automatically/i);
-assert.match(delegatedChildTaskEnvelope("finish", "implementor", 5, "child-session"), /do not launch further agents/i);
-assert.doesNotMatch(delegatedChildTaskEnvelope("finish", "implementor", 5, "child-session"), /may delegate/i);
-assert.match(delegatedChildTaskEnvelope("finish", "implementor", 4), /No child session identity was confirmed/);
+assert.equal(turnTexts[0], "produce a report", "a plain run's message is the task alone");
 
 {
   mkdirSync(join(ooHome, "workspace", "roles", "implementor"), { recursive: true });
-  mkdirSync(join(ooHome, "workspace", "roles", "worker"), { recursive: true });
   const launchText = async (role: AgentRun["role"] = "implementor"): Promise<string> => {
     const before = turnTexts.length;
     await createAcpLauncher({ runtimeFactory: () => runtime })({
@@ -228,45 +215,52 @@ assert.match(delegatedChildTaskEnvelope("finish", "implementor", 4), /No child s
     assert.equal(turnTexts.length, before + 1, "each launch sends one first message");
     return turnTexts[before];
   };
+  const refusedLaunch = async (pattern: RegExp, message: string): Promise<void> => {
+    const before = turnTexts.length;
+    await assert.rejects(launchText(), pattern, message);
+    assert.equal(turnTexts.length, before, `${message}: no turn is submitted`);
+  };
+
+  await refusedLaunch(/role "implementor" is not configured/, "a role with no prompt fails the launch");
 
   writeFileSync(instructionsPath, "Read the poteto-mode skill first.\n\nThen work.\n");
-  assert.equal(await launchText(), `produce a report\n\nRead the poteto-mode skill first.\n\nThen work.\n\n${depthOneBoundary}`,
-    "instructions appear between the task and the delegation boundary");
+  assert.equal(await launchText(), "produce a report\n\nRead the poteto-mode skill first.\n\nThen work.",
+    "the message is the task, then the role prompt, and the code adds nothing");
+
+  writeFileSync(instructionsPath, "Delegate with --from-session {{session_id}} from depth {{depth}} of {{ max_depth }}.");
+  assert.equal(await launchText(), "produce a report\n\nDelegate with --from-session child-session from depth 1 of 5.",
+    "the prompt's run facts are filled for this run");
+
+  assert.throws(() => rolePrompt("implementor", { depth: 1 }), /\{\{session_id\}\}, which this run did not confirm/,
+    "an unconfirmed fact fails instead of sending a partial prompt");
 
   writeFileSync(instructionsPath, "Edited between runs.");
-  assert.match(await launchText(), /\n\nEdited between runs\.\n\n/, "an edit applies to the next launch");
+  assert.match(await launchText(), /\n\nEdited between runs\.$/, "an edit applies to the next launch");
+
+  writeFileSync(instructionsPath, "Use {{branch}}.");
+  await refusedLaunch(/names unknown fact \{\{branch\}\}; known: session_id, depth, max_depth/, "an unknown fact fails the launch");
 
   writeFileSync(instructionsPath, " \n\t\n");
-  assert.equal(await launchText(), `produce a report\n\n${depthOneBoundary}`,
-    "a whitespace-only file adds no instructions section");
+  await refusedLaunch(/is missing or blank/, "a whitespace-only prompt fails the launch");
 
   rmSync(instructionsPath);
   mkdirSync(instructionsPath);
-  const turnsBeforeReadFailure = turnTexts.length;
-  await assert.rejects(launchText(), { code: "EISDIR" }, "an unreadable instructions file fails the launch");
-  assert.equal(turnTexts.length, turnsBeforeReadFailure, "an unreadable instructions file submits no turn");
+  await refusedLaunch(/EISDIR/, "an unreadable prompt fails the launch");
   rmSync(instructionsPath, { recursive: true });
 
-  assert.equal(
-    delegatedChildTaskEnvelope("finish", "implementor", 5, "child-session", "Owner rule."),
-    "finish\n\nOwner rule.\n\nThis run is at delegation depth 5, the maximum. Complete the work directly; do not launch further agents.",
-    "instructions precede the boundary at max depth too",
-  );
-
-  const workerPath = join(ooHome, "workspace", "roles", "worker", "prompt.md");
-  writeFileSync(instructionsPath, "Implementor rule.");
-  writeFileSync(workerPath, "Worker rule.\n");
-  assert.equal(await launchText(null), "produce a report", "a plain run's message is the task alone");
-  assert.equal(await launchText("worker"),
-    "produce a report\n\nWorker rule.\n\nComplete the work directly; do not launch further agents.",
-    "a worker gets the worker instructions and is told to work directly");
-  assert.equal(await launchText("implementor"), `produce a report\n\nImplementor rule.\n\n${depthOneBoundary}`,
-    "an implementor gets the implementor instructions and may delegate");
-  rmSync(workerPath);
-  assert.equal(await launchText("worker"),
-    "produce a report\n\nComplete the work directly; do not launch further agents.",
-    "a missing worker file adds nothing");
-  rmSync(instructionsPath);
+  for (const role of ["implementor", "worker"]) {
+    mkdirSync(join(ooHome, "workspace", "roles", role), { recursive: true });
+    writeFileSync(join(ooHome, "workspace", "roles", role, "prompt.md"),
+      readFileSync(join(STARTER_ROLES_DIR, role, "prompt.md"), "utf8"));
+  }
+  const starterImplementor = await launchText("implementor");
+  assert.match(starterImplementor, /OO_AGENT=1 oo runs delegate --from-session child-session/,
+    "the starter implementor prompt carries the delegation command for this conversation");
+  assert.match(starterImplementor, /at delegation depth 1, and Owner Operator allows delegation up to depth 5/);
+  assert.doesNotMatch(starterImplementor, /\{\{/, "the starter implementor prompt names only known facts");
+  assert.equal(await launchText("worker"), "produce a report\n\nComplete the work directly; do not launch further agents.",
+    "the starter worker prompt is told to work directly");
+  rmSync(join(ooHome, "workspace", "roles", "worker"), { recursive: true });
 }
 
 // Every child event reaches the run's event log, in order, including thought and status.
@@ -565,7 +559,7 @@ await createAcpLauncher({
     terminate: async () => true,
   }),
 })({
-  run: resumeRun,
+  run: { ...resumeRun, role: "implementor" },
   turnIntent: {
     kind: "resume",
     childSessionId: "resumed-child",
@@ -577,7 +571,7 @@ await createAcpLauncher({
 assert.equal(resumeEnsureInput?.sessionKey, "completed-acpx-record", "resume reuses the exact acpx record id");
 assert.equal(resumeEnsureInput?.resumeSessionId, "backend-child", "resume loads the record's exact ACP session id");
 assert.equal(resumeRecord.closed, true, "Resume accepts the ordinary record state persisted by acpx.close()");
-assert.ok(resumeTurnTexts[0]?.startsWith("answer a follow-up\n\nOwner instructions before continuation.\n\n"),
+assert.equal(resumeTurnTexts[0], "answer a follow-up\n\nOwner instructions before continuation.",
   "a resumed task includes the current owner instructions");
 assert.equal(resumeRun.task, "answer a follow-up", "resume keeps the original task unchanged");
 
@@ -638,6 +632,7 @@ for (const identityCase of identityCases) {
   })({
     run: {
       ...resumeRun,
+      role: "implementor",
       harness: identityCase.harness,
       childSessionId: identityCase.childSessionId,
       acpxRecordId: identityCase.recordId,
@@ -656,7 +651,7 @@ for (const identityCase of identityCases) {
     identityCase.acpSessionId,
     `${identityCase.harness} resumes through the record's ACP session identity`,
   );
-  assert.ok(resumeTurnTexts.at(-1)?.startsWith(`answer a follow-up\n\n${instructions}\n\n`),
+  assert.equal(resumeTurnTexts.at(-1), `answer a follow-up\n\n${instructions}`,
     `${identityCase.harness} resume receives instructions edited between turns`);
   assert.equal(resumeRun.task, "answer a follow-up", "owner instructions do not mutate the resumed task");
 }
@@ -675,6 +670,7 @@ for (const identityCase of identityCases) {
   };
   const failedRun = {
     ...resumeRun,
+    role: "implementor",
     id: `${identityCase.harness}-failed-turn`,
     harness: identityCase.harness,
     status: AgentRunStatus.Failed,
@@ -741,7 +737,7 @@ for (const identityCase of identityCases) {
   );
   assert.equal(record.closed, true, `${identityCase.harness} fixture matches acpx.close() persistence`);
   assert.equal(retryTurnCalls, 1, `${identityCase.harness} Retry runs after an ordinarily closed failed turn`);
-  assert.ok(retryTurnText?.startsWith(`answer a follow-up\n\n${instructions}\n\n`),
+  assert.equal(retryTurnText, `answer a follow-up\n\n${instructions}`,
     `${identityCase.harness} retry receives instructions edited between turns`);
   assert.equal(failedRun.task, "answer a follow-up", "retry keeps the failed run's original task unchanged");
   assert.equal(retryRun.task, "answer a follow-up", "owner instructions do not mutate the retry task");

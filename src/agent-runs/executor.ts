@@ -22,6 +22,7 @@ import {
 } from "@owner-operator/core";
 import type { State } from "../state/state";
 import { continuationsOf } from "./continuation";
+import { assertRoleConfigured } from "./roles";
 import { resolveAgentRunLaunch } from "./launch-config";
 import { interruptedFollowUps, nestedCompletionTask, owedContinuations } from "./nested-planner";
 
@@ -154,8 +155,9 @@ export class AgentRunExecutor {
     if (input.effort != null && !isAgentRunEffort(input.effort)) {
       throw new Error(`unknown delegation effort: ${String(input.effort)}`);
     }
-    if (input.role != null && !isAgentRunRole(input.role)) {
-      throw new Error(`unknown delegation role: ${String(input.role)}`);
+    if (input.role != null) {
+      if (!isAgentRunRole(input.role)) throw new Error(`invalid delegation role name: ${String(input.role)}`);
+      assertRoleConfigured(input.role);
     }
     const timeoutSeconds = input.timeoutSeconds ?? DEFAULT_AGENT_RUN_TIMEOUT_SECONDS;
     if (!Number.isSafeInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > MAX_AGENT_RUN_TIMEOUT_SECONDS) {

@@ -3,7 +3,6 @@ import {
   AGENT_RUN_EFFORTS,
   AGENT_RUN_MAX_CONCURRENT,
   AGENT_RUN_MAX_DEPTH,
-  AGENT_RUN_ROLES,
   AgentRunHarness,
   AgentRunMissingBaseline,
   AgentRunStatus,
@@ -159,9 +158,8 @@ export const runs: Noun = {
         + "Use --no-wait to return the run ID immediately and let the schedule notify you.\n"
         + "Omit --wake-schedule to send no schedule wake. --origin identifies an outside caller.\n"
         + "The schedule ID alone controls wake delivery.\n\n"
-        + "Without --role the child receives the task alone. --role implementor adds the owner's implementor\n"
-        + "instructions and lets it delegate; --role worker adds the owner's worker instructions and tells\n"
-        + "it to work directly.",
+        + "Without --role the child receives the task alone. --role <name> adds the prompt configured at\n"
+        + "$OO_HOME/workspace/roles/<name>/prompt.md; a role with no prompt there is refused.",
       minPositionals: 1,
       options: {
         harness: { type: "string", help: `child harness (required): ${HARNESSES.join(", ")}` },
@@ -172,7 +170,7 @@ export const runs: Noun = {
         "from-session": { type: "string", help: "the run's parent session (default: the Operator session running this bash, else the calling session)" },
         origin: { type: "string", help: `required for a caller outside this Mac: its name, one of the owner's allowedRunOrigins (default: ${DEFAULT_ALLOWED_RUN_ORIGINS.join(", ")}); the run shows as its own row with that caller's mark` },
         "wake-schedule": { type: "string", help: "ID of the enabled run-finished schedule to wake. Find it with oo schedules list --json" },
-        role: { type: "string", help: `${AGENT_RUN_ROLES.join(" or ")}; omitted: a plain run whose prompt is the task alone` },
+        role: { type: "string", help: "a role configured under $OO_HOME/workspace/roles/; omitted: a plain run whose prompt is the task alone" },
         "no-wait": { type: "boolean", help: "print the pending row and return; `logs --follow <id>` waits for the end (default for the Operator and ACP children, which the daemon wakes)" },
       },
       examples: [
@@ -191,7 +189,7 @@ export const runs: Noun = {
           throw new UsageError(`--effort must be one of ${AGENT_RUN_EFFORTS.join(", ")}, or none`);
         }
         if (values.role !== undefined && !isAgentRunRole(values.role)) {
-          throw new UsageError(`--role must be one of ${AGENT_RUN_ROLES.join(", ")}`);
+          throw new UsageError("--role must be a role folder name: lowercase letters, digits, - and _");
         }
         const timeoutSeconds = secondsFlag("timeout", values.timeout, MAX_AGENT_RUN_TIMEOUT_SECONDS);
         const parentThreadId = parentSessionId(typeof values["from-session"] === "string" ? values["from-session"] : undefined) ?? null;

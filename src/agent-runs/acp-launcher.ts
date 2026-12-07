@@ -12,13 +12,10 @@ import {
 } from "acpx/runtime";
 import {
   AGENT_RUN_CAPABILITIES,
-  AGENT_RUN_MAX_DEPTH,
   AgentRunHarness,
   AgentRunStatus,
   isAgentRunEffort,
-  ownerOperatorPaths,
   type AgentRunEffort,
-  type AgentRunRole,
   type AgentRunLaunchRequest,
   type AgentRunStreamEvent,
   type AgentRunLaunchResult,
@@ -27,6 +24,7 @@ import {
 } from "@owner-operator/core";
 import { ownerOperatorHome } from "../shared/paths";
 import type { AgentRunLauncher } from "./executor";
+import { rolePrompt } from "./roles";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk";
 import { applyAndConfirmAcpSelection, resolveThoughtLevelSelector } from "./acp-session-selection";
 import {
@@ -42,42 +40,6 @@ import {
  * persists only a smaller tail (RESULT_TAIL_BYTES, 32KB), so this bounds daemon memory against a
  * verbose child while still covering everything that gets persisted. */
 const MAX_BUFFERED_RESULT_BYTES = 64 * 1024;
-
-function rolePrompt(role: AgentRunRole): string | undefined {
-  let text: string;
-  try {
-    text = readFileSync(join(ownerOperatorPaths(ownerOperatorHome()).workspaceRoles, role, "prompt.md"), "utf8");
-  } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return undefined;
-    throw error;
-  }
-  return text.trim() || undefined;
-}
-
-const WORK_DIRECTLY = "Complete the work directly; do not launch further agents.";
-
-/** A plain run's message is the owner task verbatim. A role adds the role's workspace prompt, then
- * execution-only child policy. */
-export function delegatedChildTaskEnvelope(
-  task: string,
-  role: AgentRunRole | null,
-  depth: number,
-  childSessionId?: string,
-  instructions?: string,
-): string {
-  if (role === null) return task;
-  const boundary = role === "worker"
-    ? WORK_DIRECTLY
-    : depth < AGENT_RUN_MAX_DEPTH && childSessionId
-      ? `You may delegate through Owner Operator up to depth ${AGENT_RUN_MAX_DEPTH}. `
-        + `Use OO_AGENT=1 oo runs delegate --from-session ${childSessionId} so the child is linked to this conversation and returns a pending run id. `
-        + "If the child is still running, report its id and remaining work. Owner Operator will continue this saved conversation automatically when its children finish. "
-        + "Do not launch untracked harness-native or background agents."
-      : depth >= AGENT_RUN_MAX_DEPTH
-        ? `This run is at delegation depth ${AGENT_RUN_MAX_DEPTH}, the maximum. ${WORK_DIRECTLY}`
-        : `No child session identity was confirmed. ${WORK_DIRECTLY}`;
-  return `${task}\n\n${instructions ? `${instructions}\n\n` : ""}${boundary}`;
-}
 
 /** Where acpx persists its per-child session records. Relocated out of the system tmpdir
  * (acpx's default) into OO_HOME per the issue #69 hardening note, so restart reconciliation
@@ -369,9 +331,12 @@ async function runAcpTurn(
   // timeout-after-partial-output as a completed turn, so we pass no launcher-side timeout.
   const turn = runtime.startTurn({
     handle,
-    text: delegatedChildTaskEnvelope(request.run.task, request.run.role, request.run.depth,
-      handle.agentSessionId ?? handle.backendSessionId,
-      request.run.role ? rolePrompt(request.run.role) : undefined),
+    text: request.run.role === null
+      ? request.run.task
+      : `${request.run.task}\n\n${rolePrompt(request.run.role, {
+        sessionId: handle.agentSessionId ?? handle.backendSessionId,
+        depth: request.run.depth,
+      })}`,
     mode: "prompt",
     requestId: request.run.id,
     signal: request.signal,

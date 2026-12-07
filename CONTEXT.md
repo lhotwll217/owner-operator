@@ -21,10 +21,11 @@ as a thread once its transcript is seen.
 _Avoid_: subprocess, worker
 
 **Role**:
-An optional label a **Delegated run** fixes at launch, `implementor` or `worker`,
-that decides which workspace role prompt the **Child agent**'s first message carries.
-An implementor may delegate further; a worker works directly. A run without a
-role is a plain run. "Worker" names this role only, never a child agent in general.
+An optional name a **Delegated run** fixes at launch that selects a workspace role
+prompt for the **Child agent**'s task message. A role exists only while its prompt is
+configured; what the role permits is whatever its prompt says. A run without a role
+is a plain run. The starter roles are `implementor`, which may delegate further, and
+`worker`, which works directly; "worker" names that role only, never a child agent in general.
 _Avoid_: orchestrator (the former name of implementor)
 
 **Harness**:

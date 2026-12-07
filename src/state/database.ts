@@ -4,7 +4,6 @@ import { DatabaseSync } from "node:sqlite";
 import {
   AGENT_HARNESS_DESCRIPTORS,
   AGENT_RUN_EFFORTS,
-  AGENT_RUN_ROLES,
   AgentRunStatus,
   RETIRED_AGENT_TOOL_IDS,
   ScheduledPayloadKind,
@@ -50,7 +49,6 @@ import { stateDatabasePath } from "../shared/paths";
 export { type SessionStateRow } from "@owner-operator/core";
 
 const AGENT_RUN_EFFORT_SQL = AGENT_RUN_EFFORTS.map((effort) => `'${effort}'`).join(", ");
-const AGENT_RUN_ROLE_SQL = AGENT_RUN_ROLES.map((role) => `'${role}'`).join(", ");
 
 /** How long a working session's assessment stands before it is made again. The owner asked for
  * roughly four minutes: long enough not to re-read a turn constantly, short enough that a row
@@ -384,7 +382,7 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   timeout_seconds INTEGER NOT NULL,
   origin TEXT,
   wake_schedule_id TEXT,
-  role TEXT CHECK (role IS NULL OR role IN (${AGENT_RUN_ROLE_SQL})),
+  role TEXT,
   CHECK (retry_of_run_id IS NULL OR resume_of_run_id IS NULL)
 );
 
@@ -669,11 +667,12 @@ export class ThreadDb {
   private migrateAgentRunRole(): void {
     const columns = this.db.prepare("PRAGMA table_info(agent_runs)").all() as Array<{ name: string }>;
     if (!columns.some(({ name }) => name === "role")) {
-      this.db.exec(`ALTER TABLE agent_runs ADD COLUMN role TEXT CHECK (role IS NULL OR role IN (${AGENT_RUN_ROLE_SQL}))`);
+      this.db.exec("ALTER TABLE agent_runs ADD COLUMN role TEXT");
       return;
     }
-    if (this.agentRunCheckAllows("role", AGENT_RUN_ROLES)) return;
-    // The orchestrator role was renamed implementor; SQLite cannot alter the CHECK, so rebuild.
+    if (!this.agentRunColumnCheck("role")) return;
+    // Roles were a fixed list enforced by a CHECK and are now workspace configuration. SQLite cannot
+    // drop a CHECK, so rebuild; the former orchestrator role was renamed implementor.
     const names = columns.map(({ name }) => `"${name}"`).join(", ");
     const select = columns.map(({ name }) => name === "role"
       ? `CASE role WHEN 'orchestrator' THEN 'implementor' ELSE role END`
@@ -780,12 +779,17 @@ export class ThreadDb {
     });
   }
 
-  /** Whether the stored agent_runs definition's CHECK on this TEXT column admits every value. */
-  private agentRunCheckAllows(column: string, values: readonly string[]): boolean {
+  /** The column's CHECK clause in the stored agent_runs definition, or "" when it has none. */
+  private agentRunColumnCheck(column: string): string {
     const tableSql = (this.db.prepare(
       "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_runs'",
     ).get() as { sql: string }).sql;
-    const definition = new RegExp(`(?:^|[,\\n])\\s*${column}\\s+TEXT\\s+CHECK\\s*\\([^\\n]*`, "i").exec(tableSql)?.[0] ?? "";
+    return new RegExp(`(?:^|[,\\n])\\s*${column}\\s+TEXT\\s+CHECK\\s*\\([^\\n]*`, "i").exec(tableSql)?.[0] ?? "";
+  }
+
+  /** Whether the stored agent_runs definition's CHECK on this TEXT column admits every value. */
+  private agentRunCheckAllows(column: string, values: readonly string[]): boolean {
+    const definition = this.agentRunColumnCheck(column);
     return values.every((value) => definition.includes(`'${value}'`));
   }
 
