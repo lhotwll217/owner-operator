@@ -47,7 +47,7 @@ Run ownership, transcript observation, and widget visibility are separate:
 
 | Work | `agent_runs` ledger | `/session-state` | Widget |
 |---|---|---|---|
-| Child launched through OO's AgentRun path (`oo runs delegate` or Gateway) | Always; this is the canonical OO-issued marker | When the scanner admits its harness transcript, joined by `child_session_id` | Normal session row when present in session state, nested beneath its visible parent |
+| Child launched through OO's AgentRun path (`oo runs delegate` or Gateway) | Always; this is the canonical OO-issued marker | While the run is live, as its thread when shown, joined by `child_session_id`, and as a ledger row otherwise | Normal session row nested beneath its visible parent |
 | Harness-native sub-agent | Never | Harness-dependent: it may be folded into its parent, excluded as automated work, or admitted as an ordinary session | Mirrors session state; it has no OO lineage |
 | Any agent launches a separate supported coding CLI | Only if the launch went through `oo runs delegate` | Its transcript may be discovered and admitted normally | An ordinary row, without OO lineage |
 | Owner-origin Owner Operator conversation | Not a child run; its id may be recorded as a run's parent | Admitted from the product-owned transcript store as an ordinary root | Ordinary root with observed delegated children nested beneath it |
@@ -463,7 +463,16 @@ for foreign-harness children is a separate OS-sandbox concern, not a permission-
 
 ## Lineage and presentation
 
-A run row carries `parent_thread_id`. When the monitor observes the child's transcript through
+A run row carries `parent_thread_id`. While a run is live and its child has no shown thread row,
+the run projects as its own working row built from the ledger, with `awaitingTranscript` set, the
+run's `parentThreadId`, and no row actions
+([#277](https://github.com/lhotwll217/owner-operator/issues/277)). That covers a transcript not
+indexed yet and an indexed thread the view filters out, such as a resumed child outside the active
+window or a thread with no title yet. Some harness transcripts are found late or never, so the
+ledger, not the scanner, decides that the child exists. The row's id is the child session once ACP
+records it, so a shown thread takes over the same row. The owner's Done mark on the child hides it
+even while a run is live, as it does an origin run, when the mark was made since that run launched.
+A mark made before a resume or retry belongs to the finished work, so the new launch shows the child. When the monitor observes the child's transcript through
 its ordinary scan path, the observed thread joins to its `agent_runs` row by identity
 (`child_session_id`), so the session-state projection exposes `parentThreadId`. This is an
 identity join, never inference from transcript-file growth. When the monitored OO parent is also
@@ -509,10 +518,9 @@ fixes, `--origin <name>` for an outside caller and `--from-session <id>` for a l
 delegation with no parent id at all stays an Operator-level root. A run with an origin is
 always a root row whose `origin` the widget shows as that caller's mark after the title (a generic
 mark when none is bundled). While the run is pending or running its session projects as working
-and stays visible, even when its transcript is quiet or outside the active window. Until the
-monitor indexes the transcript, the run projects as its own working row built from the ledger, with
-`awaitingTranscript` set and no row actions, since there is no thread to mark done, snooze, or
-rename yet. A child whose known parent is not a visible row is also a root.
+and stays visible, even when its transcript is quiet or outside the active window. Without a shown
+thread it shows as the ledger row described above, as a root. A child whose known
+parent is not a visible row is also a root.
 An outside caller can request a [run-finished wake](scheduler.md#waking-an-outside-caller)
 when it delegates.
 

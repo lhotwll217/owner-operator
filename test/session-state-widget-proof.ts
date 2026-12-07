@@ -184,7 +184,7 @@ export async function runSessionStateWidgetProof(options: {
       assert.equal((await api("/ready")).ready, true, "proof daemon must remain ready on the tested source tree");
       const db = new DatabaseSync(dbPath, { readOnly: true });
       try {
-        for (const row of rows) {
+        for (const row of rows.filter((item) => !item.awaitingTranscript)) {
           const stored = db.prepare("SELECT status_summary AS statusSummary FROM thread_details WHERE thread_id = ? ORDER BY version DESC LIMIT 1").get(row.id);
           assert.equal(stored?.statusSummary, row.statusSummary, `database status summary reaches Gateway for ${row.id}`);
         }
@@ -231,7 +231,7 @@ export async function runSessionStateWidgetProof(options: {
     await waitFor(() => daemon!.state.listEnrichmentCandidates().length === 0, live ? 90_000 : 10_000, "failed idle row retries");
     const after: SessionStateRow[] = await api("/session-state");
     console.log("AFTER", JSON.stringify(safe(after.map((r) => ({ id: r.id, title: r.topic, state: r.state, statusSummary: r.statusSummary })))));
-    assert.deepEqual(after.map((r) => r.id).sort(), ["child", "decision", "first-message", "parent", "partial", "summarized"], "enrichment never removes a row automatically");
+    assert.deepEqual(after.map((r) => r.id).sort(), [activeChild.id, "child", "decision", "first-message", "parent", "partial", "summarized"].sort(), "enrichment never removes a row automatically");
     assert.equal(after.find((r) => r.id === "first-message")?.state, "working");
     assert.ok(after.find((r) => r.id === "first-message")?.statusSummary);
     await nativeProof("first-message", after);

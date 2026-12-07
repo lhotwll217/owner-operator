@@ -17,7 +17,7 @@ _Avoid_: subagent run, background job (that is a **Schedule run**)
 **Child agent**:
 The agent session a **Delegated run** executes — a first-class session of its
 own harness (Claude Code, Codex, …) with its own session identity, observable
-as a thread once its transcript is seen.
+from launch through its **Delegated run**, and as a thread once its transcript is seen.
 _Avoid_: subprocess, worker
 
 **Role**:

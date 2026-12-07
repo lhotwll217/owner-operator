@@ -29,10 +29,11 @@ const scanRow = (id: string, topic: string, working = true): ScanRow => ({
 });
 
 let closeState: (() => void) | undefined;
+let clock = "2026-07-17T10:06:00.000Z";
 try {
   const state = new State(join(dir, "state.db"), {
     bus: new InMemoryEventBus(),
-    now: () => "2026-07-17T10:06:00.000Z",
+    now: () => clock,
     activeWindow: "1d",
   });
   closeState = () => state.close();
@@ -83,14 +84,23 @@ try {
     depth: 1,
     timeoutSeconds: 3_600,
   });
-  assert.equal(rowById(local.id), undefined, "a run without an origin waits for its transcript");
+  const launched = rowById(local.id);
+  assert.ok(launched, "a delegated child shows from launch, before any transcript exists");
+  assert.equal(launched.origin, null);
+  assert.equal(launched.parentThreadId, "operator-thread");
+  assert.equal(launched.depth, 1, "the ledger row nests under its parent");
+  assert.equal(launched.section, "working");
+  assert.equal(launched.awaitingTranscript, true);
   state.claimNextPendingAgentRun(3);
   state.recordAgentRunActivity(local.id, { childSessionId: "local-child" });
+  assert.equal(rowById("local-child")?.depth, 1, "a running child nests under its parent before its transcript is indexed");
   state.recordObservation(scanRow("local-child", "local follow-up work"));
-  const nested = rowById("local-child");
-  assert.equal(nested?.origin, null);
-  assert.equal(nested?.parentThreadId, "operator-thread");
-  assert.equal(nested?.depth, 1, "a run without an origin nests under its parent");
+  const nested = state.listCurrentSessionState().filter((row) => row.id === "local-child");
+  assert.equal(nested.length, 1, "the indexed thread replaces the ledger row");
+  assert.equal(nested[0].origin, null);
+  assert.equal(nested[0].parentThreadId, "operator-thread");
+  assert.equal(nested[0].depth, 1, "a run without an origin nests under its parent");
+  assert.equal(nested[0].awaitingTranscript, false);
 
   const orphan = state.createAgentRun({
     harness: AgentRunHarness.Codex,
@@ -107,6 +117,74 @@ try {
   assert.equal(unparented?.parentThreadId, "no-such-session", "the run's parent link is still reported");
   assert.equal(unparented?.depth, 0, "a parent that matches no session leaves the child at the root");
   assert.equal(unparented?.section, "idle", "an unparented child takes its own section");
+
+  state.recordObservation({
+    ...scanRow("stale-child", "old local work", false),
+    lastMessageAt: "2026-07-01T10:00:00.000Z",
+    secondsSinceLastMessage: 1_382_400,
+    secondsSinceActivity: 1_382_400,
+  });
+  assert.equal(rowById("stale-child"), undefined, "a quiet child outside the window is hidden");
+  const resumedLocal = state.createAgentRun({
+    harness: AgentRunHarness.Codex,
+    task: "resume the old local work",
+    cwd: dir,
+    parentThreadId: "operator-thread",
+    depth: 1,
+    timeoutSeconds: 3_600,
+    childSessionId: "stale-child",
+  });
+  const revived = rowById("stale-child");
+  assert.ok(revived, "resuming a child whose thread is outside the window shows it at once");
+  assert.equal(revived.depth, 1, "the resumed child nests under its parent");
+  assert.equal(revived.topic, "resume the old local work", "the hidden thread does not hide the launch record");
+  state.claimNextPendingAgentRun(3);
+  state.finishAgentRun(resumedLocal.id, { status: AgentRunStatus.Completed, resultTail: "done", error: null });
+  assert.equal(rowById("stale-child"), undefined, "the resumed child leaves the view when its run ends");
+
+  const untitled = state.createAgentRun({
+    harness: AgentRunHarness.Codex,
+    task: "untitled child work",
+    cwd: dir,
+    parentThreadId: "operator-thread",
+    depth: 1,
+    timeoutSeconds: 3_600,
+  });
+  state.claimNextPendingAgentRun(3);
+  state.recordAgentRunActivity(untitled.id, { childSessionId: "untitled-child" });
+  state.recordObservation(scanRow("untitled-child", ""));
+  const untitledRows = state.listCurrentSessionState().filter((row) => row.id === "untitled-child");
+  assert.equal(untitledRows.length, 1, "a child whose indexed thread has no title yet still shows once");
+  assert.equal(untitledRows[0].depth, 1);
+  assert.equal(untitledRows[0].topic, "untitled child work");
+
+  state.markThreadsDone(["untitled-child"]);
+  assert.equal(rowById("untitled-child"), undefined, "the owner's Done hides a live child, as it does an origin run");
+  state.finishAgentRun(untitled.id, { status: AgentRunStatus.Completed, resultTail: "done", error: null });
+
+  clock = "2026-07-17T10:07:00.000Z";
+  const resumedDone = state.createAgentRun({
+    harness: AgentRunHarness.Codex,
+    task: "resume the finished child",
+    cwd: dir,
+    parentThreadId: "operator-thread",
+    depth: 1,
+    timeoutSeconds: 3_600,
+    childSessionId: "untitled-child",
+    resumeOfRunId: untitled.id,
+  });
+  const relaunched = rowById("untitled-child");
+  assert.ok(relaunched, "a Done mark made before this launch does not hide the resumed child");
+  assert.equal(relaunched.depth, 1);
+  assert.equal(relaunched.topic, "resume the finished child");
+  clock = "2026-07-17T10:08:00.000Z";
+  state.recordObservation({ ...scanRow("untitled-child", "resumed child work"), lastMessageAt: "2026-07-17T10:07:30.000Z" });
+  assert.equal(rowById("untitled-child")?.awaitingTranscript, false, "a newer message releases the old mark and the thread takes over");
+  state.markThreadsDone(["untitled-child"]);
+  assert.equal(rowById("untitled-child"), undefined, "a Done mark made during the run hides it");
+  state.claimNextPendingAgentRun(3);
+  state.finishAgentRun(resumedDone.id, { status: AgentRunStatus.Completed, resultTail: "done", error: null });
+  clock = "2026-07-17T10:06:00.000Z";
 
   state.recordObservation({
     ...scanRow("stale-origin-child", "old remote work", false),
