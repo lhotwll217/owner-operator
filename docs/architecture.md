@@ -121,8 +121,9 @@ missing, so a store created after start is watched, and fully scanned once, with
 Two watches feed it. A watch on each store finds new transcripts. A watch on each transcript
 carries its writes, because Codex App, the Claude desktop app, and Antigravity hold transcripts
 open, and on macOS a store watch (FSEvents) reports a write through a held-open file only when it
-closes. Every visible session's transcript gets one, and so does each transcript the store watch
-reported that has not yet held enough to name a session, while it stays within the active window.
+closes. Every visible session's transcript gets one. So does each transcript within the active
+window that has not yet held enough to name a session: one the store watch reported, or one already
+in the store when its watch went live.
 A transcript is reread once its watch is live, so a write made before then is not lost. Each transcript watch holds a descriptor, so `oo daemon`
 raises its open-file limit to min(OPEN_MAX, hard limit), as setrlimit(2) directs.
 
