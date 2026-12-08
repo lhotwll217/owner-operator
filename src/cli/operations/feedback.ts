@@ -17,7 +17,7 @@ export const feedback: Noun = {
       minPositionals: 2,
       summary: "append one record to the shared local feedback log",
       guide: `Categories: ${categoryList}.
-Give one short, quoted note (up to ${noteLimit} characters). Omit progress updates, secrets, and transcript dumps.
+Give one short, quoted note (up to ${noteLimit} characters). Describe the experience. Include a proposed fix only if the person giving feedback proposed it. Omit progress updates, secrets, and transcript dumps.
 Records go to feedback.jsonl under OO_HOME (default ~/.owner-operator).`,
       examples: ['oo feedback log docs "The setup example omitted the required --cwd flag."'],
       async run({ positionals, json }) {
