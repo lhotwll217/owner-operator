@@ -21,7 +21,7 @@ const executor = new AgentRunExecutor(state, { launcher: createAcpLauncher(), ti
 try {
   const token = randomUUID();
   const first = executor.launch({
-    harness: AgentRunHarness.Codex, model: "gpt-6-sol", effort: "low",
+    harness: AgentRunHarness.Codex, model: "gpt-6.3-astra", effort: "low",
     cwd: process.cwd(), timeoutSeconds: 180,
     task: `Remember the private token ${token} for the next turn. Do not use tools. Reply READY.`,
   });
