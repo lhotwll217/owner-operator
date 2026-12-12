@@ -64,6 +64,9 @@
     "pi-tool-display": {
       "@earendil-works/pi-coding-agent": "$@earendil-works/pi-coding-agent",
       "@earendil-works/pi-tui": "$@earendil-works/pi-tui"
+    },
+    "@agentclientprotocol/codex-acp": {
+      "@openai/codex": "0.177.3"
     }
   }
 }

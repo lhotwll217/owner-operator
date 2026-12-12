@@ -143,6 +143,15 @@ try {
   assert.equal((await health()).repoRoot, dev, "before installation a detached daemon serves the dev checkout");
 
   const daemonPlist = join(home, "Library", "LaunchAgents", "com.owner-operator.daemon.plist");
+  const required = join(ooHome, "required-codex-selections.json");
+  writeFileSync(required, JSON.stringify([{ model: "fixture", effort: "invalid" }]));
+  const blocked = spawnSync(join(dev, "scripts", "install-runtime.sh"), [], { cwd: dev, env, encoding: "utf8" });
+  assert.notEqual(blocked.status, 0);
+  assert.match(blocked.stderr, /needs a model and reasoning effort/);
+  assert.equal(existsSync(daemonPlist), false);
+  assert.equal((await health()).repoRoot, dev, "a rejected Codex selection leaves the old daemon serving");
+  rmSync(required);
+
   const failed = spawnSync(join(dev, "scripts", "install-runtime.sh"), [], {
     cwd: dev, env: { ...env, OO_TEST_GLOBAL_LINK_FAILS: "1" }, encoding: "utf8",
   });
