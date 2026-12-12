@@ -2,10 +2,10 @@
 // prompt, skills, settings-driven model); frontends (CLI + pi interactive) run it.
 // pi is the engine.
 
-import { closeSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -551,6 +551,8 @@ export function beginWidgetChatTurn(
   stampProvenance(created, provenance);
   created.appendCustomEntry(CHAT_TURN_START, start);
   const file = created.getSessionFile()!;
+  // Pi creates the session directory only when it first writes a session file itself.
+  mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, [created.getHeader(), ...created.getEntries()].map((entry) => `${JSON.stringify(entry)}\n`).join(""), { flag: "wx" });
   return SessionManager.open(file, ooSessionsDir());
 }

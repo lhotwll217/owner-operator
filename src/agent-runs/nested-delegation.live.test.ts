@@ -45,7 +45,7 @@ const waitFor = async <T>(read: () => T | undefined, label: string): Promise<T> 
 };
 try {
   const parent = daemon.agentRuns.launch({
-    harness: AgentRunHarness.Codex, model: "gpt-6-sol", effort: "low",
+    harness: AgentRunHarness.Codex, model: "gpt-6.3-astra", effort: "low",
     cwd: repoRoot, timeoutSeconds: 180,
     task: `Use the shell tool to launch one controlled OO child with \`OO_AGENT=1 ${join(repoRoot, "oo")} runs delegate --harness codex `
       + "--model fixture-child --json --from-session <your exact session id> "

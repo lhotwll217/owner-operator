@@ -32,6 +32,10 @@ else
   RUNTIME="$SRC"
 fi
 
+if [ -f "$OO_HOME/required-codex-selections.json" ]; then
+  (cd "$RUNTIME" && OO_HOME="$OO_HOME" node --import tsx scripts/check-codex-selections.ts "$OO_HOME/required-codex-selections.json")
+fi
+
 # Build before switching anything, then link the global oo before the LaunchAgents, so a failed
 # build or link leaves the previous install in place.
 (cd "$RUNTIME/apps/widget" && swift build -c release >/dev/null)
