@@ -1,10 +1,12 @@
-// Unit: oo's saved-sessions policy. (1) Threads persist ONLY under oo's own home, never
+// Integration: oo's saved-sessions policy. (1) Threads persist ONLY under oo's own home, never
 // pi's default ~/.pi/agent/sessions — locks the isolation invariant. (2) Every stamp is an
 // oo-provenance entry labeling surface/origin/caller repo (+ the calling session id when
 // given), and re-stamping a resumed thread accrues an audit trail.
 import assert from "node:assert";
-import { spawnSync } from "node:child_process";
-import { basename, join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { CALLER_SESSION_ENV } from "../shared/caller-session";
 
@@ -19,11 +21,25 @@ process.chdir(join(originalCwd, "src"));
 assert.equal(ownerOperatorTaskCwd(), process.cwd(), "embedded tools default to the caller's current directory");
 process.chdir(originalCwd);
 
-// The invoking checkout may be a worktree with any name — derive the expectation like git does.
-const toplevel = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
-const repo = basename((toplevel.status === 0 && toplevel.stdout.trim()) || process.cwd());
-
-const p = ooProvenance("chat", "caller-session-123");
+const root = mkdtempSync(join(tmpdir(), "oo-provenance-"));
+const repo = "demo-repo";
+const checkout = join(root, "topic");
+const git = (...args: string[]) => execFileSync("git", args, {
+  cwd: root,
+  env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+});
+let p;
+try {
+  git("init", "-q", repo);
+  git("-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base", "--allow-empty");
+  git("-C", repo, "worktree", "add", "-q", "--detach", checkout, "HEAD");
+  process.chdir(checkout);
+  p = ooProvenance("chat", "caller-session-123");
+  assert.equal(p.callerCwd, process.cwd());
+} finally {
+  process.chdir(originalCwd);
+  rmSync(root, { recursive: true, force: true });
+}
 assert.equal(p.origin, "agent", "--from-session marks the caller as an agent");
 assert.equal(p.fromSession, "caller-session-123", "--from-session lands in provenance");
 assert.equal(p.callerRepo, repo, "caller repo derived from the invoking git checkout");

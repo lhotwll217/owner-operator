@@ -80,7 +80,7 @@ writeFileSync(
 // prompt. It must not become the topic or appear in the sampled conversation.
 const codexId = "0198a111-2222-7333-8444-555555555555";
 const codexCwd = join(home, "dev", "codex-app");
-mkdirSync(codexCwd, { recursive: true });
+git("worktree", "add", "--detach", codexCwd, "HEAD");
 const codexFile = join(home, ".codex", "sessions", "2026", "07", "10", `rollout-2026-07-10T08-30-00-${codexId}.jsonl`);
 mkdirSync(dirname(codexFile), { recursive: true });
 const codexMessage = (role: "user" | "assistant", text: string, ts: string) =>
@@ -380,6 +380,8 @@ try {
   assert.equal(claude.diffAdded, undefined, "no repo at the claude cwd → no delta");
 
   const codex = byId(fresh, codexId)!;
+  assert.equal(codex.repo, "demo-app-x", "the scanner reports the repository behind the linked checkout");
+  assert.equal(codex.project, codexCwd);
   assert.equal(codex.ui, "Codex App", "vscode source hint → Codex App");
   assert.equal(codex.topic, "find the real customer context", "injected plugin catalog is not the topic");
   assert.ok(codex.firstMessages.every((m) => !m.text.includes("recommended_plugins")), "injected plugin catalog is absent from samples");
@@ -540,6 +542,15 @@ try {
   assert.equal(run().count, 20, "visible set unchanged");
   assert.equal(run("--thread", slugId).count, 0, "--thread drill-in cannot reach a blacklisted thread");
   assert.equal(run("--thread", deepId).count, 0, "--thread drill-in cannot reach a lower-level one either");
+
+  const logs = join(home, ".posthog-code", "logs");
+  mkdirSync(logs, { recursive: true });
+  writeFileSync(join(logs, "main.log"), `Creating workspace for task abc in ${codexCwd}\nkey: 'abc:${phCloudId}'\n`);
+  writeFileSync(phCloudFile, phNote({
+    jsonrpc: "2.0", method: "_posthog/progress",
+    params: { sessionId: phCloudId, step: "sandbox", status: "in_progress", label: "Setting up sandbox" },
+  }, at(2)));
+  assert.equal(byId(run(), phCloudId)?.repo, "demo-app-x", "the launch log identifies the linked worktree's repository");
 
   process.stdout.write("ok — scan skill: resolver join, per-source finders (cursor, posthog, pi, opencode, antigravity, grok), origin app, launch-mode (Conductor vs worker), git delta, blacklist\n");
 } finally {

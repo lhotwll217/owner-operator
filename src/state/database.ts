@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { resolveRepo } from "../../packages/core/src/session-cwd.mjs";
 import {
   AGENT_HARNESS_DESCRIPTORS,
   AGENT_RUN_EFFORTS,
@@ -1185,7 +1186,7 @@ export class ThreadDb {
       ...this.liveRuns().filter((run) => !shown.has(run.childSessionId ?? run.id)).map((run) => ({
         id: run.childSessionId ?? run.id,
         source: run.harness,
-        repo: basename(run.cwd),
+        repo: resolveRepo(run.cwd) ?? run.cwd,
         project: run.cwd,
         app: runApp(run),
         surface: null,

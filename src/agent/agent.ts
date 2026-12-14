@@ -5,7 +5,7 @@
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -23,6 +23,7 @@ import {
   type ScheduleExecutionResult,
   type ScheduledPromptRunRequest,
 } from "@owner-operator/core";
+import { resolveRepo } from "../../packages/core/src/session-cwd.mjs";
 import { createAgentRunDeliveryExtension } from "../agent-runs/agent-run-delivery-extension";
 import { repoRoot } from "../shared/repo-root";
 import { createPrivacyToolGuardExtension } from "./privacy-tools";
@@ -283,6 +284,10 @@ export interface OoProvenance {
   };
 }
 
+function callerLocation(cwd: string, root = cwd): Pick<OoProvenance, "callerCwd" | "callerRepo"> {
+  return { callerCwd: cwd, callerRepo: resolveRepo(root) ?? cwd };
+}
+
 export function ooProvenance(surface: OoSurface, fromSession?: string): OoProvenance {
   const cwd = process.cwd();
   const git = spawnSync("git", ["-C", cwd, "rev-parse", "--show-toplevel"], { encoding: "utf8" });
@@ -290,8 +295,7 @@ export function ooProvenance(surface: OoSurface, fromSession?: string): OoProven
   return {
     surface,
     origin: callerSession ? "agent" : "owner",
-    callerCwd: cwd,
-    callerRepo: basename((git.status === 0 && git.stdout.trim()) || cwd),
+    ...callerLocation(cwd, (git.status === 0 && git.stdout.trim()) || cwd),
     fromSession: callerSession,
     ppid: process.ppid,
   };
@@ -537,8 +541,7 @@ export function beginWidgetChatTurn(
   const provenance: OoProvenance = {
     surface: "widget",
     origin: "owner",
-    callerCwd: workspace,
-    callerRepo: basename(workspace),
+    ...callerLocation(workspace),
     ppid: process.ppid,
   };
   const start = { turnId: turn.turnId, ...(turn.sendId ? { sendId: turn.sendId } : {}), question: turn.question };
@@ -643,8 +646,7 @@ export async function runScheduledPrompt(request: ScheduledPromptRunRequest): Pr
   const provenance: OoProvenance = {
     surface: "schedule",
     origin: "scheduler",
-    callerCwd: request.cwd,
-    callerRepo: basename(request.cwd),
+    ...callerLocation(request.cwd),
     ppid: process.ppid,
     schedule: {
       jobId: request.schedule.id,
