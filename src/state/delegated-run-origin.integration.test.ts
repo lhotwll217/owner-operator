@@ -2,7 +2,7 @@
 // names its caller, from launch until it finishes, while an ordinary delegation still nests under
 // its parent and a parent that matches no session leaves its child at the root.
 import assert from "node:assert";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentRunHarness, AgentRunStatus, type ScanRow } from "@owner-operator/core";
@@ -76,11 +76,13 @@ try {
   state.finishAgentRun(remote.id, { status: AgentRunStatus.Completed, resultTail: "fixed", error: null });
   assert.notEqual(rowById("grok-child")?.section, "working", "a finished origin run takes its transcript state");
 
-  writeFileSync(join(dir, ".git"), `gitdir: ${dir}/owner-operator/.git/worktrees/feature\n`);
+  const checkout = join(dir, "owner-operator", ".worktrees", "feature");
+  mkdirSync(checkout, { recursive: true });
+  writeFileSync(join(checkout, ".git"), "gitdir: ../../.git/worktrees/feature\n");
   const local = state.createAgentRun({
     harness: AgentRunHarness.Codex,
     task: "local follow-up",
-    cwd: dir,
+    cwd: checkout,
     parentThreadId: "operator-thread",
     depth: 1,
     timeoutSeconds: 3_600,
@@ -93,13 +95,13 @@ try {
   assert.equal(launched.section, "working");
   assert.equal(launched.awaitingTranscript, true);
   assert.equal(launched.repo, "owner-operator");
-  assert.equal(launched.project, dir);
+  assert.equal(launched.project, checkout);
   state.claimNextPendingAgentRun(3);
   state.recordAgentRunActivity(local.id, { childSessionId: "local-child" });
   assert.equal(rowById("local-child")?.repo, launched.repo);
   assert.equal(rowById("local-child")?.project, launched.project);
   assert.equal(rowById("local-child")?.depth, 1, "a running child nests under its parent before its transcript is indexed");
-  state.recordObservation(scanRow("local-child", "local follow-up work"));
+  state.recordObservation({ ...scanRow("local-child", "local follow-up work"), project: checkout });
   const nested = state.listCurrentSessionState().filter((row) => row.id === "local-child");
   assert.equal(nested.length, 1, "the indexed thread replaces the ledger row");
   assert.equal(nested[0].origin, null);

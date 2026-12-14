@@ -543,6 +543,15 @@ try {
   assert.equal(run("--thread", slugId).count, 0, "--thread drill-in cannot reach a blacklisted thread");
   assert.equal(run("--thread", deepId).count, 0, "--thread drill-in cannot reach a lower-level one either");
 
+  const logs = join(home, ".posthog-code", "logs");
+  mkdirSync(logs, { recursive: true });
+  writeFileSync(join(logs, "main.log"), `Creating workspace for task abc in ${codexCwd}\nkey: 'abc:${phCloudId}'\n`);
+  writeFileSync(phCloudFile, phNote({
+    jsonrpc: "2.0", method: "_posthog/progress",
+    params: { sessionId: phCloudId, step: "sandbox", status: "in_progress", label: "Setting up sandbox" },
+  }, at(2)));
+  assert.equal(byId(run(), phCloudId)?.repo, "demo-app-x", "the launch log identifies the linked worktree's repository");
+
   process.stdout.write("ok — scan skill: resolver join, per-source finders (cursor, posthog, pi, opencode, antigravity, grok), origin app, launch-mode (Conductor vs worker), git delta, blacklist\n");
 } finally {
   rmSync(home, { recursive: true, force: true });

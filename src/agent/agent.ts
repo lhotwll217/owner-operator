@@ -284,6 +284,10 @@ export interface OoProvenance {
   };
 }
 
+function callerLocation(cwd: string, root = cwd): Pick<OoProvenance, "callerCwd" | "callerRepo"> {
+  return { callerCwd: cwd, callerRepo: resolveRepo(root) ?? cwd };
+}
+
 export function ooProvenance(surface: OoSurface, fromSession?: string): OoProvenance {
   const cwd = process.cwd();
   const git = spawnSync("git", ["-C", cwd, "rev-parse", "--show-toplevel"], { encoding: "utf8" });
@@ -291,8 +295,7 @@ export function ooProvenance(surface: OoSurface, fromSession?: string): OoProven
   return {
     surface,
     origin: callerSession ? "agent" : "owner",
-    callerCwd: cwd,
-    callerRepo: resolveRepo((git.status === 0 && git.stdout.trim()) || cwd) ?? cwd,
+    ...callerLocation(cwd, (git.status === 0 && git.stdout.trim()) || cwd),
     fromSession: callerSession,
     ppid: process.ppid,
   };
@@ -538,8 +541,7 @@ export function beginWidgetChatTurn(
   const provenance: OoProvenance = {
     surface: "widget",
     origin: "owner",
-    callerCwd: workspace,
-    callerRepo: resolveRepo(workspace) ?? workspace,
+    ...callerLocation(workspace),
     ppid: process.ppid,
   };
   const start = { turnId: turn.turnId, ...(turn.sendId ? { sendId: turn.sendId } : {}), question: turn.question };
@@ -644,8 +646,7 @@ export async function runScheduledPrompt(request: ScheduledPromptRunRequest): Pr
   const provenance: OoProvenance = {
     surface: "schedule",
     origin: "scheduler",
-    callerCwd: request.cwd,
-    callerRepo: resolveRepo(request.cwd) ?? request.cwd,
+    ...callerLocation(request.cwd),
     ppid: process.ppid,
     schedule: {
       jobId: request.schedule.id,

@@ -6,7 +6,7 @@
 // zero-install skills run the exact code the gateway and wrappers use.
 
 import { closeSync, fstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 /**
  * The session's working directory, read from the first record that carries one. Claude
@@ -87,7 +87,7 @@ export function resolveRepo(cwd) {
     const dotGit = join(cwd, ".git");
     if (statSync(dotGit).isFile()) {
       const m = /gitdir:\s*(.+?)\/\.git\/worktrees\//.exec(readFileSync(dotGit, "utf8"));
-      if (m) return basename(m[1].trim());
+      if (m) return basename(resolve(cwd, m[1].trim()));
     }
   } catch { /* dir gone or not a worktree → fall through */ }
   return basename(cwd);
