@@ -80,7 +80,7 @@ writeFileSync(
 // prompt. It must not become the topic or appear in the sampled conversation.
 const codexId = "0198a111-2222-7333-8444-555555555555";
 const codexCwd = join(home, "dev", "codex-app");
-mkdirSync(codexCwd, { recursive: true });
+git("worktree", "add", "--detach", codexCwd, "HEAD");
 const codexFile = join(home, ".codex", "sessions", "2026", "07", "10", `rollout-2026-07-10T08-30-00-${codexId}.jsonl`);
 mkdirSync(dirname(codexFile), { recursive: true });
 const codexMessage = (role: "user" | "assistant", text: string, ts: string) =>
@@ -380,6 +380,8 @@ try {
   assert.equal(claude.diffAdded, undefined, "no repo at the claude cwd → no delta");
 
   const codex = byId(fresh, codexId)!;
+  assert.equal(codex.repo, "demo-app-x", "the scanner reports the repository behind the linked checkout");
+  assert.equal(codex.project, codexCwd);
   assert.equal(codex.ui, "Codex App", "vscode source hint → Codex App");
   assert.equal(codex.topic, "find the real customer context", "injected plugin catalog is not the topic");
   assert.ok(codex.firstMessages.every((m) => !m.text.includes("recommended_plugins")), "injected plugin catalog is absent from samples");

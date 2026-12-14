@@ -5,7 +5,7 @@
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -23,6 +23,7 @@ import {
   type ScheduleExecutionResult,
   type ScheduledPromptRunRequest,
 } from "@owner-operator/core";
+import { resolveRepo } from "../../packages/core/src/session-cwd.mjs";
 import { createAgentRunDeliveryExtension } from "../agent-runs/agent-run-delivery-extension";
 import { repoRoot } from "../shared/repo-root";
 import { createPrivacyToolGuardExtension } from "./privacy-tools";
@@ -291,7 +292,7 @@ export function ooProvenance(surface: OoSurface, fromSession?: string): OoProven
     surface,
     origin: callerSession ? "agent" : "owner",
     callerCwd: cwd,
-    callerRepo: basename((git.status === 0 && git.stdout.trim()) || cwd),
+    callerRepo: resolveRepo((git.status === 0 && git.stdout.trim()) || cwd) ?? cwd,
     fromSession: callerSession,
     ppid: process.ppid,
   };
@@ -538,7 +539,7 @@ export function beginWidgetChatTurn(
     surface: "widget",
     origin: "owner",
     callerCwd: workspace,
-    callerRepo: basename(workspace),
+    callerRepo: resolveRepo(workspace) ?? workspace,
     ppid: process.ppid,
   };
   const start = { turnId: turn.turnId, ...(turn.sendId ? { sendId: turn.sendId } : {}), question: turn.question };
@@ -644,7 +645,7 @@ export async function runScheduledPrompt(request: ScheduledPromptRunRequest): Pr
     surface: "schedule",
     origin: "scheduler",
     callerCwd: request.cwd,
-    callerRepo: basename(request.cwd),
+    callerRepo: resolveRepo(request.cwd) ?? request.cwd,
     ppid: process.ppid,
     schedule: {
       jobId: request.schedule.id,
