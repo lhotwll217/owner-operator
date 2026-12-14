@@ -2,7 +2,7 @@
 // names its caller, from launch until it finishes, while an ordinary delegation still nests under
 // its parent and a parent that matches no session leaves its child at the root.
 import assert from "node:assert";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentRunHarness, AgentRunStatus, type ScanRow } from "@owner-operator/core";
@@ -76,6 +76,7 @@ try {
   state.finishAgentRun(remote.id, { status: AgentRunStatus.Completed, resultTail: "fixed", error: null });
   assert.notEqual(rowById("grok-child")?.section, "working", "a finished origin run takes its transcript state");
 
+  writeFileSync(join(dir, ".git"), `gitdir: ${dir}/owner-operator/.git/worktrees/feature\n`);
   const local = state.createAgentRun({
     harness: AgentRunHarness.Codex,
     task: "local follow-up",
@@ -91,8 +92,12 @@ try {
   assert.equal(launched.depth, 1, "the ledger row nests under its parent");
   assert.equal(launched.section, "working");
   assert.equal(launched.awaitingTranscript, true);
+  assert.equal(launched.repo, "owner-operator");
+  assert.equal(launched.project, dir);
   state.claimNextPendingAgentRun(3);
   state.recordAgentRunActivity(local.id, { childSessionId: "local-child" });
+  assert.equal(rowById("local-child")?.repo, launched.repo);
+  assert.equal(rowById("local-child")?.project, launched.project);
   assert.equal(rowById("local-child")?.depth, 1, "a running child nests under its parent before its transcript is indexed");
   state.recordObservation(scanRow("local-child", "local follow-up work"));
   const nested = state.listCurrentSessionState().filter((row) => row.id === "local-child");
@@ -101,6 +106,8 @@ try {
   assert.equal(nested[0].parentThreadId, "operator-thread");
   assert.equal(nested[0].depth, 1, "a run without an origin nests under its parent");
   assert.equal(nested[0].awaitingTranscript, false);
+  assert.equal(nested[0].repo, launched.repo);
+  assert.equal(nested[0].project, launched.project);
 
   const orphan = state.createAgentRun({
     harness: AgentRunHarness.Codex,
