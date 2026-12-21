@@ -25,7 +25,7 @@ const rules = [
   {
     category: "tool_call",
     includeOption: "includeTools",
-    pattern: /^\s*\[(?:Bash|Read|Edit|Write|Grep|Glob|Tool|WebFetch|Agent|Skill):/,
+    pattern: /^\s*\[(?:Bash|Read|Edit|Write|Grep|Glob|Tool|WebFetch|Agent|Skill|Exec|Shell|TodoWrite|Task)(?::|\])/,
   },
   { category: "compaction_boilerplate", pattern: /^\s*This session is being continued from a previous conversation/ },
   { category: "eval_grader", pattern: /^\s*\[\{"role":"system","content":"You are grading\b/ },
@@ -44,4 +44,9 @@ export function classifyMessageNoise(text, { includeTools = false, includeSkillB
     };
   }
   return null;
+}
+
+export function stripInlineToolBlocks(text) {
+  const match = /\n\[(?:Bash|Read|Edit|Write|Grep|Glob|Tool|WebFetch|Agent|Skill|Exec|Shell|TodoWrite|Task)(?::[^\n]*)?\][\s\S]*$/.exec(text);
+  return match ? text.slice(0, match.index).trim() : text;
 }

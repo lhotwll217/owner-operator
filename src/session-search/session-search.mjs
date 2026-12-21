@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { SESSION_SEARCH_PASSTHROUGH_VALUE_FLAGS } from "./flags.mjs";
 import { archiveStores, openArchive } from "./archive.mjs";
 import { SEARCH_HELP } from "./help.mjs";
-import { classifyMessageNoise } from "./noise.mjs";
+import { classifyMessageNoise, stripInlineToolBlocks } from "./noise.mjs";
 import {
   agentsviewMessages,
   detectAgentsview,
@@ -385,10 +385,11 @@ async function archiveWindow(url, id, transcript, around, before, after) {
     const rawText = [content, thinking_text, includeTools && tool_calls?.length
       ? JSON.stringify(tool_calls) : null].filter(Boolean).join("\n");
     const noise = classifyMessageNoise(rawText, { includeTools, includeSkillBodies });
+    const stripped = !includeTools && !directRead && !noise ? stripInlineToolBlocks(rawText) : rawText;
     return {
       index: ordinal, role, timestamp, time: Date.parse(timestamp),
       rawText,
-      text: noise?.replacement ?? rawText,
+      text: noise?.replacement ?? stripped,
       ...(noise ? { noiseCategory: noise.category } : {}),
       ...(noise?.category === "skill_body" ? { skillBody: true } : {}),
     };
@@ -535,7 +536,11 @@ async function agentsviewOutput(url) {
       if (String(hit.transcript_revision) !== transcript.revision) { unmappedDropped++; continue; }
       messages = await archiveWindow(url, hit.session_id, transcript, hit.ordinal, before, after);
       const message = messages.find(row => row.index === hit.ordinal);
-      if (message?.rawText && matcherFor(hit)(message.rawText)) found = { message };
+      if (message?.rawText && matcherFor(hit)(message.rawText)) {
+        found = !directRead && !includeTools && !message.noiseCategory &&
+          message.text !== message.rawText && !matcherFor(hit)(message.text)
+          ? { hidden: true } : { message };
+      }
     } else if (hit.agent === "opencode") {
       transcript = openCodeTranscript(id);
       if (!transcript) {

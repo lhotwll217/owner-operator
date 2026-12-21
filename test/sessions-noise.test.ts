@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyMessageNoise } from "../src/session-search/noise.mjs";
+import { classifyMessageNoise, stripInlineToolBlocks } from "../src/session-search/noise.mjs";
 
 const skillBodies = [
   ["Base directory for this skill: /tmp/skills/poteto-mode/\nSkill instructions", "poteto-mode"],
@@ -39,7 +39,7 @@ for (const [category, text] of noise) {
 
 const tools = [
   ...["Path", "CommandLine", "Query", "SearchPath", "Target", "DirectoryPath", "Url"].map(key => `{"${key}":"value"}`),
-  ...["Bash", "Read", "Edit", "Write", "Grep", "Glob", "Tool", "WebFetch", "Agent", "Skill"].map(name => `[${name}: arguments]`),
+  ...["Bash", "Read", "Edit", "Write", "Grep", "Glob", "Tool", "WebFetch", "Agent", "Skill", "Exec", "Shell", "TodoWrite", "Task"].flatMap(name => [`[${name}: arguments]`, `[${name}]\n$ echo evidence`]),
 ];
 for (const text of tools) {
   test(`tool calls respect includeTools: ${text}`, () => {
@@ -64,5 +64,29 @@ for (const text of [
 ]) {
   test(`normal text survives: ${text}`, () => {
     assert.equal(classifyMessageNoise(text), null);
+  });
+}
+
+for (const name of ["Bash", "Read", "Edit", "Write", "Grep", "Glob", "Tool", "WebFetch", "Agent", "Skill", "Exec", "Shell", "TodoWrite", "Task"]) {
+  test(`strips trailing ${name} blocks while preserving readable text`, () => {
+    for (const prefix of ["Useful prose", "[Thinking]\nuseful note\n[/Thinking]"]) {
+      for (const header of [`[${name}]`, `[${name}: arguments]`]) {
+        assert.equal(stripInlineToolBlocks(`  ${prefix} \n${header}\n$ echo evidence\nmore output`), prefix);
+      }
+    }
+  });
+}
+
+for (const text of [
+  "  Useful prose\nwith whitespace  ",
+  "[Thinking]\nuseful note\n[/Thinking]\n",
+  "Prose mentions [Bash] inline",
+  "Prose\n[Bashful]\nreadable text",
+  "Prose\n[Unknown: arguments]\nreadable text",
+  "[Bash]\n$ echo evidence",
+  "",
+]) {
+  test(`text without an inline tool block is unchanged: ${text}`, () => {
+    assert.equal(stripInlineToolBlocks(text), text);
   });
 }

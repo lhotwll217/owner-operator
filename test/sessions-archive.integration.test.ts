@@ -106,6 +106,33 @@ try {
   assert.match(await run("--session", expected[0]!, "--at", "42"), /Base directory for this skill: \/tmp\/poteto-mode/);
   messageText = '{"Query":"evidence"}';
   assert.equal(JSON.parse(await run("--query", "evidence", "--include-tools", "--json")).shown, 3);
+  for (const text of [
+    "[Bash]\n$ echo evidence",
+    "[Thinking]\nuseful note\n[/Thinking]\n[Bash]\n$ echo evidence",
+    "useful note\n[Bash: echo evidence]\noutput",
+  ]) {
+    messageText = text;
+    const filtered = JSON.parse(await run("--query", "evidence", "--json"));
+    assert.equal(filtered.shown, 0);
+    assert.equal(filtered.toolHitsDropped, 3);
+    assert.equal(filtered.unmappedDropped, undefined);
+    const included = JSON.parse(await run("--query", "evidence", "--include-tools", "--json"));
+    assert.equal(included.shown, 3);
+    assert.equal(included.toolHitsDropped, undefined);
+    for (const match of included.matches) assert.equal(match.match.text, text);
+    const direct = await run("--session", expected[0]!, "--at", "42");
+    assert.ok(direct.includes(`[42]* user: ${text}\n`), "direct reads retain the full raw message");
+    if (text.includes("useful note")) {
+      const readable = JSON.parse(await run("--query", "useful note", "--json"));
+      assert.equal(readable.shown, 3);
+      assert.equal(readable.toolHitsDropped, undefined);
+      for (const match of readable.matches) {
+        assert.equal(match.match.text, text.startsWith("[Thinking]")
+          ? "[Thinking]\nuseful note\n[/Thinking]" : "useful note");
+      }
+      assert.doesNotMatch(JSON.stringify(readable), /Bash|echo evidence|rawText/);
+    }
+  }
   messageText = "Use the poteto-mode skill for evidence";
   contextRows = [
     { ordinal: 40, role: "user", content: "Base directory for this skill: /tmp/poteto-mode\nsecret body" },
