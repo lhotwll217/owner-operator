@@ -1,7 +1,7 @@
 // `oo search --help`: every flag the wrapper accepts and how to search with them. The wrapper
 // prints it, `oo search --help` prints it without the daemon, and the Operator's prompt embeds it
 // through helpTree(), so every agent reads one copy.
-export const SEARCH_HELP = `Usage: oo search (--query TEXT | --skim ID | --session ID --at INDEX) [options]
+export const SEARCH_HELP = `Usage: oo search (--coverage | --query TEXT | --skim ID | --session ID --at INDEX) [options]
 
 Privacy-aware transcript search, run by the daemon. Search transcripts only through \`oo search\`;
 reading transcript files directly or calling the vendored primitive bypasses the privacy policy.
@@ -13,12 +13,12 @@ explicit.
 
 Modes (use one; a query may add --session ID as its scope):
   --query TEXT              literal search; the text may begin with dashes, such as --units
-  --skim ID                 one session, bounded: short sessions whole, long ones head/tail kept
-                            and the middle sampled
+  --coverage                local archive counts by provider, including eligibility and gaps
+  --skim ID                 bounded session preview, first and last ten archive messages
   --session ID --at INDEX   open the messages around one index from a hit's idx=
 Query flags:
-  --any                     match any word (whitespace or | delimit terms); rarest hits rank
-                            first, per-word hit counts reported
+  --any                     match any word (whitespace or | delimit terms). For rarity ranking
+                            and per-word counts on plain files use --backend session-grep
   --candidates              group hits by session before limits; one best pointer per session
                             (only with --query)
   --regex                   treat --query as a JavaScript regex, case-insensitive unless
@@ -37,7 +37,8 @@ Query flags:
                             (both need the agentsview backend; on session-grep they run as --any)
 Scope and output:
   --owner-operator          Owner Operator history only
-  --target-type claude|codex|pi|opencode|all   one transcript format (--source is an alias)
+  --target-type TYPE        configured source, e.g. antigravity, codex, cursor, claude, pi,
+                            opencode, or all (default). --source is an alias
   --target-root DIR         a configured transcript-store root; a project cwd is not one, so with
                             a DB session id use --skim ID instead
   --limit N                 max matching messages (sessions with --candidates), default 20
@@ -47,16 +48,18 @@ Scope and output:
   --backend auto|agentsview|session-grep
                             discovery engine, default auto (see Backends)
 
-Backends: a discovery query (--query without --session) runs on agentsview when its daemon is
-running, otherwise on session-grep. The header names the backend and, after a fallback, its
-backend_note. --any, --case-sensitive, --include-skill-bodies, --sort oldest|file, --target-root,
---owner-operator, --skim, and --session always run on session-grep. agentsview reports lower
-bounds instead of totals (message_matches_at_least or candidate_sessions_at_least, plus
-more_available) and counts the hits it cannot point at or that session-grep would hide
-(tool_hits_dropped, skill_body_hits_dropped, outside_sources_dropped, unmapped_dropped). A Claude, Codex, or Pi hit's id and idx
-open with --session ID --at IDX on either backend; use --backend session-grep for exact totals. OpenCode
-sessions live in a database session-grep cannot read, so only agentsview searches them, and an
-OpenCode hit opens with agentsview session messages opencode:ID --around IDX.
+Backends: a running local AgentsView serves discovery and opens its own results. Keep the
+complete av: ID and idx together for --session ID --at IDX, --skim ID or --session ID --query TEXT.
+These are archive ordinals. Never substitute a file index. All reads recheck store permissions
+and the blacklist. AgentsView reports lower bounds, more_available and dropped hits.
+--coverage shows indexed and eligible session counts. Empty sessions have no messages, outside
+means no verified store, blocked means a privacy check failed, and reviews are excluded from
+discovery. Counts describe the local archive even if the daemon is offline.
+
+Plain file IDs, --case-sensitive, --include-skill-bodies, --sort oldest|file and --target-root
+use session-grep. Its fallback covers plain Claude, Codex and Pi JSONL only. The header reports
+backend and backend_note. archive_unavailable=true means legacy file mapping with limited
+coverage. Use --backend agentsview to require the service. An av: ID never falls back to files.
 
 Choose the lightest mode:
   Known session          use its stable id directly: a scoped query for one fact, --skim for a
@@ -74,9 +77,8 @@ Choose the lightest mode:
                          --candidates --limit 8, then drill into promising pointers. On the
                          agentsview backend, a paraphrased question goes to --hybrid
                          --candidates --limit 8 instead.
-  Exhaustive claim       explicit time and source scope. Put independent anchor variants into one
-                         --any query and use its word_hits, match totals, and omissions as the
-                         coverage report. Search again only when retrieved evidence grounds a new
+  Exhaustive claim       check --coverage and use explicit time and source scope. Only
+                         session-grep reports word_hits and file match totals. Search again only when retrieved evidence grounds a new
                          term or the report shows incomplete coverage; then qualify any absence or
                          completeness claim.
 Modes can change after a result: zero hits warrant reformulation, several plausible sessions
@@ -86,9 +88,8 @@ query, candidate, skim, window sequence.
 Evidence rules:
   - Execution evidence: to establish what an agent actually read, called, changed, or verified,
     MUST use --include-tools and inspect the relevant calls and results. Conversation-only search
-    cannot establish that an action did or did not occur. Tool results use the user role, not
-    owner authorship; use --role all to see calls and results together. Message indexes change
-    with this flag: keep it when following an id/idx into a scoped query, window, or skim.
+    cannot establish that an action did or did not occur. Use --role all and keep --include-tools
+    when following a pointer. Tool output does not imply user authorship.
   - Readable reasoning traces are searched by default; tool calls, tool results, and injected
     skill bodies only when requested.
   - Multi-word text is one literal phrase. Use --any when several independent terms should

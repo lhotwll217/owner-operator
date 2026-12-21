@@ -43,13 +43,14 @@ export declare function searchAgentsview(
     includeTools?: boolean;
     activeSince?: string | null;
     activeUntil?: string | null;
+    sessionId?: string;
     cursor?: number;
   },
 ): Promise<{ matches: AgentsviewHit[]; nextCursor: number }>;
 export declare function agentsviewMessages(
   url: string,
   sessionId: string,
-  options: { around: number; before: number; after: number },
+  options: { around: number; before: number; after: number; revision?: string },
 ): Promise<AgentsviewMessage[]>;
 export declare function stableIdOf(agentsviewSessionId: string): string;
 export declare function transcriptMessages(

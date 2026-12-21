@@ -65,9 +65,9 @@ How the pinned runtime works: [docs/daemon.md](docs/daemon.md#pinned-runtime).
 
 ### Transcript search with AgentsView
 
-`oo search` uses [agentsview](https://github.com/kenn-io/agentsview) for discovery queries when
-its daemon is running, and adds `--semantic` and `--hybrid` (search by meaning) on top of
-session-grep's exact search. Without a running daemon, `oo search` falls back to session-grep.
+Run `oo search --coverage` to check [local search coverage](docs/sessions.md#search-coverage).
+`oo search` uses [AgentsView](https://github.com/kenn-io/agentsview) for discovery and retrieval.
+See `oo search --help` for fallback limits.
 
 On macOS, onboarding offers to install agentsview, add Owner Operator's own sessions to its
 sources, start it at login with telemetry off, index everything, and prove `oo search` answers
