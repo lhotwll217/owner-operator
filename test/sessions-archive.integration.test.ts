@@ -99,7 +99,12 @@ try {
     const scoped = JSON.parse(await run("--session", expected[0]!, "--query", "evidence", "--json"));
     assert.equal(scoped.shown, 1, "explicit session queries retain noise hits");
     assert.equal(scoped[counter!], undefined);
+    assert.match(scoped.matches[0].match.text, /evidence/, "scoped queries show matched text rather than placeholder");
   }
+  messageText = "Base directory for this skill: /tmp/poteto-mode\nevidence";
+  assert.equal(JSON.parse(await run("--query", "evidence", "--include-skill-bodies", "--json")).shown, 3);
+  assert.match(await run("--session", expected[0]!, "--at", "42"), /Base directory for this skill: \/tmp\/poteto-mode/);
+  messageText = '{"Query":"evidence"}';
   assert.equal(JSON.parse(await run("--query", "evidence", "--include-tools", "--json")).shown, 3);
   messageText = "Use the poteto-mode skill for evidence";
   contextRows = [

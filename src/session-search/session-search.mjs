@@ -364,7 +364,7 @@ function chooseEngine() {
     : targetRoot ? "--target-root"
     : !archive && passthrough.includes("--any") && !semantic && !hybrid ? "--any"
     : passthrough.includes("--case-sensitive") ? "--case-sensitive"
-    : passthrough.includes("--include-skill-bodies") ? "--include-skill-bodies"
+    : !archive && passthrough.includes("--include-skill-bodies") ? "--include-skill-bodies"
     : (valueOf("--sort") ?? "newest") !== "newest" ? `--sort ${valueOf("--sort")}`
     : null;
   if (unsupported) {
@@ -380,7 +380,7 @@ function chooseEngine() {
 async function archiveWindow(url, id, transcript, around, before, after) {
   const rows = await agentsviewMessages(url, id, { around, before, after, revision: transcript.revision });
   const includeTools = passthrough.includes("--include-tools");
-  const includeSkillBodies = passthrough.includes("--include-skill-bodies");
+  const includeSkillBodies = passthrough.includes("--include-skill-bodies") || directRead;
   return rows.map(({ ordinal, role, timestamp, content, thinking_text, tool_calls }) => {
     const rawText = [content, thinking_text, includeTools && tool_calls?.length
       ? JSON.stringify(tool_calls) : null].filter(Boolean).join("\n");
