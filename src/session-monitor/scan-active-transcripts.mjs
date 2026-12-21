@@ -43,7 +43,7 @@ import {
 } from "../../packages/core/src/session-hosts.mjs";
 import { loadActiveWindow, parseWindowMs } from "../../packages/core/src/settings.mjs";
 import { isInjectedOwnerText, isSessionBoilerplate } from "../../packages/core/src/session-text.mjs";
-import { ownerOperatorProvenance } from "../../packages/core/src/session-cwd.mjs";
+import { ownerOperatorProvenance, resolveRepo } from "../../packages/core/src/session-cwd.mjs";
 
 /** How a daemon-run widget chat turn ended, as its `oo-chat-turn-end` entry records it. */
 const CHAT_TURN_ENDS = ["completed", "stopped", "error", "interrupted"];
@@ -406,21 +406,6 @@ function gitDiffStat(cwd) {
   return stat;
 }
 
-// Resolve the real repo name for a cwd. Normal checkout → its own folder. Git worktree
-// (Conductor workspace) → <cwd>/.git is a FILE "gitdir: <repo>/.git/worktrees/<name>", so
-// take the repo from that path instead of the worktree codename. Best-effort; falls back
-// to the cwd leaf when the dir is gone or not a worktree.
-function realRepo(cwd) {
-  try {
-    const dotGit = join(cwd, ".git");
-    if (statSync(dotGit).isFile()) {
-      const m = /gitdir:\s*(.+?)\/\.git\/worktrees\//.exec(readFileSync(dotGit, "utf8"));
-      if (m) return basename(m[1].trim());
-    }
-  } catch { /* dir gone or not a worktree → fall through */ }
-  return basename(cwd);
-}
-
 // PostHog Code cloud tasks: when one dies/finishes during provisioning its session log (the only
 // thing the scan reads per thread) freezes — no repo line, stuck `in_progress`. The desktop app's
 // main.log holds the truth, keyed by the task-run id (== the session dir). Parse it ONCE, lazily,
@@ -439,7 +424,7 @@ function posthogMainLog() {
   let prev = "";
   for (const line of raw.split("\n")) {
     const w = /Creating workspace for task ([0-9a-f-]+) in (.+?)(?: \(mode:|$)/.exec(line);
-    if (w) { repoByTask.set(w[1], realRepo(w[2].trim())); prev = line; continue; }
+    if (w) { repoByTask.set(w[1], resolveRepo(w[2].trim())); prev = line; continue; }
     const k = /key: '([0-9a-f-]+):([0-9a-f-]+)'/.exec(line);
     if (k) {
       taskByRun.set(k[2], k[1]);
@@ -722,7 +707,7 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
     ? ooProvenance.callerRepo
     : source === "posthog-code" && pcRepo && project === "(unknown)"
     ? pcRepo
-    : project === "(unknown)" ? "(unknown)" : realRepo(project);
+    : project === "(unknown)" ? "(unknown)" : resolveRepo(project);
 
   // real user-facing conversation (drop injected boilerplate turns)
   const records = msgs.filter((m) => !isSessionBoilerplate(m.text));
