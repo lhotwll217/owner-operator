@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { SESSION_SEARCH_PASSTHROUGH_VALUE_FLAGS } from "./flags.mjs";
 import { archiveStores, openArchive } from "./archive.mjs";
 import { SEARCH_HELP } from "./help.mjs";
+import { classifyMessageNoise } from "./noise.mjs";
 import {
   agentsviewMessages,
   detectAgentsview,
@@ -378,11 +379,20 @@ function chooseEngine() {
 
 async function archiveWindow(url, id, transcript, around, before, after) {
   const rows = await agentsviewMessages(url, id, { around, before, after, revision: transcript.revision });
-  return rows.map(({ ordinal, role, timestamp, content, thinking_text, tool_calls }) => ({
-    index: ordinal, role, timestamp, time: Date.parse(timestamp),
-    text: [content, thinking_text, passthrough.includes("--include-tools") && tool_calls?.length
-      ? JSON.stringify(tool_calls) : null].filter(Boolean).join("\n"),
-  }));
+  const includeTools = passthrough.includes("--include-tools");
+  const includeSkillBodies = passthrough.includes("--include-skill-bodies");
+  return rows.map(({ ordinal, role, timestamp, content, thinking_text, tool_calls }) => {
+    const rawText = [content, thinking_text, includeTools && tool_calls?.length
+      ? JSON.stringify(tool_calls) : null].filter(Boolean).join("\n");
+    const noise = classifyMessageNoise(rawText, { includeTools, includeSkillBodies });
+    return {
+      index: ordinal, role, timestamp, time: Date.parse(timestamp),
+      rawText,
+      text: noise?.replacement ?? rawText,
+      ...(noise ? { noiseCategory: noise.category } : {}),
+      ...(noise?.category === "skill_body" ? { skillBody: true } : {}),
+    };
+  });
 }
 
 async function browseArchive(url) {
@@ -471,6 +481,7 @@ async function agentsviewOutput(url) {
   let unmappedDropped = 0;
   let toolHitsDropped = 0;
   let skillBodyHitsDropped = 0;
+  let noiseHitsDropped = 0;
   // Policy and mapping drop hits after agentsview ranks them, so read a few more pages, as the
   // session-grep path over-fetches for its blacklist, rather than return a short page.
   let cursor = 0;
@@ -524,7 +535,7 @@ async function agentsviewOutput(url) {
       if (String(hit.transcript_revision) !== transcript.revision) { unmappedDropped++; continue; }
       messages = await archiveWindow(url, hit.session_id, transcript, hit.ordinal, before, after);
       const message = messages.find(row => row.index === hit.ordinal);
-      if (message?.text && matcherFor(hit)(message.text)) found = { message };
+      if (message?.rawText && matcherFor(hit)(message.rawText)) found = { message };
     } else if (hit.agent === "opencode") {
       transcript = openCodeTranscript(id);
       if (!transcript) {
@@ -566,7 +577,13 @@ async function agentsviewOutput(url) {
       continue;
     }
     const { message } = found;
-    if (message.skillBody) {
+    if (!directRead && message.noiseCategory) {
+      if (message.noiseCategory === "skill_body") skillBodyHitsDropped += 1;
+      else if (message.noiseCategory === "tool_call") toolHitsDropped += 1;
+      else noiseHitsDropped += 1;
+      continue;
+    }
+    if (message.skillBody && !message.noiseCategory) {
       skillBodyHitsDropped += 1;
       continue;
     }
@@ -614,7 +631,8 @@ async function agentsviewOutput(url) {
   } else {
     const shown = located.slice(0, limit);
     output.matches = shown.map(({ hit, id, transcript, messages, message }) => {
-      const view = messages.filter((candidate) => candidate.text);
+      const view = messages.filter((candidate) => candidate.text &&
+        (!candidate.noiseCategory || candidate.noiseCategory === "skill_body"));
       const at = view.findIndex((candidate) => candidate.index >= message.index);
       const end = at < 0 ? view.length : at;
       const context = (candidate) => ({ role: candidate.role, text: truncate(candidate.text, CONTEXT_PREVIEW_CHARS), timestamp: candidate.timestamp });
@@ -641,6 +659,7 @@ async function agentsviewOutput(url) {
   if (unmappedDropped) output.unmappedDropped = unmappedDropped;
   if (toolHitsDropped) output.toolHitsDropped = toolHitsDropped;
   if (skillBodyHitsDropped) output.skillBodyHitsDropped = skillBodyHitsDropped;
+  if (noiseHitsDropped) output.noiseHitsDropped = noiseHitsDropped;
   return { output, blacklistedDropped };
 }
 
@@ -833,6 +852,7 @@ function renderText(output, context) {
       `${output.regex ? " regex=true" : ""}` +
       `${output.outsideSourcesDropped ? ` outside_sources_dropped=${output.outsideSourcesDropped}` : ""}` +
       `${output.unmappedDropped ? ` unmapped_dropped=${output.unmappedDropped}` : ""}` +
+      `${output.noiseHitsDropped ? ` noise_hits_dropped=${output.noiseHitsDropped}` : ""}` +
       `${output.toolHitsDropped ? ` tool_hits_dropped=${output.toolHitsDropped} (add --include-tools)` : ""}` +
       `${output.skillBodyHitsDropped ? ` skill_body_hits_dropped=${output.skillBodyHitsDropped} (add --include-skill-bodies)` : ""}` +
       `${context.targetType !== "all" ? ` target_type=${context.targetType}` : ""}` +

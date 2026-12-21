@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { classifyMessageNoise } from "../src/session-search/noise.mjs";
+
+const skillBodies = [
+  ["Base directory for this skill: /tmp/skills/poteto-mode/\nSkill instructions", "poteto-mode"],
+  ["<skill>\n<name> poteto-mode </name>\nSkill instructions</skill>", "poteto-mode"],
+];
+
+for (const [text, name] of skillBodies) {
+  test(`skill body becomes invocation evidence: ${text}`, () => {
+    assert.deepEqual(classifyMessageNoise(text), {
+      category: "skill_body", replacement: `[skill body omitted: ${name}]`,
+    });
+    assert.equal(classifyMessageNoise(text, { includeSkillBodies: true }), null);
+    assert.equal(classifyMessageNoise(text, { includeTools: true })?.category, "skill_body");
+  });
+}
+
+const noise = [
+  ["claude_hook_log", "Hook name: on-start\n\nHook event: SessionStart\nlog"],
+  ["heartbeat", "<heartbeat>\n<automation_id>demo</automation_id>"],
+  ["task_notification", "<task-notification>completed</task-notification>"],
+  ["antigravity_internal", "agent_misalignment_response internal text"],
+  ["antigravity_internal", "agent_misalignment_response_generation internal text"],
+  ["compaction_boilerplate", "This session is being continued from a previous conversation that ran out of context."],
+  ["eval_grader", '[{"role":"system","content":"You are grading an answer"}]'],
+  ["eval_grader", "This is a fresh, private, closed-packet evaluation. Follow instructions."],
+  ["interrupted_stub", "[Request interrupted by user]"],
+  ["interrupted_stub", "[Request interrupted by user for tool use]"],
+];
+
+for (const [category, text] of noise) {
+  test(`classifies ${category}: ${text}`, () => {
+    assert.deepEqual(classifyMessageNoise(` \n${text}\n `), { category });
+    assert.deepEqual(classifyMessageNoise(text, { includeTools: true, includeSkillBodies: true }), { category });
+  });
+}
+
+const tools = [
+  ...["Path", "CommandLine", "Query", "SearchPath", "Target", "DirectoryPath", "Url"].map(key => `{"${key}":"value"}`),
+  ...["Bash", "Read", "Edit", "Write", "Grep", "Glob", "Tool", "WebFetch", "Agent", "Skill"].map(name => `[${name}: arguments]`),
+];
+for (const text of tools) {
+  test(`tool calls respect includeTools: ${text}`, () => {
+    assert.deepEqual(classifyMessageNoise(` \n${text}`), { category: "tool_call" });
+    assert.equal(classifyMessageNoise(text, { includeTools: true }), null);
+    assert.equal(classifyMessageNoise(text, { includeSkillBodies: true })?.category, "tool_call");
+  });
+}
+
+for (const text of [
+  "Use the poteto-mode skill",
+  "I used the poteto-mode skill to implement the change.",
+  "poteto-mode",
+  "Please explain Base directory for this skill: /tmp/skills/demo",
+  "The log says Hook name: on-start\nHook event: SessionStart",
+  "Explain <skill><name>poteto-mode</name></skill>",
+  "[Request interrupted by user] followed by a real message",
+  "agent_misalignment_response_extra",
+  "Hook name: on-start without an event",
+  '{"ordinary":"data"}',
+  "",
+]) {
+  test(`normal text survives: ${text}`, () => {
+    assert.equal(classifyMessageNoise(text), null);
+  });
+}

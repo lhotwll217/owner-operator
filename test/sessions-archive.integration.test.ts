@@ -47,6 +47,8 @@ add("antigravity-cli", "blocked", antigravity, join(home, "excluded"));
 add("codex", "remote", codex, home, "remote");
 db.close();
 const reads: string[] = [];
+let messageText = "archive-only evidence";
+let contextRows: Array<{ ordinal: number; role: string; content: string }> = [];
 const server = createServer((req, res) => {
   const url = new URL(req.url!, "http://localhost");
   if (url.pathname === "/api/v1/search/content") {
@@ -59,8 +61,9 @@ const server = createServer((req, res) => {
   reads.push(id);
   assert.equal(url.searchParams.get("expected_revision"), "7");
   res.end(JSON.stringify({ transcript_revision: "7", messages: [
-    { session_id: id, ordinal: 42, role: "user", content: "archive-only evidence", timestamp: "2026-01-01T10:00:00Z" },
-  ] }));
+    ...contextRows.map(row => ({ session_id: id, timestamp: "2026-01-01T10:00:00Z", ...row })),
+    { session_id: id, ordinal: 42, role: "user", content: messageText, timestamp: "2026-01-01T10:00:00Z" },
+  ].sort((a, b) => a.ordinal - b.ordinal) }));
 });
 await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
 const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -82,6 +85,39 @@ try {
   const coverage = JSON.parse(await run("--coverage", "--json"));
   assert.equal(coverage.rows.reduce((n: number, row: { eligible: number }) => n + row.eligible, 0), 3);
   assert.equal(JSON.parse(await run("--target-type", "antigravity", "--query", "evidence", "--json")).shown, 1);
+  for (const [text, counter] of [
+    ["Base directory for this skill: /tmp/poteto-mode\nevidence", "skillBodyHitsDropped"],
+    ["<skill><name>poteto-mode</name>evidence</skill>", "skillBodyHitsDropped"],
+    ["Hook name: evidence\nHook event: SessionStart", "noiseHitsDropped"],
+    ['{"Query":"evidence"}', "toolHitsDropped"],
+  ]) {
+    messageText = text!;
+    const filtered = JSON.parse(await run("--query", "evidence", "--json"));
+    assert.equal(filtered.shown, 0);
+    assert.equal(filtered[counter!], 3);
+    assert.equal(filtered.unmappedDropped, undefined, "raw skill body matches retain the correct drop category");
+    const scoped = JSON.parse(await run("--session", expected[0]!, "--query", "evidence", "--json"));
+    assert.equal(scoped.shown, 1, "explicit session queries retain noise hits");
+    assert.equal(scoped[counter!], undefined);
+  }
+  assert.equal(JSON.parse(await run("--query", "evidence", "--include-tools", "--json")).shown, 3);
+  messageText = "Use the poteto-mode skill for evidence";
+  contextRows = [
+    { ordinal: 40, role: "user", content: "Base directory for this skill: /tmp/poteto-mode\nsecret body" },
+    { ordinal: 41, role: "user", content: "Hook name: log\nHook event: SessionStart" },
+    { ordinal: 43, role: "assistant", content: "agent_misalignment_response internal noise" },
+    { ordinal: 44, role: "user", content: "<skill><name>next-skill</name>secret body</skill>" },
+  ];
+  const contextual = JSON.parse(await run("--query", "evidence", "--before", "2", "--after", "2", "--json"));
+  assert.equal(contextual.shown, 3, "normal skill mentions survive for every archive provider");
+  for (const match of contextual.matches) {
+    assert.equal(match.match.text, messageText);
+    assert.deepEqual(match.before.map((row: { text: string }) => row.text), ["[skill body omitted: poteto-mode]"]);
+    assert.deepEqual(match.after.map((row: { text: string }) => row.text), ["[skill body omitted: next-skill]"]);
+  }
+  assert.doesNotMatch(JSON.stringify(contextual), /secret body|internal noise|Hook event|rawText/);
+  contextRows = [];
+  messageText = "archive-only evidence";
   const mark = reads.length;
   for (const hit of hits.slice(3)) {
     const id = "av:" + hit.session_id;
