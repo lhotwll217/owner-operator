@@ -92,6 +92,9 @@ try {
   await assert.rejects(run("--skim", expected[1]!), /outside authorized stores/);
   await assert.rejects(run("--skim", expected[2]!), /outside authorized stores/);
   assert.equal(reads.length, mark);
+  await assert.rejects(run("--query", "evidence", "--case-sensitive"), /does not support --case-sensitive/);
+  writeFileSync(join(home, "agentsview"), "#!/bin/sh\nexit 1\n");
+  await assert.rejects(run("--query", "evidence"), /archive search: agentsview/);
   console.log("ok — archive discovery, scoped queries and reads share the same source and privacy checks");
 } finally {
   server.close();

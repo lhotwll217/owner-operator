@@ -110,7 +110,7 @@ const requested = hasSkim ? valueOf("--skim") : hasSession ? valueOf("--session"
 const archiveId = requested?.startsWith("av:") ? requested.slice(3) : null;
 if (requested === "av:" || (archiveId && (/[/?#]/.test(archiveId) || archiveId === "." || archiveId === ".."))) fail("invalid archive pointer");
 const archiveOnly = targetType !== "all" && !fileFormats.has(targetType);
-const agentsviewRequiredBy = archiveId ? "archive pointer"
+let agentsviewRequiredBy = archiveId ? "archive pointer"
   : archiveOnly ? `--target-type ${targetType}`
   : backend === "agentsview" ? "--backend agentsview"
   : null;
@@ -223,6 +223,8 @@ if (backend !== "session-grep" && (!directRead || archiveId)) {
   try { archive = openArchive(indexedStores, blacklist, slugExclusions, fileBlacklisted); }
   catch { fail("unable to verify local AgentsView archive permissions"); }
 }
+// An archive outage must never turn a full-history query into a plain-file query.
+if (archive) agentsviewRequiredBy ??= "archive search";
 if (coverage) {
   if (input.some(arg => !["--coverage", "--json"].includes(arg))) fail("--coverage accepts only --json");
   if (!archive) fail("local AgentsView archive unavailable");

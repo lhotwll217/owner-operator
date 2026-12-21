@@ -56,8 +56,9 @@ and the blacklist. AgentsView reports lower bounds, more_available and dropped h
 means no verified store, blocked means a privacy check failed, and reviews are excluded from
 discovery. Counts describe the local archive even if the daemon is offline.
 
-Plain file IDs, --case-sensitive, --include-skill-bodies, --sort oldest|file and --target-root
-use session-grep. Its fallback covers plain Claude, Codex and Pi JSONL only. The header reports
+With a local archive, discovery fails if AgentsView is offline. For --case-sensitive,
+--include-skill-bodies, --sort oldest|file or --target-root explicitly select --backend session-grep.
+Plain file IDs and legacy fallback cover plain Claude, Codex and Pi JSONL only. The header reports
 backend and backend_note. archive_unavailable=true means legacy file mapping with limited
 coverage. Use --backend agentsview to require the service. An av: ID never falls back to files.
 
