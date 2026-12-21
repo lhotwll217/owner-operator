@@ -384,8 +384,8 @@ async function archiveWindow(url, id, transcript, around, before, after) {
   return rows.map(({ ordinal, role, timestamp, content, thinking_text, tool_calls }) => {
     const rawText = [content, thinking_text, includeTools && tool_calls?.length
       ? JSON.stringify(tool_calls) : null].filter(Boolean).join("\n");
-    const noise = classifyMessageNoise(rawText, { includeTools, includeSkillBodies });
-    const stripped = !includeTools && !directRead && !noise ? stripInlineToolBlocks(rawText) : rawText;
+    const noise = classifyMessageNoise(rawText, { includeTools, includeSkillBodies, role });
+    const stripped = !includeTools && !directRead && !noise ? stripInlineToolBlocks(rawText, { role }) : rawText;
     return {
       index: ordinal, role, timestamp, time: Date.parse(timestamp),
       rawText,

@@ -71,7 +71,7 @@ for (const name of ["Bash", "Read", "Edit", "Write", "Grep", "Glob", "Tool", "We
   test(`strips trailing ${name} blocks while preserving readable text`, () => {
     for (const prefix of ["Useful prose", "[Thinking]\nuseful note\n[/Thinking]"]) {
       for (const header of [`[${name}]`, `[${name}: arguments]`]) {
-        assert.equal(stripInlineToolBlocks(`  ${prefix} \n${header}\n$ echo evidence\nmore output`), prefix);
+        assert.equal(stripInlineToolBlocks(`  ${prefix}\n${header}\n$ echo evidence`), prefix);
       }
     }
   });
@@ -90,3 +90,20 @@ for (const text of [
     assert.equal(stripInlineToolBlocks(text), text);
   });
 }
+
+test("preserves prose after inline tool blocks", () => {
+  assert.equal(
+    stripInlineToolBlocks("Let me check.\n[Bash: ls]\n[Read: a.md]\nThe answer is 42.", { role: "assistant" }),
+    "Let me check.\nThe answer is 42.",
+  );
+  assert.equal(
+    stripInlineToolBlocks("[Thinking]\nPlan\n[/Thinking]\n[Bash]\n$ echo hi\nDone.", { role: "assistant" }),
+    "[Thinking]\nPlan\n[/Thinking]\nDone.",
+  );
+});
+
+test("user messages starting with tool brackets are never dropped", () => {
+  assert.equal(classifyMessageNoise("[Task] finish the report", { role: "user" }), null);
+  assert.equal(classifyMessageNoise("[Read] docs/sessions.md", { role: "user" }), null);
+  assert.equal(stripInlineToolBlocks("Please run\n[Bash: ls]\nnow", { role: "user" }), "Please run\n[Bash: ls]\nnow");
+});

@@ -48,6 +48,7 @@ add("codex", "remote", codex, home, "remote");
 db.close();
 const reads: string[] = [];
 let messageText = "archive-only evidence";
+let messageRole = "user";
 let contextRows: Array<{ ordinal: number; role: string; content: string }> = [];
 const server = createServer((req, res) => {
   const url = new URL(req.url!, "http://localhost");
@@ -62,7 +63,7 @@ const server = createServer((req, res) => {
   assert.equal(url.searchParams.get("expected_revision"), "7");
   res.end(JSON.stringify({ transcript_revision: "7", messages: [
     ...contextRows.map(row => ({ session_id: id, timestamp: "2026-01-01T10:00:00Z", ...row })),
-    { session_id: id, ordinal: 42, role: "user", content: messageText, timestamp: "2026-01-01T10:00:00Z" },
+    { session_id: id, ordinal: 42, role: messageRole, content: messageText, timestamp: "2026-01-01T10:00:00Z" },
   ].sort((a, b) => a.ordinal - b.ordinal) }));
 });
 await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -85,13 +86,14 @@ try {
   const coverage = JSON.parse(await run("--coverage", "--json"));
   assert.equal(coverage.rows.reduce((n: number, row: { eligible: number }) => n + row.eligible, 0), 3);
   assert.equal(JSON.parse(await run("--target-type", "antigravity", "--query", "evidence", "--json")).shown, 1);
-  for (const [text, counter] of [
-    ["Base directory for this skill: /tmp/poteto-mode\nevidence", "skillBodyHitsDropped"],
-    ["<skill><name>poteto-mode</name>evidence</skill>", "skillBodyHitsDropped"],
-    ["Hook name: evidence\nHook event: SessionStart", "noiseHitsDropped"],
-    ['{"Query":"evidence"}', "toolHitsDropped"],
+  for (const [text, counter, role] of [
+    ["Base directory for this skill: /tmp/poteto-mode\nevidence", "skillBodyHitsDropped", "user"],
+    ["<skill><name>poteto-mode</name>evidence</skill>", "skillBodyHitsDropped", "user"],
+    ["Hook name: evidence\nHook event: SessionStart", "noiseHitsDropped", "user"],
+    ['{"Query":"evidence"}', "toolHitsDropped", "assistant"],
   ]) {
     messageText = text!;
+    messageRole = role!;
     const filtered = JSON.parse(await run("--query", "evidence", "--json"));
     assert.equal(filtered.shown, 0);
     assert.equal(filtered[counter!], 3);
@@ -102,16 +104,19 @@ try {
     assert.match(scoped.matches[0].match.text, /evidence/, "scoped queries show matched text rather than placeholder");
   }
   messageText = "Base directory for this skill: /tmp/poteto-mode\nevidence";
+  messageRole = "user";
   assert.equal(JSON.parse(await run("--query", "evidence", "--include-skill-bodies", "--json")).shown, 3);
   assert.match(await run("--session", expected[0]!, "--at", "42"), /Base directory for this skill: \/tmp\/poteto-mode/);
   messageText = '{"Query":"evidence"}';
+  messageRole = "assistant";
   assert.equal(JSON.parse(await run("--query", "evidence", "--include-tools", "--json")).shown, 3);
   for (const text of [
     "[Bash]\n$ echo evidence",
     "[Thinking]\nuseful note\n[/Thinking]\n[Bash]\n$ echo evidence",
-    "useful note\n[Bash: echo evidence]\noutput",
+    "useful note\n[Bash: echo evidence]",
   ]) {
     messageText = text;
+    messageRole = "assistant";
     const filtered = JSON.parse(await run("--query", "evidence", "--json"));
     assert.equal(filtered.shown, 0);
     assert.equal(filtered.toolHitsDropped, 3);
@@ -121,7 +126,7 @@ try {
     assert.equal(included.toolHitsDropped, undefined);
     for (const match of included.matches) assert.equal(match.match.text, text);
     const direct = await run("--session", expected[0]!, "--at", "42");
-    assert.ok(direct.includes(`[42]* user: ${text}\n`), "direct reads retain the full raw message");
+    assert.ok(direct.includes(`[42]* assistant: ${text}\n`), "direct reads retain the full raw message");
     if (text.includes("useful note")) {
       const readable = JSON.parse(await run("--query", "useful note", "--json"));
       assert.equal(readable.shown, 3);
