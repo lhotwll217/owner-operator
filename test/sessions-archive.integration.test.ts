@@ -47,6 +47,9 @@ add("antigravity-cli", "blocked", antigravity, join(home, "excluded"));
 add("codex", "remote", codex, home, "remote");
 db.close();
 const reads: string[] = [];
+let messageText = "archive-only evidence";
+let messageRole = "user";
+let contextRows: Array<{ ordinal: number; role: string; content: string }> = [];
 const server = createServer((req, res) => {
   const url = new URL(req.url!, "http://localhost");
   if (url.pathname === "/api/v1/search/content") {
@@ -59,8 +62,9 @@ const server = createServer((req, res) => {
   reads.push(id);
   assert.equal(url.searchParams.get("expected_revision"), "7");
   res.end(JSON.stringify({ transcript_revision: "7", messages: [
-    { session_id: id, ordinal: 42, role: "user", content: "archive-only evidence", timestamp: "2026-01-01T10:00:00Z" },
-  ] }));
+    ...contextRows.map(row => ({ session_id: id, timestamp: "2026-01-01T10:00:00Z", ...row })),
+    { session_id: id, ordinal: 42, role: messageRole, content: messageText, timestamp: "2026-01-01T10:00:00Z" },
+  ].sort((a, b) => a.ordinal - b.ordinal) }));
 });
 await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
 const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -82,6 +86,93 @@ try {
   const coverage = JSON.parse(await run("--coverage", "--json"));
   assert.equal(coverage.rows.reduce((n: number, row: { eligible: number }) => n + row.eligible, 0), 3);
   assert.equal(JSON.parse(await run("--target-type", "antigravity", "--query", "evidence", "--json")).shown, 1);
+  for (const [text, counter, role] of [
+    ["Base directory for this skill: /tmp/poteto-mode\nevidence", "skillBodyHitsDropped", "user"],
+    ["<skill><name>poteto-mode</name>evidence</skill>", "skillBodyHitsDropped", "user"],
+    ["Hook name: evidence\nHook event: SessionStart", "noiseHitsDropped", "user"],
+    ['{"Query":"evidence"}', "toolHitsDropped", "assistant"],
+  ]) {
+    messageText = text!;
+    messageRole = role!;
+    const filtered = JSON.parse(await run("--query", "evidence", "--json"));
+    assert.equal(filtered.shown, 0);
+    assert.equal(filtered[counter!], 3);
+    assert.equal(filtered.unmappedDropped, undefined, "raw skill body matches retain the correct drop category");
+    const scoped = JSON.parse(await run("--session", expected[0]!, "--query", "evidence", "--json"));
+    assert.equal(scoped.shown, 1, "explicit session queries retain noise hits");
+    assert.equal(scoped[counter!], undefined);
+    assert.match(scoped.matches[0].match.text, /evidence/, "scoped queries show matched text rather than placeholder");
+  }
+  messageText = "Base directory for this skill: /tmp/poteto-mode\nevidence";
+  messageRole = "user";
+  assert.equal(JSON.parse(await run("--query", "evidence", "--include-skill-bodies", "--json")).shown, 3);
+  assert.match(await run("--session", expected[0]!, "--at", "42"), /Base directory for this skill: \/tmp\/poteto-mode/);
+  messageText = '{"Query":"evidence"}';
+  messageRole = "assistant";
+  assert.equal(JSON.parse(await run("--query", "evidence", "--include-tools", "--json")).shown, 3);
+  for (const text of [
+    "[Bash]\n$ echo evidence",
+    "[Thinking]\nuseful note\n[/Thinking]\n[Bash]\n$ echo evidence",
+    "useful note\n[Bash: echo evidence]",
+  ]) {
+    messageText = text;
+    messageRole = "assistant";
+    const filtered = JSON.parse(await run("--query", "evidence", "--json"));
+    assert.equal(filtered.shown, 0);
+    assert.equal(filtered.toolHitsDropped, 3);
+    assert.equal(filtered.unmappedDropped, undefined);
+    const included = JSON.parse(await run("--query", "evidence", "--include-tools", "--json"));
+    assert.equal(included.shown, 3);
+    assert.equal(included.toolHitsDropped, undefined);
+    for (const match of included.matches) assert.equal(match.match.text, text);
+    const direct = await run("--session", expected[0]!, "--at", "42");
+    assert.ok(direct.includes(`[42]* assistant: ${text}\n`), "direct reads retain the full raw message");
+    if (text.includes("useful note")) {
+      const readable = JSON.parse(await run("--query", "useful note", "--json"));
+      assert.equal(readable.shown, 3);
+      assert.equal(readable.toolHitsDropped, undefined);
+      for (const match of readable.matches) {
+        assert.equal(match.match.text, text.startsWith("[Thinking]")
+          ? "[Thinking]\nuseful note\n[/Thinking]" : "useful note");
+      }
+      assert.doesNotMatch(JSON.stringify(readable), /Bash|echo evidence|rawText/);
+    }
+  }
+  const searchAntigravity = async (term: string, ...args: string[]) =>
+    JSON.parse(await run("--target-type", "antigravity", "--query", term, "--json", ...args));
+  messageText = "[Bash: run_command]\n[Read: read_file]\nAn isolated worktree avoids conflicts.";
+  assert.equal((await searchAntigravity("worktree")).matches[0].match.text, "An isolated worktree avoids conflicts.");
+  assert.equal((await searchAntigravity("run_command")).toolHitsDropped, 1);
+  assert.equal((await searchAntigravity("run_command", "--include-tools")).matches[0].match.text, messageText);
+  for (const [role, text] of [
+    ["assistant", "Created At: 2026-12-19T13:00:00Z\nCompleted At: 2026-12-19T13:00:01Z\nCommand output:\nevidence"],
+    ["assistant", "Created At: 2026-12-19T13:00:00Z\nTool is running as a background task with task id: demo/task-1\nevidence"],
+    ["system", "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-19T13:00:00Z sender=demo/task-1 content=evidence"],
+  ] as const) {
+    messageRole = role;
+    messageText = text;
+    assert.equal((await searchAntigravity("evidence")).toolHitsDropped, 1);
+    assert.equal((await searchAntigravity("evidence", "--include-tools")).matches[0].match.text, text);
+    assert.ok((await run("--session", expected[1]!, "--at", "42")).includes(text));
+  }
+  messageRole = "user";
+  messageText = "Use the poteto-mode skill for evidence";
+  contextRows = [
+    { ordinal: 40, role: "user", content: "Base directory for this skill: /tmp/poteto-mode\nsecret body" },
+    { ordinal: 41, role: "user", content: "Hook name: log\nHook event: SessionStart" },
+    { ordinal: 43, role: "assistant", content: "agent_misalignment_response internal noise" },
+    { ordinal: 44, role: "user", content: "<skill><name>next-skill</name>secret body</skill>" },
+  ];
+  const contextual = JSON.parse(await run("--query", "evidence", "--before", "2", "--after", "2", "--json"));
+  assert.equal(contextual.shown, 3, "normal skill mentions survive for every archive provider");
+  for (const match of contextual.matches) {
+    assert.equal(match.match.text, messageText);
+    assert.deepEqual(match.before.map((row: { text: string }) => row.text), ["[skill body omitted: poteto-mode]"]);
+    assert.deepEqual(match.after.map((row: { text: string }) => row.text), ["[skill body omitted: next-skill]"]);
+  }
+  assert.doesNotMatch(JSON.stringify(contextual), /secret body|internal noise|Hook event|rawText/);
+  contextRows = [];
+  messageText = "archive-only evidence";
   const mark = reads.length;
   for (const hit of hits.slice(3)) {
     const id = "av:" + hit.session_id;
