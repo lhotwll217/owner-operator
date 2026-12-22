@@ -1,9 +1,6 @@
 // agentsview (https://github.com/kenn-io/agentsview) as the discovery backend for `oo search`.
-// Search only detects a running agentsview daemon and queries its HTTP API; onboarding's
-// search-index step installs and starts it (src/agent/agentsview-setup.ts). Each hit is mapped
-// back to the transcript file and session-grep message index Owner Operator already uses, so the
-// wrapper's privacy policy, output budget, rendering, and `--session ID --at IDX` drill-in apply
-// unchanged.
+// Local archives provide revision-bound message windows. Older installations without
+// a local database use the transcript mapping below.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -44,7 +41,7 @@ export function detectAgentsview() {
 /** One page of agentsview content-search hits, newest or best first, and the cursor of the next
  * page (0 when there is none). Throws with agentsview's own error text (for example semantic
  * search not enabled, or an RE2-incompatible regex). */
-export async function searchAgentsview(url, { query, mode, limit, agent, includeTools, activeSince, activeUntil, cursor = 0 }) {
+export async function searchAgentsview(url, { query, mode, limit, agent, includeTools, activeSince, activeUntil, sessionId, cursor = 0 }) {
   const params = new URLSearchParams({
     pattern: query,
     mode,
@@ -60,6 +57,7 @@ export async function searchAgentsview(url, { query, mode, limit, agent, include
   if ((mode === "substring" || mode === "regex") && !includeTools) params.set("in", "messages,thinking");
   if (activeSince) params.set("active_since", activeSince);
   if (activeUntil) params.set("date_to", activeUntil);
+  if (sessionId) params.set("session_id", sessionId);
   if (cursor) params.set("cursor", String(cursor));
   const body = await getJson(url, `/api/v1/search/content?${params}`, { "X-AgentsView-Search-Intent": "semantic" });
   // A body without a matches list is not agentsview's search answer; reading it as zero hits
@@ -70,10 +68,13 @@ export async function searchAgentsview(url, { query, mode, limit, agent, include
 
 /** The messages agentsview numbers from `around - before` to `around + after`, oldest first, each
  * with its `ordinal`, `role`, `timestamp`, and `content`. */
-export async function agentsviewMessages(url, sessionId, { around, before, after }) {
+export async function agentsviewMessages(url, sessionId, { around, before, after, revision }) {
   const params = new URLSearchParams({ around: String(around), before: String(before), after: String(after) });
+  if (revision) params.set("expected_revision", revision);
   const body = await getJson(url, `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages?${params}`);
   if (!Array.isArray(body.messages)) throw new Error("unexpected messages response");
+  if (revision && (String(body.transcript_revision) !== revision ||
+    body.messages.some(message => message.session_id !== sessionId))) throw new Error("session changed during read");
   return body.messages;
 }
 

@@ -1,0 +1,102 @@
+// Exercise the same search subprocess the daemon runs, with a real SQLite archive
+// and a loopback AgentsView API. No source file contains the answer.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const wrapper = fileURLToPath(new URL("../src/session-search/session-search.mjs", import.meta.url));
+const home = mkdtempSync(join(tmpdir(), "oo-search-archive-"));
+const data = join(home, ".agentsview");
+const codex = join(home, ".codex", "sessions");
+const antigravity = join(home, ".gemini", "antigravity-cli");
+const extra = join(home, "new-provider");
+for (const dir of [data, codex, antigravity, extra]) mkdirSync(dir, { recursive: true });
+const config = { agentsview: [{ agent: "future", root: extra }] };
+writeFileSync(join(home, "session_sources.json"), JSON.stringify(config));
+writeFileSync(join(home, "blacklist.json"), JSON.stringify({ paths: [join(home, "private")], repos: ["excluded"] }));
+const db = new DatabaseSync(join(data, "sessions.db"));
+db.exec(`
+  CREATE TABLE pg_sync_state(key,value);
+  INSERT INTO pg_sync_state VALUES('artifact_local_installation_id','local');
+  CREATE TABLE sessions(id PRIMARY KEY,agent,file_path,cwd,machine,transcript_revision,next_ordinal,first_message,deleted_at,message_count);
+`);
+const hits: Array<{ session_id: string; agent: string; machine: string; transcript_revision: string; ordinal: number }> = [];
+function add(agent: string, name: string, root: string, cwd: string | null = home, machine = "local") {
+  const id = agent + ":" + name;
+  const file = join(root, name);
+  if (name === "escape") symlinkSync(join(home, "blacklist.json"), file);
+  else writeFileSync(file, "opaque");
+  db.prepare("INSERT INTO sessions VALUES (?,?,?,?,?,7,43,'',NULL,1)").run(id, agent, file, cwd, machine);
+  hits.push({ session_id: id, agent, machine, transcript_revision: "7", ordinal: 42 });
+}
+add("codex", "test.jsonl.zst", codex);
+add("antigravity-cli", "test.pb", antigravity);
+add("future", "opaque.unknown", extra);
+add("codex", "missing", codex, null);
+add("codex", "private.zst", codex, join(home, "private", "sub"));
+add("codex", "outside", home);
+add("codex", "escape", codex);
+add("antigravity-cli", "blocked", antigravity, join(home, "excluded"));
+add("codex", "remote", codex, home, "remote");
+db.close();
+const reads: string[] = [];
+const server = createServer((req, res) => {
+  const url = new URL(req.url!, "http://localhost");
+  if (url.pathname === "/api/v1/search/content") {
+    const agents = url.searchParams.get("agent")!.split(",");
+    const scoped = url.searchParams.get("session_id");
+    res.end(JSON.stringify({ matches: hits.filter(h => agents.includes(h.agent) && (!scoped || scoped === h.session_id)) }));
+    return;
+  }
+  const id = decodeURIComponent(url.pathname.split("/")[4]!);
+  reads.push(id);
+  assert.equal(url.searchParams.get("expected_revision"), "7");
+  res.end(JSON.stringify({ transcript_revision: "7", messages: [
+    { session_id: id, ordinal: 42, role: "user", content: "archive-only evidence", timestamp: "2026-01-01T10:00:00Z" },
+  ] }));
+});
+await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+writeFileSync(join(home, "agentsview"), `#!/bin/sh\necho 'agentsview running at ${url}'\n`, { mode: 0o755 });
+const run = async (...args: string[]) => (await promisify(execFile)(process.execPath, [wrapper, ...args], {
+  env: { HOME: home, OO_HOME: home, PATH: home },
+})).stdout;
+try {
+  const expected = ["av:codex:test.jsonl.zst", "av:antigravity-cli:test.pb", "av:future:opaque.unknown"];
+  const output = JSON.parse(await run("--query", "evidence", "--json"));
+  assert.deepEqual(output.matches.map((m: { id: string }) => m.id), expected);
+  assert.deepEqual(reads, expected.map(id => id.slice(3)), "reject blocked hits before fetching their messages");
+  for (const { id, index } of output.matches) {
+    assert.equal(index, 42);
+    assert.match(await run("--session", id, "--at", String(index)), /\[42\]\* user: archive-only evidence/);
+    assert.match(await run("--skim", id), /archive-only evidence/);
+    assert.equal(JSON.parse(await run("--session", id, "--query", "evidence", "--json")).shown, 1);
+  }
+  const coverage = JSON.parse(await run("--coverage", "--json"));
+  assert.equal(coverage.rows.reduce((n: number, row: { eligible: number }) => n + row.eligible, 0), 3);
+  assert.equal(JSON.parse(await run("--target-type", "antigravity", "--query", "evidence", "--json")).shown, 1);
+  const mark = reads.length;
+  for (const hit of hits.slice(3)) {
+    const id = "av:" + hit.session_id;
+    await assert.rejects(run("--session", id, "--at", "42"), /outside authorized stores/);
+    await assert.rejects(run("--session", id, "--query", "evidence"), /outside authorized stores/);
+  }
+  writeFileSync(join(home, "session_sources.json"), JSON.stringify({ disable: ["antigravity"] }));
+  await assert.rejects(run("--skim", expected[1]!), /outside authorized stores/);
+  await assert.rejects(run("--skim", expected[2]!), /outside authorized stores/);
+  assert.equal(reads.length, mark);
+  await assert.rejects(run("--query", "evidence", "--case-sensitive"), /does not support --case-sensitive/);
+  writeFileSync(join(home, "agentsview"), "#!/bin/sh\nexit 1\n");
+  await assert.rejects(run("--query", "evidence"), /archive search: agentsview/);
+  console.log("ok — archive discovery, scoped queries and reads share the same source and privacy checks");
+} finally {
+  server.close();
+  rmSync(home, { recursive: true, force: true });
+}

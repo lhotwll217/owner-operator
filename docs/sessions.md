@@ -82,11 +82,24 @@ session's v2 rows win over its v1 copy. Each database session is one scan candid
 transcript path is `<db>#<session id>`. The monitor watches the database and its WAL, not the
 `-shm` index that reads also change.
 
-`oo search` leaves OpenCode to agentsview, which indexes `opencode.db` itself: a hit keeps
-agentsview's message ordinal and context. agentsview indexes every OpenCode database it finds, so a
-hit counts only when a configured store's `opencode.db` holds the session, whose `directory` decides
-the blacklist. A hit whose message text lacks the match, such as a tool hit, is dropped. A hit opens with `agentsview session messages opencode:<id> --around <idx>`. Without a
-running agentsview, OpenCode sessions are not searched (`oo search --help`, section Backends).
+## Search coverage
+
+Run `oo search --coverage` on each machine to compare the local AgentsView archive with
+the sessions eligible for discovery. The [search help](../src/session-search/help.mjs)
+defines the counts, pointer formats and fallback limits. Eligibility measures permissions
+and local provenance. It does not guarantee that the daemon has finished indexing.
+
+[Archive authorization](../src/session-search/archive.mjs) uses local installation identity,
+the configured store and the session directory. The daemon supplies the message window at
+the matching revision. This applies to compressed Codex sessions and Antigravity conversations
+without an Owner Operator transcript parser. OpenCode also checks the live database directory.
+The product store retains its caller provenance check.
+
+For an AgentsView provider without a monitor adapter, an explicit search-only grant in
+`$OO_HOME/session_sources.json` can name its AgentsView agent and absolute store root.
+For example, add `"agentsview": [{"agent": "gemini", "root": "/home/me/.gemini/tmp"}]`
+to the existing object. This does not enable monitoring. A missing working directory still
+blocks access. Use the existing harness settings for providers that have a monitor adapter.
 
 ## Onboarding review
 

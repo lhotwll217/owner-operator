@@ -65,9 +65,9 @@ How the pinned runtime works: [docs/daemon.md](docs/daemon.md#pinned-runtime).
 
 ### Transcript search with AgentsView
 
-`oo search` uses [agentsview](https://github.com/kenn-io/agentsview) for discovery queries when
-its daemon is running, and adds `--semantic` and `--hybrid` (search by meaning) on top of
-session-grep's exact search. Without a running daemon, `oo search` falls back to session-grep.
+Run `oo search --coverage` to check [local search coverage](docs/sessions.md#search-coverage).
+`oo search` uses [AgentsView](https://github.com/kenn-io/agentsview) for discovery and retrieval.
+See `oo search --help` for fallback limits.
 
 On macOS, onboarding offers to install agentsview, add Owner Operator's own sessions to its
 sources, start it at login with telemetry off, index everything, and prove `oo search` answers
@@ -91,9 +91,9 @@ to set it up later or retry. To set it up by hand instead:
    LM Studio). Follow [Enabling `[vector]`](https://github.com/kenn-io/agentsview/blob/65523169ae016d10112b70ed3410487204764fbc/docs/semantic-search.md#L23-L65), then run
    `agentsview embeddings build`. The first build embeds your whole history and can take hours.
 
-Check it with `oo search --query <term>`: the first line reads `backend=agentsview`, or
-`backend=session-grep backend_note="…"` with the reason it fell back. `--backend session-grep`
-pins the original engine.
+Check that `oo search --query <term>` reports `backend=agentsview`. With a local archive,
+search reports a daemon outage instead of returning partial file results. Machines without
+an archive can still fall back to plain files. `oo search --coverage` reports a missing archive.
 
 Known limits:
 

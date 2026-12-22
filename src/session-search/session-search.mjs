@@ -5,6 +5,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { SESSION_SEARCH_PASSTHROUGH_VALUE_FLAGS } from "./flags.mjs";
+import { archiveStores, openArchive } from "./archive.mjs";
 import { SEARCH_HELP } from "./help.mjs";
 import {
   agentsviewMessages,
@@ -42,6 +43,7 @@ const input = process.argv.slice(2);
 
 let ownerOperator = false;
 let candidates = false;
+let coverage = false;
 let targetType = "all";
 let json = false;
 let limit = 20;
@@ -62,7 +64,8 @@ for (let index = 0; index < input.length; index += 1) {
     printHelp();
     process.exit(0);
   }
-  if (arg === "--owner-operator") ownerOperator = true;
+  if (arg === "--coverage") coverage = true;
+  else if (arg === "--owner-operator") ownerOperator = true;
   else if (arg === "--target-type" || arg === "--source") targetType = takeValue(arg, ++index);
   else if (arg === "--target-root") targetRoot = takeValue(arg, ++index);
   else if (arg === "--limit") limit = Number(takeValue(arg, ++index));
@@ -86,7 +89,7 @@ for (let index = 0; index < input.length; index += 1) {
   }
 }
 
-if (!["all", "claude", "codex", "pi", "opencode"].includes(targetType)) fail("--target-type must be all, claude, codex, pi, or opencode");
+
 if (!Number.isInteger(limit) || limit < 1) fail("--limit must be a positive integer");
 if (!Number.isInteger(maxChars) || maxChars < 500) fail("--max-chars must be an integer of at least 500");
 if (!["auto", "agentsview", "session-grep"].includes(backend)) fail("--backend must be auto, agentsview, or session-grep");
@@ -94,15 +97,21 @@ if (semantic && hybrid) fail("--semantic and --hybrid are mutually exclusive");
 if ((semantic || hybrid) && !hasQuery) fail("--semantic and --hybrid need --query");
 if ((semantic || hybrid) && passthrough.includes("--regex")) fail("--regex cannot be combined with --semantic or --hybrid");
 const configuredSources = loadSessionSources(ooHome);
+const fileFormats = new Set(["claude", "codex", "pi"]);
 const codingSources = configuredSources
-  .filter((source) => ["claude", "codex", "pi"].includes(source.source))
+  .filter((source) => fileFormats.has(source.source))
   .map((source) => ({ type: source.source, root: source.root, namespace: "coding" }));
 // OpenCode keeps sessions in SQLite, which session-grep cannot read, so its sessions are searched
 // and read only through agentsview, while its configured store is not disabled.
 const openCodeInScope = !ownerOperator && ["all", "opencode"].includes(targetType)
   && configuredSources.some((source) => source.source === "opencode");
 if (targetType === "opencode" && !openCodeInScope) fail("--target-type opencode: the OpenCode session source is disabled");
-const agentsviewRequiredBy = targetType === "opencode" ? "--target-type opencode"
+const requested = hasSkim ? valueOf("--skim") : hasSession ? valueOf("--session") : undefined;
+const archiveId = requested?.startsWith("av:") ? requested.slice(3) : null;
+if (requested === "av:" || (archiveId && (/[/?#]/.test(archiveId) || archiveId === "." || archiveId === ".."))) fail("invalid archive pointer");
+const archiveOnly = targetType !== "all" && !fileFormats.has(targetType);
+let agentsviewRequiredBy = archiveId ? "archive pointer"
+  : archiveOnly ? `--target-type ${targetType}`
   : backend === "agentsview" ? "--backend agentsview"
   : null;
 if (targetType === "opencode" && backend === "session-grep") fail("--target-type opencode needs the agentsview backend");
@@ -113,6 +122,17 @@ const productSource = {
   namespace: productStore.namespace,
   app: productStore.app,
 };
+let stores;
+try { stores = archiveStores(configuredSources, productSource, ooHome); }
+catch { fail("unable to read session source permissions"); }
+const indexedStores = stores.filter(store => {
+  if (ownerOperator) return store.namespace === "owner-operator";
+  if (targetType === "all") return true;
+  return store.namespace === "coding" && [store.type, store.agent].includes(targetType);
+});
+if (ownerOperator && targetType !== "all") fail("--owner-operator cannot be combined with --target-type");
+if (archiveOnly && !indexedStores.length) fail(`unknown or disabled session source: ${targetType}`);
+if ((archiveOnly || archiveId) && backend === "session-grep") fail("archive search needs agentsview");
 const sources = ownerOperator
   ? [productSource]
   : targetType === "all"
@@ -152,11 +172,12 @@ const fileBlacklisted = (file) => {
 const browse = hasSkim || (hasSession && hasAt);
 const scopedQuery = hasQuery && hasSession && !hasAt;
 const directRead = browse || scopedQuery;
+if (archiveId && (!directRead || (hasSkim && hasSession) || (browse && hasQuery))) fail("use one archive read mode");
 if (candidates && browse) fail("--candidates is only valid with --query");
 // Discovery should not retrieve the prompt currently asking the question. Direct reads
 // preserve an explicit known-ID request regardless of which session supplied that ID.
 const stemsByStableId = new Map();
-if (directRead) {
+if (directRead && !archiveId) {
   for (const { root } of sources) {
     for (const file of walk(root)) {
       if (fileBlacklisted(file)) excludePatterns.push(`^${escapeRegex(file)}$`);
@@ -172,7 +193,7 @@ if (directRead) {
 // widget, and deep links carry the stable id alone. Translate on the way in and back on
 // the way out, so one id works across the database and every search mode.
 let rewrittenStem = null;
-if (directRead) {
+if (directRead && !archiveId) {
   const flag = hasSkim ? "--skim" : "--session";
   const at = passthrough.indexOf(flag);
   const requested = passthrough[at + 1];
@@ -197,12 +218,36 @@ if (!directRead) {
 }
 // Discovery queries go to agentsview when its daemon is running and the request needs nothing
 // agentsview cannot answer; everything else, and every fallback, runs session-grep as before.
-const engine = browse ? { name: "session-grep" }
+let archive = null;
+if (backend !== "session-grep" && (!directRead || archiveId)) {
+  try { archive = openArchive(indexedStores, blacklist, slugExclusions, fileBlacklisted); }
+  catch { fail("unable to verify local AgentsView archive permissions"); }
+}
+// An archive outage must never turn a full-history query into a plain-file query.
+if (archive) agentsviewRequiredBy ??= "archive search";
+if (coverage) {
+  if (input.some(arg => !["--coverage", "--json"].includes(arg))) fail("--coverage accepts only --json");
+  if (!archive) fail("local AgentsView archive unavailable");
+  const rows = archive.coverage();
+  const running = !!detectAgentsview().url;
+  const columns = ["agent", "indexed", "eligible", "empty", "outside", "blocked", "reviews"];
+  const report = [`AgentsView daemon ${running ? "running" : "offline"}`, columns.join("\t"),
+    ...rows.map(row => columns.map(key => row[key]).join("\t"))].join("\n");
+  archive.close();
+  fs.unlinkSync(sourceFile);
+  process.stdout.write((json ? JSON.stringify({ running, rows }) : report) + "\n");
+  process.exit(0);
+}
+if (!archive && archiveOnly && targetType !== "opencode") fail("local AgentsView archive unavailable");
+if (archiveId && !archive) fail("archive pointer needs the local AgentsView database");
+const engine = archiveId ? chooseEngine()
+  : browse ? { name: "session-grep" }
   : scopedQuery ? { name: "session-grep", ...(semantic || hybrid ? { reason: "--session runs on session-grep" } : {}) }
   // With no --query there is nothing to send agentsview; session-grep reports the usage error.
   : !hasQuery ? { name: "session-grep" }
   : chooseEngine();
-if (targetType === "opencode" && engine.name !== "agentsview") {
+if (archiveOnly && targetType !== "opencode" && !archiveId && directRead) fail("use the av: ID from an AgentsView search result");
+if (archiveOnly && engine.name !== "agentsview") {
   fail(`--target-type opencode supports discovery only; open a hit with ${OPENCODE_DRILL_IN}`);
 }
 if (engine.name === "session-grep" && (semantic || hybrid)) passthrough.push("--any");
@@ -211,7 +256,10 @@ const typeArgs = ownerOperator || targetType === "all" ? [] : ["--target-type", 
 const excludeArgs = excludePatterns.flatMap((pattern) => ["--exclude-re", pattern]);
 
 try {
-  if (browse) {
+  if (archiveId && browse) {
+    try { await browseArchive(engine.url); }
+    catch { fail("unable to open authorized AgentsView message window"); }
+  } else if (browse) {
     const result = runPrimitive([
       ...passthrough,
       "--limit", String(limit),
@@ -305,14 +353,15 @@ try {
     }
   }
 } finally {
+  archive?.close();
   try { fs.unlinkSync(sourceFile); } catch { /* best effort */ }
 }
 
 function chooseEngine() {
   if (backend === "session-grep") return { name: "session-grep" };
-  const unsupported = ownerOperator ? "--owner-operator"
+  const unsupported = ownerOperator && !archive ? "--owner-operator"
     : targetRoot ? "--target-root"
-    : passthrough.includes("--any") && !semantic && !hybrid ? "--any"
+    : !archive && passthrough.includes("--any") && !semantic && !hybrid ? "--any"
     : passthrough.includes("--case-sensitive") ? "--case-sensitive"
     : passthrough.includes("--include-skill-bodies") ? "--include-skill-bodies"
     : (valueOf("--sort") ?? "newest") !== "newest" ? `--sort ${valueOf("--sort")}`
@@ -327,19 +376,66 @@ function chooseEngine() {
   return { name: "session-grep", reason: `agentsview ${detected.unavailable}` };
 }
 
-/** Discovery through agentsview, shaped like the primitive's JSON so the wrapper's budget and
- * rendering stay shared. agentsview ranks the hits; each one is located in Owner Operator's own
- * transcript stores, checked against the blacklist, and numbered as session-grep numbers it, so
- * its id and idx open the same message with `--session ID --at IDX`. OpenCode keeps no transcript
- * file, so its hits keep agentsview's own numbering and open through agentsview. Hits that cannot
- * be located or numbered are dropped and counted, never shown without a working pointer. */
+async function archiveWindow(url, id, transcript, around, before, after) {
+  const rows = await agentsviewMessages(url, id, { around, before, after, revision: transcript.revision });
+  return rows.map(({ ordinal, role, timestamp, content, thinking_text, tool_calls }) => ({
+    index: ordinal, role, timestamp, time: Date.parse(timestamp),
+    text: [content, thinking_text, passthrough.includes("--include-tools") && tool_calls?.length
+      ? JSON.stringify(tool_calls) : null].filter(Boolean).join("\n"),
+  }));
+}
+
+async function browseArchive(url) {
+  const transcript = archive.authorize(archiveId);
+  if (!transcript || transcript.blocked) fail("session unavailable or outside authorized stores");
+  const around = hasSkim ? 0 : Number(valueOf("--at"));
+  const before = Number(valueOf("--before") ?? 5);
+  const after = Number(valueOf("--after") ?? 5);
+  if (![around, before, after].every(n => Number.isSafeInteger(n) && n >= 0)) fail("invalid message window");
+  const window = (at, left, right) => archiveWindow(url, archiveId, transcript, at, left, right);
+  let rows;
+  if (hasSkim) {
+    const end = Math.max(0, transcript.end - 1);
+    const head = await window(0, 0, 9);
+    const tail = end > 9 ? await window(end, 9, 0) : [];
+    rows = [...new Map([...head, ...tail].map(row => [row.index, row])).values()];
+  } else {
+    rows = await window(around, before, after);
+    if (!rows.some(row => row.index === around)) fail("message unavailable");
+  }
+  const header = `${hasSkim ? "skim" : "window"} backend=agentsview id=${requested}\n`;
+  const focus = valueOf("--focus");
+  const anchor = rows.find(row => row.index === around);
+  const selected = [];
+  let remaining = maxChars - Buffer.byteLength(header);
+  if (!hasSkim) rows.sort((a, b) => Math.abs(a.index - around) - Math.abs(b.index - around));
+  for (const row of rows) {
+    const prefix = `[${row.index}]${row === anchor && !hasSkim ? "*" : ""} ${row.role}: `;
+    const space = remaining - Buffer.byteLength(prefix) - 1;
+    if (space < 16) break;
+    const body = keepSpan(row.text, focus ? [focus] : [], hasSkim ? Math.min(space, Math.max(60, Math.floor(maxChars / rows.length) - 30)) : space);
+    const line = prefix + body + "\n";
+    remaining -= Buffer.byteLength(line);
+    selected.push({ index: row.index, line });
+  }
+  process.stdout.write(header + selected.sort((a, b) => a.index - b.index).map(r => r.line).join(""));
+}
+
 async function agentsviewOutput(url) {
   const query = valueOf("--query");
-  const regex = passthrough.includes("--regex");
+  const any = archive && passthrough.includes("--any") && !semantic && !hybrid;
+  const regex = passthrough.includes("--regex") || any;
+  const pattern = any ? query.split(/[\s|]+/).filter(Boolean).map(escapeRegex).join("|") : query;
+  if (!pattern?.trim()) fail("query must contain search text");
+  if (archiveId) {
+    const allowed = archive.authorize(archiveId);
+    if (!allowed || allowed.blocked) fail("session unavailable or outside authorized stores");
+  }
   const includeTools = passthrough.includes("--include-tools");
   const role = valueOf("--role") ?? "all";
   const before = Number(valueOf("--before") ?? 1);
   const after = Number(valueOf("--after") ?? 1);
+  if (![before, after].every(n => Number.isSafeInteger(n) && n >= 0)) fail("invalid message window");
   const since = valueOf("--since");
   const until = valueOf("--until");
   const sinceTime = since == null ? null : parseSince(since);
@@ -349,10 +445,12 @@ async function agentsviewOutput(url) {
   const mode = semantic ? "semantic" : hybrid ? "hybrid" : regex ? "regex" : "substring";
   const request = {
     // session-grep regexes are case-insensitive unless --case-sensitive, which stays on session-grep.
-    query: regex && !query.startsWith("(?i)") ? `(?i)${query}` : query,
+    query: regex && !pattern.startsWith("(?i)") ? `(?i)${pattern}` : pattern,
+    sessionId: archiveId,
     mode,
     limit: Math.min(500, limit * (candidates ? 5 : 3)),
-    agent: targetType === "all" ? ["claude", "codex", "pi", ...(openCodeInScope ? ["opencode"] : [])].join(",") : targetType,
+    agent: archive ? [...new Set(indexedStores.map(store => store.agent))].join(",")
+      : targetType === "all" ? ["claude", "codex", "pi", ...(openCodeInScope ? ["opencode"] : [])].join(",") : targetType,
     includeTools,
     // agentsview filters by session activity, a superset of the messages in the window; the
     // per-message bounds below make the window exact.
@@ -361,8 +459,8 @@ async function agentsviewOutput(url) {
     activeUntil: untilTime == null ? null : new Date(untilTime).toISOString().slice(0, 10),
   };
 
-  const matcherFor = hitMatcher({ mode, query });
-  const transcripts = transcriptIndex();
+  const matcherFor = hitMatcher({ mode, query: pattern });
+  const transcripts = archive ? null : transcriptIndex();
   const parsed = new Map();
   let openCodeStores;
   const openCodeTranscripts = new Map();
@@ -409,12 +507,25 @@ async function agentsviewOutput(url) {
 
   async function locate(hits) {
   for (const hit of hits) {
-    const id = stableIdOf(hit.session_id);
-    if (discoverySessionIds.includes(id)) continue;
+    const stable = stableIdOf(hit.session_id);
+    const id = archive ? `av:${hit.session_id}` : stable;
+    if (archiveId && archiveId !== hit.session_id) continue;
+    const identities = [id, stable, hit.session_id, hit.session_id.split(":").at(-1)];
+    if (!directRead && discoverySessionIds.some(excluded => identities.includes(excluded))) continue;
     let transcript;
     let messages;
     let found;
-    if (hit.agent === "opencode") {
+    if (archive) {
+      if (!Number.isSafeInteger(hit.ordinal) || hit.ordinal < 0) { unmappedDropped++; continue; }
+      transcript = archive.authorize(hit.session_id);
+      if (transcript?.blocked) { blacklistedDropped++; continue; }
+      if (!transcript || transcript.agent !== hit.agent || transcript.machine !== hit.machine ||
+          (!directRead && transcript.review)) { outsideSourcesDropped++; continue; }
+      if (String(hit.transcript_revision) !== transcript.revision) { unmappedDropped++; continue; }
+      messages = await archiveWindow(url, hit.session_id, transcript, hit.ordinal, before, after);
+      const message = messages.find(row => row.index === hit.ordinal);
+      if (message?.text && matcherFor(hit)(message.text)) found = { message };
+    } else if (hit.agent === "opencode") {
       transcript = openCodeTranscript(id);
       if (!transcript) {
         outsideSourcesDropped += 1;
@@ -476,6 +587,7 @@ async function agentsviewOutput(url) {
     backend: { name: "agentsview", mode },
     ...(regex ? { regex: true } : {}),
     moreAvailable: !!cursor,
+    ...(!archive ? { archiveUnavailable: true } : {}),
   };
   if (candidates) {
     const sessions = new Map();
@@ -496,7 +608,7 @@ async function agentsviewOutput(url) {
       path: transcript.file,
       match: { role: message.role, text: keepSpan(message.text, terms(hit), preview), timestamp: message.timestamp },
       ...(transcript.identity ?? sourceIdentity(transcript.file)),
-      repo: transcript.file ? repoOf(transcript.file) : transcript.repo,
+      repo: transcript.repo ?? (transcript.file ? repoOf(transcript.file) : null),
     }));
     output.candidateSessionsAtLeast = sessions.size;
   } else {
@@ -717,6 +829,7 @@ function renderText(output, context) {
         ? ` candidate_sessions_at_least=${output.candidateSessionsAtLeast ?? 0}`
         : ` message_matches_at_least=${output.matchesAtLeast ?? 0}`) +
       ` more_available=${output.moreAvailable ? "true" : "false"}` +
+      (output.archiveUnavailable ? " archive_unavailable=true" : "") +
       `${output.regex ? " regex=true" : ""}` +
       `${output.outsideSourcesDropped ? ` outside_sources_dropped=${output.outsideSourcesDropped}` : ""}` +
       `${output.unmappedDropped ? ` unmapped_dropped=${output.unmappedDropped}` : ""}` +
@@ -775,7 +888,7 @@ function renderText(output, context) {
       ? "\nhint: candidates group the hits agentsview returned by stable session id; use --skim ID or --session ID --at BEST_IDX to inspect one"
       : "\nhint: candidates group all ranked message hits by stable session id before limits; use --skim ID or --session ID --at BEST_IDX to inspect one");
   }
-  if ([...output.matches ?? [], ...output.candidates ?? []].some((entry) => entry.source === "opencode")) {
+  if ([...output.matches ?? [], ...output.candidates ?? []].some((entry) => entry.source === "opencode" && !entry.id.startsWith("av:"))) {
     say(`\nhint: OpenCode sessions have no transcript file for --session or --skim; open an OpenCode hit with ${OPENCODE_DRILL_IN}`);
   }
   return `${lines.join("\n")}\n`;
