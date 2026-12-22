@@ -23,6 +23,20 @@ const rules = [
   {
     category: "tool_call",
     includeOption: "includeTools",
+    harness: "antigravity",
+    role: "assistant",
+    pattern: /^Created At: \d{4}-\d{2}-\d{2}T\S+\r?\n(?:Completed At: \d{4}-\d{2}-\d{2}T\S+|Tool is running as a background task with task id: )/,
+  },
+  {
+    category: "tool_call",
+    includeOption: "includeTools",
+    harness: "antigravity",
+    role: "system",
+    pattern: /^The following is a <SYSTEM_MESSAGE> not actually sent by the user\.[^\n]*\s+<SYSTEM_MESSAGE>\s+\[Message\] timestamp=\S+ sender=\S+\/task-\d+ /,
+  },
+  {
+    category: "tool_call",
+    includeOption: "includeTools",
     excludeUser: true,
     pattern: /^\s*\{"(?:Path|CommandLine|Query|SearchPath|Target|DirectoryPath|Url)":/,
   },
@@ -38,10 +52,11 @@ const rules = [
   { category: "interrupted_stub", pattern: /^\s*\[Request interrupted by user(?:\s+for tool use)?\]\s*$/ },
 ];
 
-export function classifyMessageNoise(text, { includeTools = false, includeSkillBodies = false, role = "" } = {}) {
+export function classifyMessageNoise(text, { includeTools = false, includeSkillBodies = false, role = "", harness = "" } = {}) {
   const options = { includeTools, includeSkillBodies };
   for (const rule of rules) {
     if (options[rule.includeOption]) continue;
+    if (rule.harness && (rule.harness !== harness || rule.role !== role)) continue;
     if (rule.excludeUser && role === "user") continue;
     const match = rule.pattern.exec(text);
     if (match) return {
@@ -52,7 +67,7 @@ export function classifyMessageNoise(text, { includeTools = false, includeSkillB
   return null;
 }
 
-export function stripInlineToolBlocks(text, { role = "" } = {}) {
+export function stripInlineToolBlocks(text, { role = "", harness = "" } = {}) {
   if (role === "user") return text;
   const lines = text.split("\n");
   const kept = [];
@@ -60,7 +75,7 @@ export function stripInlineToolBlocks(text, { role = "" } = {}) {
   let afterToolHeader = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (i > 0 && TOOL_HEADER_LINE.test(line)) {
+    if ((i > 0 || (harness === "antigravity" && role === "assistant")) && TOOL_HEADER_LINE.test(line)) {
       stripped = true;
       afterToolHeader = true;
       continue;

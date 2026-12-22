@@ -138,6 +138,24 @@ try {
       assert.doesNotMatch(JSON.stringify(readable), /Bash|echo evidence|rawText/);
     }
   }
+  const searchAntigravity = async (term: string, ...args: string[]) =>
+    JSON.parse(await run("--target-type", "antigravity", "--query", term, "--json", ...args));
+  messageText = "[Bash: run_command]\n[Read: read_file]\nAn isolated worktree avoids conflicts.";
+  assert.equal((await searchAntigravity("worktree")).matches[0].match.text, "An isolated worktree avoids conflicts.");
+  assert.equal((await searchAntigravity("run_command")).toolHitsDropped, 1);
+  assert.equal((await searchAntigravity("run_command", "--include-tools")).matches[0].match.text, messageText);
+  for (const [role, text] of [
+    ["assistant", "Created At: 2026-12-19T13:00:00Z\nCompleted At: 2026-12-19T13:00:01Z\nCommand output:\nevidence"],
+    ["assistant", "Created At: 2026-12-19T13:00:00Z\nTool is running as a background task with task id: demo/task-1\nevidence"],
+    ["system", "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-19T13:00:00Z sender=demo/task-1 content=evidence"],
+  ] as const) {
+    messageRole = role;
+    messageText = text;
+    assert.equal((await searchAntigravity("evidence")).toolHitsDropped, 1);
+    assert.equal((await searchAntigravity("evidence", "--include-tools")).matches[0].match.text, text);
+    assert.ok((await run("--session", expected[1]!, "--at", "42")).includes(text));
+  }
+  messageRole = "user";
   messageText = "Use the poteto-mode skill for evidence";
   contextRows = [
     { ordinal: 40, role: "user", content: "Base directory for this skill: /tmp/poteto-mode\nsecret body" },

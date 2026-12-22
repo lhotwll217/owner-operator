@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import test from "node:test";
 import { classifyMessageNoise, stripInlineToolBlocks } from "../src/session-search/noise.mjs";
+
+const { test } = await import(process.env.VITEST ? "vitest" : "node:test");
 
 const skillBodies = [
   ["Base directory for this skill: /tmp/skills/poteto-mode/\nSkill instructions", "poteto-mode"],
@@ -106,4 +107,14 @@ test("user messages starting with tool brackets are never dropped", () => {
   assert.equal(classifyMessageNoise("[Task] finish the report", { role: "user" }), null);
   assert.equal(classifyMessageNoise("[Read] docs/sessions.md", { role: "user" }), null);
   assert.equal(stripInlineToolBlocks("Please run\n[Bash: ls]\nnow", { role: "user" }), "Please run\n[Bash: ls]\nnow");
+});
+
+test("Antigravity tool output requires both the provider and the matching role", () => {
+  const output = "Created At: 2026-12-19T13:00:00Z\nCompleted At: 2026-12-19T13:00:01Z\nShowing lines 1-3 of 3";
+  const options = { harness: "antigravity", role: "assistant" };
+  assert.deepEqual(classifyMessageNoise(output, options), { category: "tool_call" });
+  assert.equal(classifyMessageNoise(output, { ...options, role: "user" }), null);
+  assert.equal(classifyMessageNoise(output, { ...options, harness: "codex" }), null);
+  assert.equal(classifyMessageNoise(output, { ...options, includeTools: true }), null);
+  assert.equal(classifyMessageNoise("Created At: 2026-12-19T13:00:00Z\nMy decision", options), null);
 });
