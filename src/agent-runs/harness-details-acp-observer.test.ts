@@ -303,7 +303,7 @@ try {
     },
     backend: {
       name: "@anthropic-ai/claude-agent-sdk",
-      version: "0.3.309",
+      version: "0.3.355",
       source: "adapter-dependency",
     },
   });
