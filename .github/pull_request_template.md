@@ -11,6 +11,11 @@ Closes #
 
 <!-- The shipped solution and the key decisions, at the level a reviewer needs. -->
 
+## Feature list
+
+<!-- Name the docs/features.md entries this PR adds, changes, or removes, or write
+     "No feature change" and why. The rule is in AGENTS.md. -->
+
 ## Verification
 
 <!-- Evidence: commands run and their result (npm test / npm run typecheck / npm run lint;
