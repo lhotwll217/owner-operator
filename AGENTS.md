@@ -13,10 +13,10 @@ working on a surface. Read a subtree's `AGENTS.md` before working in it.
   cite what you keep to pinned lines (`…/blob/<SHA>/path#L10-L40`).
 - **Documentation lives in one place.** Pointers survive change; restated
   behavior silently goes stale.
-- **Keep the feature list true.** A change that adds, removes, or alters a
-  user-facing feature or its limits updates [docs/features.md](docs/features.md)
-  in the same PR. Reviewers compare the diff with that page and treat a missing
-  or wrong entry as a blocking finding.
+- **Features and their list land together.** A PR updates
+  [docs/features.md](docs/features.md) for every user-facing feature or limit it
+  adds, changes, or removes. In review, a mismatch between the diff and that page
+  is blocking.
 - **Complexity must earn its keep.** It's almost always better to build up than
   tear down. Challenge complexity.
 - **Durable text must make sense without prior context.** Docs, comments, and

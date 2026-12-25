@@ -13,8 +13,7 @@ Closes #
 
 ## Feature list
 
-<!-- Name the docs/features.md entries this PR adds, changes, or removes, or write
-     "No feature change" and why. The rule is in AGENTS.md. -->
+<!-- Every docs/features.md entry this PR changes, or "No feature change" and why. -->
 
 ## Verification
 

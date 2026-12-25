@@ -2,7 +2,7 @@
 title: "Features"
 summary: "Everything Owner Operator does today, one line per feature with its known limit"
 read_when:
-  - Adding, removing, or changing a user-facing feature or one of its limits, or reviewing a PR that does
+  - Changing or reviewing a user-facing feature or limit
   - Describing Owner Operator to someone new, or writing about what it does
   - Checking whether a feature exists, or what limits it, before claiming it
 ---
