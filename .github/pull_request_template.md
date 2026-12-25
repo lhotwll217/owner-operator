@@ -11,6 +11,10 @@ Closes #
 
 <!-- The shipped solution and the key decisions, at the level a reviewer needs. -->
 
+## Feature list
+
+<!-- Every docs/features.md entry this PR changes, or "No feature change" and why. -->
+
 ## Verification
 
 <!-- Evidence: commands run and their result (npm test / npm run typecheck / npm run lint;
