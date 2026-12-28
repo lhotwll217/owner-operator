@@ -11,7 +11,9 @@ read_when:
 A floating macOS panel that shows session triage. Sessions needing attention stay first.
 Triage happens in place: see each session's state and status summary, rename a thread, snooze it,
 or mark it done without opening its harness. Clicking a row opens the thread in its own app when a
-verified deep link exists (Codex, Claude desktop); other rows are inert.
+verified deep link exists (Codex, Claude desktop). Clicking an Antigravity row brings the app
+to the front or launches it if closed. Antigravity chooses which conversation to show.
+Other rows without links do nothing when clicked.
 
 Every row shows a title from the moment its work is visible, its repo, and its latest status
 summary in full — including a working row, which is where the owner reads what is happening right

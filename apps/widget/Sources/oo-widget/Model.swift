@@ -102,6 +102,11 @@ struct SessionStateRow: Decodable, Identifiable {
     let depth: Int
     let snooze: Snooze?
     let link: URL?
+
+    var fallbackBundleID: String? {
+        link == nil && app == "Antigravity" ? "com.google.antigravity" : nil
+    }
+
     /// Optimistic owner rename not yet confirmed by the daemon ("" = a pending clear).
     var pendingTitle: String? = nil
 

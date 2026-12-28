@@ -440,7 +440,7 @@ struct RowView: View {
         .contentShape(Rectangle())
         .onTapGesture { onOpen() }
         .onHover { hovering = $0 }
-        .help(row.link == nil ? "" : "Open in \(row.app)")
+        .help(row.link == nil && row.fallbackBundleID == nil ? "" : "Open in \(row.app)")
         .contextMenu {
             if !row.awaitingTranscript {
                 Button("Rename…") { startEditing() }
