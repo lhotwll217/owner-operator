@@ -473,10 +473,13 @@ final class DaemonClient: ObservableObject {
         }
     }
 
-    /// Open the thread in its own app; a row without a verified link is inert.
     func open(_ row: SessionStateRow) {
-        guard let link = row.link else { return }
-        NSWorkspace.shared.open(link)
+        let workspace = NSWorkspace.shared
+        if let link = row.link {
+            workspace.open(link)
+        } else if let id = row.fallbackBundleID, let url = workspace.urlForApplication(withBundleIdentifier: id) {
+            workspace.openApplication(at: url, configuration: .init())
+        }
     }
 
     func markDone(_ id: String) {

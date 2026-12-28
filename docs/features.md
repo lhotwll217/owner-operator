@@ -65,7 +65,7 @@ More: `oo search --help`, [sessions.md](sessions.md).
   - *Old rows can stay for weeks ([#197](https://github.com/lhotwll217/owner-operator/issues/197)).*
 - Shows agents that oo started under the session that started them. *Limit: open reports say deeper levels and Cursor runs can be missing ([#217](https://github.com/lhotwll217/owner-operator/issues/217), [#248](https://github.com/lhotwll217/owner-operator/issues/248)).*
 - Lets you rename, snooze or mark a session done. *Limit: a done session returns when any new message lands ([#215](https://github.com/lhotwll217/owner-operator/issues/215)).*
-- Opens a session when you click it. *Limit: only Codex and Claude desktop sessions, and not Codex sessions inside Conductor or Superset.*
+- Opens Codex and Claude desktop sessions when you click them, except Codex sessions inside Conductor or Superset. Clicking any Antigravity row opens the desktop app without selecting a conversation. *Limit: The app may not show conversations started in the terminal with `agy`.*
 - Keeps your widget chats, marks unread replies, and lets you stop or retry an answer.
 
 **Limit:** the widget has no system notifications.

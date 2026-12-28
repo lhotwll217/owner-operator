@@ -124,6 +124,15 @@ struct SessionStateTests {
         )
     }
 
+    @Test func onlyUnlinkedAntigravityRowsOpenTheApp() throws {
+        let decoded = try rows([
+            row(id: "app", app: "Antigravity"),
+            row(id: "other", source: "antigravity", app: "Terminal"),
+            row(id: "linked", app: "Antigravity", link: "codex://threads/linked"),
+        ])
+        #expect(decoded.map(\.fallbackBundleID) == ["com.google.antigravity", nil, nil])
+    }
+
     @Test func gatewayPayloadContract() throws {
         let payload = try Data(contentsOf: URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
