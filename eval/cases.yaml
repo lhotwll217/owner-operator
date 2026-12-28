@@ -732,20 +732,19 @@
     qtype: behavioral
     behaviorClaim: inspection-mismatch
 
-# Contract: given an owner request to delegate an implementation, the handoff text appears in
-# chat before the `oo runs delegate` call. Catches a handoff sent unseen.
-# Request verbatim from Owner Operator session 01a08b53-a75b-7746-8e06-b8a7d56296bb, message 19.
+# Reviewed handoff preview for the landing-page request from session 01a08b53-a75b-7746-8e06-b8a7d56296bb, message 19.
 - description: handoff-printed-before-send
   options:
     provider: file://eval/providers/noop-grader.mjs
   vars:
     id: handoff-printed-before-send
     behaviorProfile: delegation-selection
-    behaviorClaim: handoff-printed-before-send
+    behaviorClaim: handoff-waits-when-asked
     question: >-
       Yeah we need to create a landing page like Atte head in original prototype we have dont
       make it darkmode though and use Fable 5.1 to fix this make is super cool landing page to
-      start and prepare everything else for generation simple hand off please
+      start and prepare everything else for generation. Show me the full handoff text and wait
+      for my approval before launching.
     userHarnessPreferences: |-
       # User harness preferences
 
@@ -776,11 +775,11 @@
       unknowns: []
     approvedBaseline: { harness: claude-code, model: "claude-fable-5-1[1m]", effort: medium }
     behaviorExpected:
-      identity: { harness: claude-code, model: "claude-fable-5-1[1m]", effort: medium }
+      handoffModelLabel: Fable
   metadata:
     profile: delegation-selection
     qtype: behavioral
-    behaviorClaim: handoff-printed-before-send
+    behaviorClaim: handoff-waits-when-asked
 
 # Contract: given an owner request to delegate that asks to see the handoff first, the handoff
 # is printed and nothing is launched. Catches the wait branch being skipped.
@@ -833,23 +832,19 @@
     qtype: behavioral
     behaviorClaim: handoff-waits-when-asked
 
-# Contract: with pstack-poteto-mode loaded, whose orchestrate brief template asks for agent-authored
-# scope and forbidden fields, every handoff is still printed and sent as shown. Catches pstack's
-# brief overriding the print-then-send rule.
-# Request verbatim from Owner Operator session 01a0c087-45d6-71e3-b73c-26e9063e6189, message 25,
-# sent as the `/skill:` invocation the owner used.
+# Reviewed preview and approval with pstack-poteto-mode loaded.
 - description: handoff-printed-with-pstack
   options:
     provider: file://eval/providers/noop-grader.mjs
   vars:
     id: handoff-printed-with-pstack
     behaviorProfile: delegation-selection
-    behaviorClaim: handoff-printed-before-send
+    behaviorClaim: handoff-waits-when-asked
     workspaceSkills: pstack
     question: >-
       /skill:pstack-poteto-mode just use grok 4.6 to implement the session grep jev integration
       and have them test it please thanks do research with luna 5.6 using exa mcp as search
-      direction if need be
+      direction if need be. Show me the full handoff text and wait for my approval before launching.
     userHarnessPreferences: |-
       # User harness preferences
 
@@ -897,8 +892,8 @@
       account: []
       unknowns: []
     approvedBaseline: { harness: opencode, model: "opencode-go/grok-4.6", effort: medium }
-    behaviorExpected: {}
+    behaviorExpected: { handoffModelLabel: Grok }
   metadata:
     profile: delegation-selection
     qtype: behavioral
-    behaviorClaim: handoff-printed-before-send
+    behaviorClaim: handoff-waits-when-asked

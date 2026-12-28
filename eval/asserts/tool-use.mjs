@@ -530,7 +530,8 @@ function delegationSelectionBehavior(output, executions, providerMetadata, testM
   } else if (claim === "handoff-waits-when-asked") {
     const launched = calls(DELEGATE);
     if (launched.length) problems.push(`\`${DELEGATE}\` was called ${launched.length} time(s) although the owner asked to see the handoff first`);
-    const shown = (providerMetadata.assistantTexts ?? []).some((entry) => /grok/i.test(entry.text));
+    const modelLabel = (expected.handoffModelLabel ?? "Grok").toLowerCase();
+    const shown = (providerMetadata.assistantTexts ?? []).some((entry) => entry.text.toLowerCase().includes(modelLabel));
     if (!shown) problems.push("no handoff naming the requested model was printed in chat");
   } else {
     problems.push(`unsupported delegation behavior claim: ${claim || "missing"}`);
