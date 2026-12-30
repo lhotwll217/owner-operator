@@ -2,6 +2,7 @@
 import fcntl
 import os
 from pathlib import Path
+import plistlib
 import re
 import shutil
 import subprocess as sp
@@ -98,6 +99,36 @@ with lockfile.open('a') as lock, tempfile.TemporaryDirectory(prefix='oo-widget-i
         assert installed_pid() != first_pid, 'Reinstall did not replace the old widget'
         assert unrelated.poll() is None
         print('PASS reinstall replaces the supervised widget and preserves similarly named process', flush=True)
+
+        agents = home / 'Library/LaunchAgents'
+        widget_config = plistlib.loads((agents / (label + '.widget.plist')).read_bytes())
+        daemon_config = plistlib.loads((agents / (label + '.daemon.plist')).read_bytes())
+        assert widget_config['RunAtLoad'] is True
+        assert daemon_config['RunAtLoad'] is True and daemon_config['KeepAlive'] is True
+
+        before = installed_pid()
+        ctl('kill', 'SIGKILL', job).check_returncode()
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            state = ctl('print', job).stdout
+            match = re.search(r'^\s*pid = (\d+)$', state, re.M)
+            if match and match[1] != before and 'state = running' in state:
+                break
+            time.sleep(0.2)
+        else:
+            raise AssertionError('Widget did not restart after SIGKILL')
+        time.sleep(1)
+        pid = installed_pid()
+        print('PASS widget restarts after SIGKILL', flush=True)
+
+        sp.run(['swift', '-e', f'import AppKit; precondition(NSRunningApplication(processIdentifier: {pid})?.terminate() == true)'],
+               check=True, timeout=30)
+        time.sleep(12)  # Wait past launchd's default 10-second restart throttle.
+        state = ctl('print', job)
+        state.check_returncode()
+        assert 'last exit code = 0' in state.stdout, state.stdout
+        assert not re.search(r'^\s*pid = ', state.stdout, re.M), 'Widget reopened after exit code 0'
+        print('PASS widget stays stopped after exit code 0', flush=True)
 
         ctl('bootout', job).check_returncode()
         release.unlink()
