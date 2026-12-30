@@ -56,6 +56,7 @@ More: `oo search --help`, [sessions.md](sessions.md).
 
 ## Widget
 
+- The installed widget starts at login and restarts after a crash. Choose **Quit oo-widget** to keep it closed until you start it again or log back in. The daemon keeps running.
 - Floats above your other windows and lists your agent sessions. *Limit: it needs macOS 15 or later.*
 - Groups sessions into Needs you, Working, Idle and Snoozed.
 - Shows each session's title, repo, lines changed and a one-line status written by a model.
