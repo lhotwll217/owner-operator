@@ -59,6 +59,14 @@ Owner-origin Owner Operator conversations are ordinary root rows in `/session-st
 renders them in the same sections as coding-agent roots. Conversations that began in the widget
 are left out of that read ([thread surface](sessions.md)).
 
+## Reopen the widget
+
+To reopen the installed widget after **Quit oo-widget**, run this command in Terminal.
+
+```sh
+launchctl kickstart gui/$(id -u)/com.owner-operator.widget
+```
+
 ## The Drawer chat
 
 The bar's bubble opens a chat with the Operator in a 440 × 760 panel, shorter on a short screen so

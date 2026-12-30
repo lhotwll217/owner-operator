@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Install oo-widget as a macOS LaunchAgent so the menu bar glance is ALWAYS there —
-# relaunched at login and if it ever crashes. Re-run anytime to pick up a rebuild.
+# Re-run to install a rebuilt widget and daemon.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,7 +25,8 @@ cat > "$PLIST" <<EOF
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key><array><string>$BIN</string></array>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
+  <key>KeepAlive</key>
+  <dict><key>SuccessfulExit</key><false/></dict>
   <key>ProcessType</key><string>Interactive</string>
   <key>EnvironmentVariables</key>
   <dict><key>OO_HOME</key><string>$OO_HOME</string></dict>
