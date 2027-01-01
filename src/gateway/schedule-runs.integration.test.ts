@@ -9,7 +9,7 @@ import {
 } from "@owner-operator/core";
 import { State } from "../state/state";
 import { startGateway, type RunningGateway } from "./server";
-import { tempOoHome } from "./test/helpers";
+import { fakeScanRow, tempOoHome } from "./test/helpers";
 
 const { dir, cleanup } = tempOoHome("oo-schedule-runs");
 const dbPath = join(dir, "state.db");
@@ -100,6 +100,11 @@ try {
   state.deleteSchedule(wake.id);
   assert.deepEqual(await runs(wake), [], "a deleted schedule lists nothing");
 
+  const failedChat = fakeScanRow({
+    id: "failed-chat", source: "pi", app: "Widget", surface: "widget", createdAt: clock(), lastMessageAt: clock(), lastTurnState: "error",
+  });
+  state.recordObservation(failedChat);
+  const chatUnread = () => state.listWidgetChats().map((chat) => chat.unread);
   await gateway.close();
   state.close();
   const legacy = new DatabaseSync(dbPath);
@@ -108,7 +113,11 @@ try {
   state = new State(dbPath, { now: clock });
   gateway = await start();
   assert.deepEqual(await unread(summary), [false, false, false], "upgrading marks the runs already finished as seen");
+  state.recordObservation({ ...failedChat, lastReplyAt: failedChat.lastMessageAt });
+  assert.deepEqual(chatUnread(), [false], "a chat that failed before failures were unread stays quiet once a scan dates its failure");
   minutes(1);
+  state.recordObservation({ ...failedChat, lastMessageAt: clock(), lastReplyAt: clock() });
+  assert.deepEqual(chatUnread(), [true], "and its next failure is unread");
   finish(begin(state.scheduleById("summary")!), "New result");
   assert.deepEqual(await unread(summary), [true, false, false, false], "and the next result is unread");
   process.stdout.write("ok — schedule runs list, open, and mark seen through the Gateway\n");

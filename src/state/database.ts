@@ -866,12 +866,23 @@ export class ThreadDb {
     }
   }
 
-  /** Runs that finished before the widget listed them count as seen, so an upgrade lights nothing up. */
+  /** Runs that finished before the widget listed them count as seen, and so do chats that had already
+   * failed when failures began to count as unread, so an upgrade lights nothing up. */
   private migrateScheduleSeen(): void {
     const schedules = new Set(this.db.prepare("PRAGMA table_info(schedules)").all().map((row) => row.name));
     if (schedules.has("seen_through_run_at")) return;
-    this.db.exec("ALTER TABLE schedules ADD COLUMN seen_through_run_at TEXT");
-    this.db.prepare("UPDATE schedules SET seen_through_run_at = ?").run(this.now());
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.exec("ALTER TABLE schedules ADD COLUMN seen_through_run_at TEXT");
+      this.db.prepare("UPDATE schedules SET seen_through_run_at = ?").run(this.now());
+      this.db.prepare(
+        "UPDATE threads SET seen_through_reply_at = ? WHERE surface = 'widget' AND last_turn_state IN ('error', 'interrupted')",
+      ).run(this.now());
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   private appendDetailsInTx(
@@ -1237,7 +1248,9 @@ export class ThreadDb {
     const rows = this.db.prepare(
       `SELECT t.id, COALESCE(t.owner_title, detail.topic, t.raw_topic, '') AS title,
               t.last_reply_text AS preview, detail.state AS state,
-              COALESCE(t.last_reply_at > COALESCE(t.seen_through_reply_at, ''), 0) AS unread,
+              -- The owner was in the chat to stop it, so text that had streamed is not news.
+              COALESCE(t.last_turn_state, '') != 'stopped'
+                AND COALESCE(t.last_reply_at > COALESCE(t.seen_through_reply_at, ''), 0) AS unread,
               t.created_at AS createdAt, t.last_message_at AS lastMessageAt, t.last_reply_at AS lastReplyAt,
               t.last_turn_state AS lastTurnState
        FROM threads t JOIN thread_details detail ON detail.thread_id = t.id

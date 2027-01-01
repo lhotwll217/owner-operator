@@ -86,7 +86,10 @@ struct ScheduleTests {
         #expect(label(try schedule(everyTwoHours, next: "2026-12-01T10:39:30.000Z")) == "Every 2h, next in 40m")
         #expect(label(try schedule(everyTwoHours, next: "2026-12-01T13:50:00.000Z")) == "Every 2h, next in 4h")
         #expect(label(try schedule(everyTwoHours, enabled: false)) == "Every 2h, off")
-        #expect(label(try schedule(#"{"kind":"at","at":"2026-12-01T09:00:00.000Z"}"#, enabled: false)) == "Once", "a one-time schedule is off because it ran")
+        var once = try schedule(#"{"kind":"at","at":"2026-12-01T09:00:00.000Z"}"#, enabled: false)
+        #expect(label(once) == "Once, off", "turned off before it ran")
+        once.runs = [run(.completed)]
+        #expect(label(once) == "Once", "a one-time schedule is off because it ran")
         #expect(label(try schedule(#"{"kind":"at","at":"2026-12-20T09:00:00.000Z"}"#, next: "2026-12-20T09:00:00.000Z")) == "Once, next 20 Dec")
         #expect(label(try schedule(#"{"kind":"needs-you"}"#)) == "When a session needs you")
         #expect(label(try schedule(#"{"kind":"later"}"#)) == "Scheduled")

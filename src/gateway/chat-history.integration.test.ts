@@ -137,6 +137,8 @@ try {
     { preview: "the follow-up answer", lastTurnState: "stopped" },
     "a stopped follow-up reports its outcome beside the previous reply",
   );
+  state.recordObservation(chat("newest", "2026-06-11T11:12:00.000Z", { lastReplyText: "the part that stream", lastTurnState: "stopped" }));
+  assert.equal((await byId("newest"))?.unread, false, "text that streamed before the owner stopped the answer is not unread");
 
   await seen("newest", { through: "2026-06-11T11:05:00.000Z" });
   state.recordObservation(chat("newest", "2026-06-11T11:20:00.000Z", {

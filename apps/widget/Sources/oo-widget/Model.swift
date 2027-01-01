@@ -634,7 +634,8 @@ func cadenceLabel(_ schedule: ScheduleRow, now: Date = Date(), calendar: Calenda
         return "\(cadence), \(nextRunLabel(next, now: now, calendar: calendar))"
     }
     // A one-time schedule turns itself off once it has run.
-    return schedule.enabled || schedule.trigger == .once ? cadence : "\(cadence), off"
+    let ranOnce = schedule.trigger == .once && !schedule.runs.isEmpty
+    return schedule.enabled || ranOnce ? cadence : "\(cadence), off"
 }
 
 /// The largest unit that divides the interval: "30m", "4h", "2d".

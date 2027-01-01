@@ -489,15 +489,17 @@ final class DaemonClient: ObservableObject {
         postRunSeen(id, schedule: schedule.id)
     }
 
-    /// A failed write stays pending for the next refresh.
+    /// A failed write stays pending for the next refresh, as does a mark that moved on during the
+    /// write: a run opened while going can finish before its first mark is recorded.
     private func postRunSeen(_ id: String, schedule: String) {
         guard runSeenInFlight.insert(id).inserted else { return }
+        let through = pendingRunSeen[schedule]?.through
         Task {
             defer { runSeenInFlight.remove(id) }
             guard let discovery = discover(),
                   (try? await postData("/schedule-runs/\(id)/seen", Data("{}".utf8), discovery)) != nil else { return }
             await refetch()
-            if pendingRunSeen[schedule]?.runId == id { pendingRunSeen.removeValue(forKey: schedule) }
+            if let seen = pendingRunSeen[schedule], seen.runId == id, seen.through == through { pendingRunSeen.removeValue(forKey: schedule) }
             rebuildSchedules()
         }
     }
