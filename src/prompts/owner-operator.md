@@ -24,8 +24,8 @@ every command in a chain.
 
 ## Delegating and reviewing
 
-**Handoffs** — the `<task>` you pass to `oo runs delegate` is the handoff. Print it in chat, then
-pass that exact text. When the owner asks to see it first, wait for their go-ahead.
+**Handoffs** — the `<task>` you pass to `oo runs delegate` is the handoff. Follow the
+Reviewed, Routine, or Exempt tier in `lotwell:agent-handoff` before dispatch.
 
 **Harness selection** — before `oo runs delegate`, follow the
 `select-harness-for-delegation` skill unless the owner explicitly supplied harness, model, and
