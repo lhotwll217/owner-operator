@@ -29,6 +29,7 @@ import {
   type ScheduleDefinition,
   type RunFinishedTriggerContext,
   type ScheduleRun,
+  type ScheduleRunSummary,
   type ScheduleTriggerContext,
   type ScheduledPayload,
   type ScheduledPromptPayload,
@@ -217,7 +218,7 @@ export interface DetailsRow {
   bookmarkMessageAt: string | null;
 }
 
-/** One widget chat in the Drawer's history. Attention is the chat's own assessment: delegated
+/** One widget chat on the Chats tab. Attention is the chat's own assessment: delegated
  * work below it does not turn a chat waiting on the owner into Working. */
 export interface WidgetChatRow {
   id: string;
@@ -234,7 +235,7 @@ export interface WidgetChatRow {
   lastReplyAt: string | null;
   /** How the latest turn ended; null while a started turn has no end entry, whether it runs or the
    * daemon lost it. A stopped or failed follow-up leaves `preview` on the previous reply, so the
-   * Drawer reads the outcome here. A question asked outside a daemon turn reads as completed. */
+   * Chats tab reads the outcome here. A question asked outside a daemon turn reads as completed. */
   lastTurnState: ChatTurnEnd | null;
 }
 
@@ -305,7 +306,8 @@ CREATE TABLE IF NOT EXISTS schedules (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   next_run_at TEXT,
-  deleted_at TEXT
+  deleted_at TEXT,
+  seen_through_run_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_schedules_due
@@ -501,6 +503,15 @@ type AgentRunDbRow = Omit<AgentRun, "effortApplied" | "harnessIdentity" | "promp
   harnessIdentityObserved: number;
 };
 
+const PREVIEW_CHARS = 280;
+
+/** The first line with text, past the marker the scheduler puts on output it cut. */
+function outputPreview(output: string | null): string | null {
+  const line = (output ?? "").replace(/^\[truncated to last \d+ bytes\]\n/, "")
+    .split("\n").map((text) => text.trim()).find(Boolean);
+  return line?.slice(0, PREVIEW_CHARS) ?? null;
+}
+
 function toAgentRun(row: AgentRunDbRow | undefined): AgentRun | undefined {
   if (!row) return undefined;
   const { harnessModel, harnessEffort, harnessIdentityObserved, completionRunIds, ...run } = row;
@@ -553,6 +564,7 @@ export class ThreadDb {
     this.migrateThreadLink();
     this.migrateThreadSurface();
     this.migrateWidgetChats();
+    this.migrateScheduleSeen();
     this.migrateAwaitingWork();
     // Logs stored before the per-run counter existed continue from their highest stored record.
     this.db.exec(`INSERT OR IGNORE INTO agent_run_event_sequences (run_id, last_seq)
@@ -854,6 +866,25 @@ export class ThreadDb {
     }
   }
 
+  /** Runs that finished before the widget listed them count as seen, and so do chats that had already
+   * failed when failures began to count as unread, so an upgrade lights nothing up. */
+  private migrateScheduleSeen(): void {
+    const schedules = new Set(this.db.prepare("PRAGMA table_info(schedules)").all().map((row) => row.name));
+    if (schedules.has("seen_through_run_at")) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.exec("ALTER TABLE schedules ADD COLUMN seen_through_run_at TEXT");
+      this.db.prepare("UPDATE schedules SET seen_through_run_at = ?").run(this.now());
+      this.db.prepare(
+        "UPDATE threads SET seen_through_reply_at = ? WHERE surface = 'widget' AND last_turn_state IN ('error', 'interrupted')",
+      ).run(this.now());
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   private appendDetailsInTx(
     threadId: string,
     patch: DetailsPatch,
@@ -1085,7 +1116,7 @@ export class ThreadDb {
   }
 
   /** Widget chats whose reply was never read from their transcript, such as chats indexed before
-   * the reply columns existed. Done chats are included: the Drawer still lists them. */
+   * the reply columns existed. Done chats are included: the Chats tab still lists them. */
   widgetTranscriptPathsMissingReply(): string[] {
     const rows = this.db.prepare(
       `SELECT transcript_path AS path FROM threads
@@ -1217,7 +1248,9 @@ export class ThreadDb {
     const rows = this.db.prepare(
       `SELECT t.id, COALESCE(t.owner_title, detail.topic, t.raw_topic, '') AS title,
               t.last_reply_text AS preview, detail.state AS state,
-              COALESCE(t.last_reply_at > COALESCE(t.seen_through_reply_at, ''), 0) AS unread,
+              -- The owner was in the chat to stop it, so text that had streamed is not news.
+              COALESCE(t.last_turn_state, '') != 'stopped'
+                AND COALESCE(t.last_reply_at > COALESCE(t.seen_through_reply_at, ''), 0) AS unread,
               t.created_at AS createdAt, t.last_message_at AS lastMessageAt, t.last_reply_at AS lastReplyAt,
               t.last_turn_state AS lastTurnState
        FROM threads t JOIN thread_details detail ON detail.thread_id = t.id
@@ -2048,7 +2081,43 @@ export class ThreadDb {
     return (scheduleId ? this.db.prepare(sql).all(scheduleId) : this.db.prepare(sql).all()) as unknown as ScheduleRun[];
   }
 
-  private scheduleRunById(id: string): ScheduleRun | undefined {
+  /** Each current schedule's latest runs, newest first within a schedule. When none of them is
+   * unread, its newest older unread run follows, so quiet runs never push a failure out of sight. */
+  recentScheduleRuns(perSchedule: number): ScheduleRunSummary[] {
+    const schedules = this.db.prepare(
+      "SELECT id, COALESCE(seen_through_run_at, '') AS seenThrough FROM schedules WHERE deleted_at IS NULL",
+    ).all() as Array<{ id: string; seenThrough: string }>;
+    const select = `SELECT id, schedule_id AS scheduleId, status, started_at AS startedAt, finished_at AS finishedAt,
+                           error, stdout_tail AS stdoutTail
+                    FROM schedule_runs WHERE schedule_id = ?`;
+    const latest = this.db.prepare(`${select} ORDER BY created_at DESC, rowid DESC LIMIT ?`);
+    const newestUnread = this.db.prepare(
+      `${select} AND finished_at > ? AND (status != 'completed' OR TRIM(stdout_tail, CHAR(9, 10, 13, 32)) != '')
+       ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+    );
+    type Row = Omit<ScheduleRunSummary, "preview" | "unread"> & { stdoutTail: string | null };
+    return schedules.flatMap(({ id, seenThrough }) => {
+      const summarize = (rows: unknown[]) => (rows as Row[]).map(({ stdoutTail, ...run }) => {
+        const preview = outputPreview(stdoutTail);
+        const worthReading = run.status !== ScheduleRunStatus.Completed || preview !== null;
+        return { ...run, preview, unread: worthReading && run.finishedAt !== null && run.finishedAt > seenThrough };
+      });
+      const listed = summarize(latest.all(id, perSchedule));
+      return listed.some(({ unread }) => unread) ? listed : [...listed, ...summarize(newestUnread.all(id, seenThrough))];
+    });
+  }
+
+  /** Move the run's schedule forward to seen through this run. Opening a run that is still going
+   * covers the runs before it and leaves its own result unread. */
+  markScheduleRunSeen(id: string): boolean {
+    return Number(this.db.prepare(
+      `UPDATE schedules SET seen_through_run_at = run.through
+       FROM (SELECT schedule_id, COALESCE(finished_at, created_at) AS through FROM schedule_runs WHERE id = ?) AS run
+       WHERE schedules.id = run.schedule_id AND run.through > COALESCE(schedules.seen_through_run_at, '')`,
+    ).run(id).changes) > 0;
+  }
+
+  scheduleRunById(id: string): ScheduleRun | undefined {
     return this.db.prepare(
       `SELECT id, schedule_id AS scheduleId, trigger, status,
               scheduled_for AS scheduledFor, started_at AS startedAt,

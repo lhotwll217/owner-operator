@@ -122,11 +122,12 @@ const turnStart = (minutesAgo: number, turnId: string, question: string) =>
 const turnEnd = (minutesAgo: number, turnId: string, state: string) =>
   ({ type: "custom", customType: "oo-chat-turn-end", timestamp: at(minutesAgo), data: { turnId, state } });
 const answeredTurn = [turnStart(6.1, "t1", "when is it?"), ask(6, "when is it?"), firstAnswer, turnEnd(5.8, "t1", "completed")];
-const turnEnds = ["completed", "stopped", "error"].map((end) => {
+const failedEnd = turnEnd(4.9, "t2", "error");
+const turnEnds = ["completed", "stopped", "error", "interrupted"].map((end) => {
   const id = `widget-chat-turn-${end}`;
   writeLines(id, [
     ...widgetHeader(id), ...answeredTurn,
-    ...(end === "completed" ? [] : [turnStart(5.1, "t2", "and tomorrow?"), ask(5, "and tomorrow?"), turnEnd(4.9, "t2", end)]),
+    ...(end === "completed" ? [] : [turnStart(5.1, "t2", "and tomorrow?"), ask(5, "and tomorrow?"), { ...turnEnd(4.9, "t2", end), timestamp: failedEnd.timestamp }]),
   ]);
   return id;
 });
@@ -136,8 +137,9 @@ writeLines(runningTurnId, [
   turnEnd(4.9, "t1", "stopped"),
 ]);
 const failedFirstSendId = "widget-chat-failed-first-send";
+const failedFirstEnd = turnEnd(5.9, "t1", "error");
 writeLines(failedFirstSendId, [
-  ...widgetHeader(failedFirstSendId), turnStart(6.1, "t1", "when is it?"), ask(6, "when is it?"), turnEnd(5.9, "t1", "error"),
+  ...widgetHeader(failedFirstSendId), turnStart(6.1, "t1", "when is it?"), ask(6, "when is it?"), failedFirstEnd,
 ]);
 const unbracketedId = "widget-chat-unbracketed-follow-up";
 writeLines(unbracketedId, [
@@ -228,12 +230,13 @@ try {
     "tool-step narration in a running turn is not a reply");
   assert.deepEqual(reply(headingAnswerId), { lastReplyAt: headingAnswer.timestamp, lastReplyText: "# AGENTS.md\n\nThe draft.", lastTurnState: "completed" },
     "an answer that looks like injected boilerplate is still the reply");
-  assert.deepEqual(turnEnds.map((id) => reply(id)), ["completed", "stopped", "error"].map((end) => ({
-    lastReplyAt: firstAnswer.timestamp, lastReplyText: "Four o'clock.", lastTurnState: end,
-  })), "the latest turn's saved outcome rides beside the last actual reply");
+  assert.deepEqual(turnEnds.map((id) => reply(id)), ["completed", "stopped", "error", "interrupted"].map((end) => ({
+    lastReplyAt: end === "completed" || end === "stopped" ? firstAnswer.timestamp : failedEnd.timestamp,
+    lastReplyText: "Four o'clock.", lastTurnState: end,
+  })), "a failed turn moves the unread mark to its end and keeps the last actual reply's text; a stopped one moves nothing");
   assert.equal(reply(runningTurnId).lastTurnState, null,
     "a started turn with no end of its own has no outcome yet; an older turn's late end does not close it");
-  assert.deepEqual(reply(failedFirstSendId), { lastReplyAt: undefined, lastReplyText: undefined, lastTurnState: "error" },
+  assert.deepEqual(reply(failedFirstSendId), { lastReplyAt: failedFirstEnd.timestamp, lastReplyText: undefined, lastTurnState: "error" },
     "a first send that failed before any reply reports its error");
   assert.equal(reply(unbracketedId).lastTurnState, "completed", "a question asked outside a daemon turn reads as completed");
 

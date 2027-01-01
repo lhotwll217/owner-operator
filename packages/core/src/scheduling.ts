@@ -155,3 +155,12 @@ export interface ScheduleRun {
   transcriptId: string | null;
   attemptCount: 1;
 }
+
+/** A run as a list shows it, without its output. */
+export interface ScheduleRunSummary
+  extends Pick<ScheduleRun, "id" | "scheduleId" | "status" | "startedAt" | "finishedAt" | "error"> {
+  /** The first line of the run's output; null when it printed nothing. */
+  preview: string | null;
+  /** The run failed or printed something, and the owner has not opened it or a later run. */
+  unread: boolean;
+}

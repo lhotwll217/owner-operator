@@ -79,7 +79,8 @@ file or keychain, never from argv, because `payload_json` is stored and queryabl
 - Timer occurrences advance and create their running row in one transaction before external work starts.
 - Manual triggers return their durable `running` row immediately; clients inspect run completion through `schedule_runs`.
 - A daemon crash marks running rows `interrupted`. Only a run-finished wake is retried (below).
-- Commands and prompt runs have bounded timeouts and bounded stdout/stderr tails.
+- Commands and prompt runs have bounded timeouts and bounded stdout/stderr tails. A run cut off by
+  its timeout or a shutdown keeps what it had printed.
 - Shutdown aborts active runs, terminates command process groups, and waits for every run to
   record its outcome before State closes.
 - Disabling/deleting prevents future triggers but does not cancel an active run.
@@ -103,6 +104,17 @@ file or keychain, never from argv, because `payload_json` is stored and queryabl
 - Saving a run-finished schedule claims every matching run that is already terminal, in the
   same transaction, so creating, editing, or re-enabling a schedule never replays history.
 
-Failures and output are inspectable through read-only `oo db query`
+## Reading runs
+
+The widget's Scheduled tab ([widget.md](widget.md#scheduled)) reads runs over the Gateway:
+
+- `GET /schedule-runs` lists the latest ten runs of every current schedule, plus the newest unread one
+  when none of those ten is unread, each with its status,
+  error, `preview` (the first line it printed), and `unread`.
+- `GET /schedule-runs/:id` returns one run with its output.
+- `POST /schedule-runs/:id/seen` moves the schedule's `seen_through_run_at` forward to that run. Runs
+  that finished before the column existed count as seen.
+
+Agents and scripts inspect failures and output through read-only `oo db query`
 over `schedules` and `schedule_runs`. The table intent and columns live once in
 [`src/state/schema-docs.ts`](../src/state/schema-docs.ts).

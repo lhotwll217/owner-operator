@@ -147,6 +147,9 @@ async function reboot(next: ChatTurns): Promise<void> {
   chats = next;
   gateway = await boot(next);
 }
+/** When the chat's latest turn ended, by its saved end entry. */
+const turnEndedAt = (chatId: string): string => new Date(
+  transcript(chatId).filter((line) => line.customType === "oo-chat-turn-end").at(-1)!.timestamp).toISOString();
 const ended = async (chatId: string, turnId: string) => endOf((await follow(chatId, turnId)).events);
 
 let release = (): void => undefined;
@@ -334,7 +337,7 @@ try {
     const refused = await send(chatId, { prompt: "edit the checkout" });
     assert.deepEqual(
       await ended(chatId, refused.body.turnId),
-      { type: "end", state: "error", text: "", error: "selected worktree is unavailable" },
+      { type: "end", state: "error", text: "", replyAt: turnEndedAt(chatId), error: "selected worktree is unavailable" },
       "an unavailable worktree selection ends the turn in an error",
     );
     assert.equal(opened, false, "no session opens when the selected worktree is unavailable");
@@ -374,8 +377,8 @@ try {
     await ended(chatId, failed.body.turnId);
     assert.deepEqual(
       (await openChat(chatId)).body.turns.at(-1),
-      { turnId: failed.body.turnId, question: "this one fails to open", answer: "", state: "error", error: "opener failed" },
-      "an existing chat's failed turn keeps its question",
+      { turnId: failed.body.turnId, question: "this one fails to open", answer: "", state: "error", replyAt: turnEndedAt(chatId), error: "opener failed" },
+      "an existing chat's failed turn keeps its question and when it failed",
     );
   }
 
@@ -574,7 +577,7 @@ try {
     const sent = await send(randomUUID(), { prompt: "hello" });
     assert.equal(sent.status, 202);
     const { events } = await follow(sent.body.chatId, sent.body.turnId);
-    assert.deepEqual(events, [{ type: "end", state: "error", text: "", error: "no model configured" }], "a turn that cannot reach its model ends in an error event");
+    assert.deepEqual(events, [{ type: "end", state: "error", text: "", replyAt: turnEndedAt(sent.body.chatId), error: "no model configured" }], "a turn that cannot reach its model ends in an error event");
     chats = failing;
   }
 

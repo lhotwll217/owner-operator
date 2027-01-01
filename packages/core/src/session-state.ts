@@ -76,7 +76,7 @@ export interface SessionFacts {
 /** Which rows a read keeps, by each row's own surface. `except` keeps rows with no surface. */
 export type SurfaceFilter = { only: ThreadSurface } | { except: ThreadSurface };
 
-/** The main widget's view. Widget chats live in the widget's Drawer, not its sections or count. */
+/** The main widget's view. Widget chats live on the widget's Chats tab, not its sections or count. */
 export const MAIN_SURFACE_FILTER: SurfaceFilter = { except: "widget" };
 
 /** `?surface=` or `?exclude-surface=` from a session-state request; neither is the main view. */

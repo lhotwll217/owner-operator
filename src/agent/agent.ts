@@ -501,6 +501,7 @@ function chatTurns(entries: SessionEntry[]): RecordedChatTurn[] {
       if (turn) {
         turn.state = end.state;
         if (end.error) turn.error = end.error;
+        if (isFailedEnd(end.state)) turn.replyAt = new Date(entry.timestamp).toISOString();
       }
       if (open === turn) open = undefined;
     } else if (entry.type === "message" && entry.message.role === "user") {
@@ -519,6 +520,12 @@ function chatTurns(entries: SessionEntry[]): RecordedChatTurn[] {
     }
   }
   return turns;
+}
+
+/** Owner Operator failed to answer. That waits on the owner from the moment the turn ended, as a
+ * reply does from its own; a turn the owner stopped does not. */
+function isFailedEnd(state: ChatTurnOutcome["state"]): boolean {
+  return state === "error" || state === "interrupted";
 }
 
 // The session monitor uses the transcript entry timestamp for the same final, nonempty reply.
@@ -581,12 +588,14 @@ export async function runWidgetChatTurn(
     sessionManager.appendMessage({ role: "user", content: request.prompt, timestamp: Date.now() });
   }
   const lastAssistant = branch.slice(start + 1).reverse().find((entry) => entry.type === "message" && entry.message.role === "assistant");
-  const replyAt = lastAssistant && widgetReplyAt(lastAssistant);
-  sessionManager.appendCustomEntry(CHAT_TURN_END, {
+  const end = sessionManager.getEntry(sessionManager.appendCustomEntry(CHAT_TURN_END, {
     turnId: request.turnId,
     state: outcome.state,
     ...(outcome.error ? { error: outcome.error } : {}),
-  });
+  }))!;
+  const replyAt = isFailedEnd(outcome.state)
+    ? new Date(end.timestamp).toISOString()
+    : lastAssistant && widgetReplyAt(lastAssistant);
   return replyAt ? { ...outcome, replyAt } : outcome;
 }
 

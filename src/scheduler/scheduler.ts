@@ -353,12 +353,11 @@ export class Scheduler {
     }
     const controller = new AbortController();
     this.activeControllers.add(controller);
-    let timedOut = false;
     const timeout = setTimeout(() => {
-      timedOut = true;
-      controller.abort(new Error("schedule timed out"));
+      controller.abort(new Error(`timed out after ${schedule.timeoutSeconds}s`));
     }, schedule.timeoutSeconds * 1_000);
     timeout.unref?.();
+    let result: ScheduleExecutionResult | undefined;
     try {
       if (!existsSync(schedule.cwd)) throw new Error(`schedule cwd no longer exists: ${schedule.cwd}`);
       const work = schedule.payload.kind === ScheduledPayloadKind.Command
@@ -370,9 +369,8 @@ export class Scheduler {
           onSpawn: (pid) => this.state.recordScheduleRunCommandPid(run.id, pid),
         })
         : this.runPrompt(schedule.payload, schedule, run.id, controller.signal, triggerContext);
-      const result = await work;
-      if (timedOut) throw controller.signal.reason ?? new Error("schedule timed out");
-      if (controller.signal.aborted) throw controller.signal.reason ?? new Error("schedule aborted");
+      result = await work;
+      controller.signal.throwIfAborted();
       const status = result.exitCode === 0 ? ScheduleRunStatus.Completed : ScheduleRunStatus.Failed;
       const finished = this.state.finishScheduleRun(run.id, schedule.id, {
         status,
@@ -388,10 +386,11 @@ export class Scheduler {
       const finished = this.state.finishScheduleRun(run.id, schedule.id, {
         status: this.stopping ? ScheduleRunStatus.Interrupted : ScheduleRunStatus.Failed,
         exitCode: null,
-        stdoutTail: null,
-        stderrTail: null,
+        // A run cut off by its timeout or a shutdown keeps what it had printed.
+        stdoutTail: result ? tail(result.stdout) : null,
+        stderrTail: result ? tail(result.stderr) : null,
         error: error instanceof Error ? error.message : String(error),
-        transcriptId: null,
+        transcriptId: result?.transcriptId ?? null,
       });
       this.logRun(finished);
       return finished;

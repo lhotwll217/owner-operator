@@ -129,7 +129,7 @@ try {
     trigger: { kind: ScheduleKind.Every, everyMs: 60_000, anchorMs: Date.now() },
     payload: {
       kind: ScheduledPayloadKind.Command,
-      argv: [process.execPath, "-e", "process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],
+      argv: [process.execPath, "-e", "process.on('SIGTERM',()=>{});console.log('checked 3 of 9');setInterval(()=>{},1000)"],
     },
     cwd: dir,
     timeoutSeconds: 1,
@@ -149,7 +149,8 @@ try {
   );
   const timedOut = state.listScheduleRuns(timeoutJob.id)[0];
   assert.equal(timedOut.status, ScheduleRunStatus.Failed);
-  assert.match(timedOut.error ?? "", /timed out/);
+  assert.equal(timedOut.error, "timed out after 1s");
+  assert.equal(timedOut.stdoutTail, "checked 3 of 9\n", "a timed-out run keeps what it printed");
   timeoutScheduler.deleteSchedule(timeoutJob.id);
   await timeoutScheduler.stop();
 
