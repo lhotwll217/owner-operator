@@ -188,6 +188,9 @@ const invalidationFor = (kind: DomainEventKind): GatewayEvent => {
   return { kind: GatewayEventKind.StateChanged };
 };
 
+/** How many of each schedule's latest runs `GET /schedule-runs` lists. */
+const SCHEDULE_RUNS_LISTED = 10;
+
 // Pi's session id rule: a chat id is the id of the session that holds it.
 const CHAT_ID = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
 
@@ -220,6 +223,7 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       const route = `${request.method} ${url.pathname}`;
       const scheduleId = /^\/schedules\/([^/]+)/.exec(url.pathname)?.[1];
+      const scheduleRunId = /^\/schedule-runs\/([^/]+)/.exec(url.pathname)?.[1];
       const agentRunId = /^\/agent-runs\/([^/]+)/.exec(url.pathname)?.[1];
       const chatTurn = /^\/chats\/([^/]+)(\/turns(?:\/([^/]+)\/(events|stop))?)?$/.exec(url.pathname);
       const seenChatId = /^\/chats\/([^/]+)\/seen$/.exec(url.pathname)?.[1];
@@ -312,6 +316,17 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
       }
       if (scheduleId && request.method === "POST" && url.pathname === `/schedules/${scheduleId}/run`) {
         return respond(202, await options.scheduler.runNow(scheduleId));
+      }
+
+      if (route === "GET /schedule-runs") return respond(200, options.state.recentScheduleRuns(SCHEDULE_RUNS_LISTED));
+      if (scheduleRunId && request.method === "GET" && url.pathname === `/schedule-runs/${scheduleRunId}`) {
+        const run = options.state.scheduleRunById(scheduleRunId);
+        return run ? respond(200, run) : respond(404, { error: `no such schedule run: ${scheduleRunId}` });
+      }
+      if (scheduleRunId && request.method === "POST" && url.pathname === `/schedule-runs/${scheduleRunId}/seen`) {
+        return options.state.markScheduleRunSeen(scheduleRunId)
+          ? respond(200, { ok: true })
+          : respond(404, { error: `no such schedule run: ${scheduleRunId}` });
       }
 
       if (route === "GET /agent-runs") {

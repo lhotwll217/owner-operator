@@ -15,6 +15,7 @@ import {
   type DomainEvent,
   type ScheduleDefinition,
   type ScheduleRun,
+  type ScheduleRunSummary,
   type ScheduleRunTrigger,
   type ScanRow,
   type EnrichmentCandidate,
@@ -393,6 +394,24 @@ export class State {
 
   listScheduleRuns(scheduleId?: string): ScheduleRun[] {
     return this.db.listScheduleRuns(scheduleId);
+  }
+
+  recentScheduleRuns(perSchedule: number): ScheduleRunSummary[] {
+    return this.db.recentScheduleRuns(perSchedule);
+  }
+
+  scheduleRunById(id: string): ScheduleRun | undefined {
+    return this.db.scheduleRunById(id);
+  }
+
+  /** The owner opened this run. False when no run has the id. */
+  markScheduleRunSeen(id: string): boolean {
+    const run = this.db.scheduleRunById(id);
+    if (!run) return false;
+    if (this.db.markScheduleRunSeen(id)) {
+      this.publish({ kind: DomainEventKind.ScheduleRunChanged, scheduleId: run.scheduleId, runId: id, status: run.status });
+    }
+    return true;
   }
 
   listNeedsYouMessageVersions(): Array<{ threadId: string; lastMessageAt: string }> {

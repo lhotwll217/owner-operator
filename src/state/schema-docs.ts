@@ -72,6 +72,7 @@ export const SCHEMA_DOCS: TableDoc[] = [
       { name: "updated_at", description: "ISO last edit time." },
       { name: "next_run_at", description: "ISO next timer occurrence; NULL for event triggers/disabled jobs." },
       { name: "deleted_at", description: "Soft-delete ISO; deleted jobs no longer trigger." },
+      { name: "seen_through_run_at", description: "Latest schedule_runs.finished_at the owner opened in the widget, or the created_at of a run opened while it was still going; NULL until the first. A failed run or one with output that finished later reads unread. Only moves forward." },
     ],
   },
   {

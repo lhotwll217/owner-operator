@@ -29,6 +29,7 @@ import {
   type ScheduleDefinition,
   type RunFinishedTriggerContext,
   type ScheduleRun,
+  type ScheduleRunSummary,
   type ScheduleTriggerContext,
   type ScheduledPayload,
   type ScheduledPromptPayload,
@@ -305,7 +306,8 @@ CREATE TABLE IF NOT EXISTS schedules (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   next_run_at TEXT,
-  deleted_at TEXT
+  deleted_at TEXT,
+  seen_through_run_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_schedules_due
@@ -501,6 +503,15 @@ type AgentRunDbRow = Omit<AgentRun, "effortApplied" | "harnessIdentity" | "promp
   harnessIdentityObserved: number;
 };
 
+const PREVIEW_CHARS = 280;
+
+/** The first line with text, past the marker the scheduler puts on output it cut. */
+function outputPreview(output: string | null): string | null {
+  const line = (output ?? "").replace(/^\[truncated to last \d+ bytes\]\n/, "")
+    .split("\n").map((text) => text.trim()).find(Boolean);
+  return line?.slice(0, PREVIEW_CHARS) ?? null;
+}
+
 function toAgentRun(row: AgentRunDbRow | undefined): AgentRun | undefined {
   if (!row) return undefined;
   const { harnessModel, harnessEffort, harnessIdentityObserved, completionRunIds, ...run } = row;
@@ -553,6 +564,7 @@ export class ThreadDb {
     this.migrateThreadLink();
     this.migrateThreadSurface();
     this.migrateWidgetChats();
+    this.migrateScheduleSeen();
     this.migrateAwaitingWork();
     // Logs stored before the per-run counter existed continue from their highest stored record.
     this.db.exec(`INSERT OR IGNORE INTO agent_run_event_sequences (run_id, last_seq)
@@ -852,6 +864,14 @@ export class ThreadDb {
     for (const column of ["last_reply_at", "last_reply_text", "last_turn_state", "seen_through_reply_at"]) {
       if (!threads.has(column)) this.db.exec(`ALTER TABLE threads ADD COLUMN ${column} TEXT`);
     }
+  }
+
+  /** Runs that finished before the widget listed them count as seen, so an upgrade lights nothing up. */
+  private migrateScheduleSeen(): void {
+    const schedules = new Set(this.db.prepare("PRAGMA table_info(schedules)").all().map((row) => row.name));
+    if (schedules.has("seen_through_run_at")) return;
+    this.db.exec("ALTER TABLE schedules ADD COLUMN seen_through_run_at TEXT");
+    this.db.prepare("UPDATE schedules SET seen_through_run_at = ?").run(this.now());
   }
 
   private appendDetailsInTx(
@@ -2048,7 +2068,36 @@ export class ThreadDb {
     return (scheduleId ? this.db.prepare(sql).all(scheduleId) : this.db.prepare(sql).all()) as unknown as ScheduleRun[];
   }
 
-  private scheduleRunById(id: string): ScheduleRun | undefined {
+  /** Each current schedule's latest runs, newest first within a schedule. */
+  recentScheduleRuns(perSchedule: number): ScheduleRunSummary[] {
+    const schedules = this.db.prepare(
+      "SELECT id, COALESCE(seen_through_run_at, '') AS seenThrough FROM schedules WHERE deleted_at IS NULL",
+    ).all() as Array<{ id: string; seenThrough: string }>;
+    const runs = this.db.prepare(
+      `SELECT id, schedule_id AS scheduleId, status, started_at AS startedAt, finished_at AS finishedAt,
+              error, stdout_tail AS stdoutTail
+       FROM schedule_runs WHERE schedule_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+    );
+    return schedules.flatMap(({ id, seenThrough }) =>
+      (runs.all(id, perSchedule) as unknown as Array<Omit<ScheduleRunSummary, "preview" | "unread"> & { stdoutTail: string | null }>)
+        .map(({ stdoutTail, ...run }) => {
+          const preview = outputPreview(stdoutTail);
+          const worthReading = run.status !== ScheduleRunStatus.Completed || preview !== null;
+          return { ...run, preview, unread: worthReading && run.finishedAt !== null && run.finishedAt > seenThrough };
+        }));
+  }
+
+  /** Move the run's schedule forward to seen through this run. Opening a run that is still going
+   * covers the runs before it and leaves its own result unread. */
+  markScheduleRunSeen(id: string): boolean {
+    return Number(this.db.prepare(
+      `UPDATE schedules SET seen_through_run_at = run.through
+       FROM (SELECT schedule_id, COALESCE(finished_at, created_at) AS through FROM schedule_runs WHERE id = ?) AS run
+       WHERE schedules.id = run.schedule_id AND run.through > COALESCE(schedules.seen_through_run_at, '')`,
+    ).run(id).changes) > 0;
+  }
+
+  scheduleRunById(id: string): ScheduleRun | undefined {
     return this.db.prepare(
       `SELECT id, schedule_id AS scheduleId, trigger, status,
               scheduled_for AS scheduledFor, started_at AS startedAt,
