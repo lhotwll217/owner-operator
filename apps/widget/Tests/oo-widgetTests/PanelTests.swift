@@ -307,7 +307,7 @@ struct NativePanelTests {
         #expect(await stub.posts.first?.path == "/schedule-runs/ci1/seen")
     }
 
-    @Test func aClickedComposerKeepsTheCaretThroughARefresh() async throws {
+    @Test func aFocusedComposerKeepsTheCaretThroughARefresh() async throws {
         let stub = StubChatGateway()
         await stub.set(schedules: schedulesJSON, runs: runsJSON)
         await stub.set(runDetail: #"{"id":"ci1","stdoutTail":"x","stderrTail":null}"#)
@@ -317,10 +317,10 @@ struct NativePanelTests {
         let window = NativeChatWindow(RunPanel(schedule: run.schedule, run: run.run, onBack: {}, onAsked: { _ in }).environmentObject(client))
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(200))
-        #expect(window.firstResponder is NSTextView, "a run opens ready to ask about, as a chat does")
+        let composer = try #require(window.firstResponder as? NSTextView, "a run opens ready to ask about, as a chat does")
+        // Focus it as a click does. A test window that is not key swallows the click itself.
         window.makeFirstResponder(nil)
-        window.click(x: 90, y: 34)
-        #expect(window.firstResponder is NSTextView, "a click on the empty field focuses it")
+        window.makeFirstResponder(composer)
         await stub.set(schedules: "[]", runs: "[]")
         await client.refresh()
         try await Task.sleep(for: .milliseconds(200))

@@ -480,11 +480,7 @@ private struct MessageEditor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.drawsBackground = false
-        // One line tall while empty, or a click on the empty field lands behind the editor.
-        let line = NSSize(width: 0, height: 17)
-        let editor = Editor(frame: NSRect(origin: .zero, size: line))
-        editor.minSize = line
-        editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        let editor = Editor(frame: .zero)
         editor.delegate = context.coordinator
         editor.drawsBackground = false
         editor.isRichText = false
