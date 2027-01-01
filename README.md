@@ -1,5 +1,7 @@
 # Owner Operator
 
+**Owner Operator is an attention router.** It shows you which agent sessions are waiting on you.
+
 > **Status:** macOS only. A Codex subscription is the only tested model backend; others are
 > unverified. If you're trying it, it is best you have both.
 
