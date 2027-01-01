@@ -34,8 +34,6 @@ struct ProbeTests {
             describe(window, "zero=\(zero) clicked")
             try await Task.sleep(for: .milliseconds(200))
             describe(window, "zero=\(zero) settled")
-            editor.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: 90, y: 34), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0)!)
-            describe(window, "zero=\(zero) direct")
             window.close()
         }
         // The editor as it was built before: a zero frame in a scroll view one line tall.
