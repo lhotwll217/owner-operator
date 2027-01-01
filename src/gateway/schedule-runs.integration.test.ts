@@ -89,6 +89,14 @@ try {
 
   for (let index = 0; index < 12; index += 1) finish(begin(wake), "woke");
   assert.equal((await runs(wake)).length, 10, "each schedule lists its latest ten runs");
+  await seen((await runs(wake))[0]!.id);
+  minutes(1);
+  const missed = finish(begin(wake), null, "process exited 1");
+  for (let index = 0; index < 12; index += 1) finish(begin(wake), "");
+  assert.deepEqual((await runs(wake)).filter((run) => run.unread).map(({ id }) => id), [missed.id],
+    "a failure behind more quiet runs than the list holds still waits");
+  await seen(missed.id);
+  assert.deepEqual([(await runs(wake)).length, (await unread(wake)).some(Boolean)], [10, false], "and leaves once it is opened");
   state.deleteSchedule(wake.id);
   assert.deepEqual(await runs(wake), [], "a deleted schedule lists nothing");
 

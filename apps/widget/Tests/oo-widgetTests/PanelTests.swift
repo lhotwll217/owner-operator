@@ -112,6 +112,31 @@ struct ScheduleTests {
         #expect(RunQuestion(prompt).schedule == #"Check "CI" on main"#)
         #expect(RunQuestion("plain").text == "plain" && RunQuestion("plain").schedule == nil)
         #expect(RunQuestion.title(#"Why? (About the scheduled run of "Check C…"#) == "Why?")
+        #expect(RunQuestion.title("Why? (About the sche…") == "Why?" && RunQuestion.title("Why (really)…") == "Why (really)…")
+    }
+
+    @Test func aWaitingRowShowsAndOpensTheResultThatWaits() throws {
+        var row = try schedule(#"{"kind":"every","everyMs":300000,"anchorMs":0}"#)
+        let quiet = ScheduleRunRow(id: "quiet", scheduleId: "a", status: .completed, startedAt: nil, finishedAt: nil, error: nil, preview: nil, unread: false)
+        let failure = ScheduleRunRow(id: "failure", scheduleId: "a", status: .failed, startedAt: nil, finishedAt: nil, error: "x", preview: nil, unread: true)
+        row.runs = [quiet, failure]
+        #expect(row.waiting && row.headline?.id == "failure")
+        row.runs[1].unread = false
+        #expect(!row.waiting && row.headline?.id == "quiet")
+    }
+
+    @Test @MainActor func anOpenRunStaysOpenWhenItLeavesTheList() async throws {
+        let stub = StubChatGateway()
+        await stub.set(schedules: schedulesJSON, runs: runsJSON)
+        await stub.set(runDetail: #"{"id":"ci1","stdoutTail":"x","stderrTail":null}"#)
+        let client = ChatTests().client(stub)
+        #expect(!client.schedulesLoaded)
+        await client.refresh()
+        #expect(client.schedulesLoaded)
+        #expect(await client.loadRun("ci1"))
+        await stub.set(schedules: schedulesJSON, runs: "[]")
+        await client.refresh()
+        #expect(client.scheduleRun("ci1")?.schedule.name == "Check CI on main" && client.scheduleRun("am1") == nil)
     }
 
     @Test @MainActor func schedulesListLastRunFirstAndOpeningTheLatestClearsTheOlder() async throws {
@@ -280,6 +305,25 @@ struct NativePanelTests {
         await stub.set(runDetail: #"{"id":"ci1","stdoutTail":"checked 3 of 9","stderrTail":null}"#)
         await ChatTests().until { await !stub.posts.isEmpty }
         #expect(await stub.posts.first?.path == "/schedule-runs/ci1/seen")
+    }
+
+    @Test func aClickedComposerKeepsTheCaretThroughARefresh() async throws {
+        let stub = StubChatGateway()
+        await stub.set(schedules: schedulesJSON, runs: runsJSON)
+        await stub.set(runDetail: #"{"id":"ci1","stdoutTail":"x","stderrTail":null}"#)
+        let client = ChatTests().client(stub)
+        await client.refresh()
+        let run = try #require(client.scheduleRun("ci1"))
+        let window = NativeChatWindow(RunPanel(schedule: run.schedule, run: run.run, onBack: {}, onAsked: { _ in }).environmentObject(client))
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!(window.firstResponder is NSTextView))
+        window.click(x: 90, y: 34)
+        #expect(window.firstResponder is NSTextView)
+        await stub.set(schedules: "[]", runs: "[]")
+        await client.refresh()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(window.firstResponder is NSTextView, "a refresh takes no focus from a composer not typed in yet")
     }
 
     @Test func setupRequiredReplacesTheTabs() async throws {

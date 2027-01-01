@@ -2068,23 +2068,30 @@ export class ThreadDb {
     return (scheduleId ? this.db.prepare(sql).all(scheduleId) : this.db.prepare(sql).all()) as unknown as ScheduleRun[];
   }
 
-  /** Each current schedule's latest runs, newest first within a schedule. */
+  /** Each current schedule's latest runs, newest first within a schedule. When none of them is
+   * unread, its newest older unread run follows, so quiet runs never push a failure out of sight. */
   recentScheduleRuns(perSchedule: number): ScheduleRunSummary[] {
     const schedules = this.db.prepare(
       "SELECT id, COALESCE(seen_through_run_at, '') AS seenThrough FROM schedules WHERE deleted_at IS NULL",
     ).all() as Array<{ id: string; seenThrough: string }>;
-    const runs = this.db.prepare(
-      `SELECT id, schedule_id AS scheduleId, status, started_at AS startedAt, finished_at AS finishedAt,
-              error, stdout_tail AS stdoutTail
-       FROM schedule_runs WHERE schedule_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+    const select = `SELECT id, schedule_id AS scheduleId, status, started_at AS startedAt, finished_at AS finishedAt,
+                           error, stdout_tail AS stdoutTail
+                    FROM schedule_runs WHERE schedule_id = ?`;
+    const latest = this.db.prepare(`${select} ORDER BY created_at DESC, rowid DESC LIMIT ?`);
+    const newestUnread = this.db.prepare(
+      `${select} AND finished_at > ? AND (status != 'completed' OR TRIM(stdout_tail, CHAR(9, 10, 13, 32)) != '')
+       ORDER BY created_at DESC, rowid DESC LIMIT 1`,
     );
-    return schedules.flatMap(({ id, seenThrough }) =>
-      (runs.all(id, perSchedule) as unknown as Array<Omit<ScheduleRunSummary, "preview" | "unread"> & { stdoutTail: string | null }>)
-        .map(({ stdoutTail, ...run }) => {
-          const preview = outputPreview(stdoutTail);
-          const worthReading = run.status !== ScheduleRunStatus.Completed || preview !== null;
-          return { ...run, preview, unread: worthReading && run.finishedAt !== null && run.finishedAt > seenThrough };
-        }));
+    type Row = Omit<ScheduleRunSummary, "preview" | "unread"> & { stdoutTail: string | null };
+    return schedules.flatMap(({ id, seenThrough }) => {
+      const summarize = (rows: unknown[]) => (rows as Row[]).map(({ stdoutTail, ...run }) => {
+        const preview = outputPreview(stdoutTail);
+        const worthReading = run.status !== ScheduleRunStatus.Completed || preview !== null;
+        return { ...run, preview, unread: worthReading && run.finishedAt !== null && run.finishedAt > seenThrough };
+      });
+      const listed = summarize(latest.all(id, perSchedule));
+      return listed.some(({ unread }) => unread) ? listed : [...listed, ...summarize(newestUnread.all(id, seenThrough))];
+    });
   }
 
   /** Move the run's schedule forward to seen through this run. Opening a run that is still going

@@ -108,7 +108,8 @@ file or keychain, never from argv, because `payload_json` is stored and queryabl
 
 The widget's Scheduled tab ([widget.md](widget.md#scheduled)) reads runs over the Gateway:
 
-- `GET /schedule-runs` lists the latest ten runs of every current schedule, each with its status,
+- `GET /schedule-runs` lists the latest ten runs of every current schedule, plus the newest unread one
+  when it is older than those, each with its status,
   error, `preview` (the first line it printed), and `unread`.
 - `GET /schedule-runs/:id` returns one run with its output.
 - `POST /schedule-runs/:id/seen` moves the schedule's `seen_through_run_at` forward to that run. Runs

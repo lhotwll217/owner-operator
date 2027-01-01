@@ -22,7 +22,7 @@ struct ChatList: View {
     let onOpen: (String) -> Void
     let onNew: () -> Void
     let isOpen: (ChatGroupKind) -> Binding<Bool>
-    @State private var query = ""
+    @Binding var query: String
 
     var body: some View {
         let running = client.runningChats
@@ -513,7 +513,6 @@ private struct MessageEditor: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let window else { return }
                 if wantsFocus && window.firstResponder !== self { window.makeFirstResponder(self) }
-                if !wantsFocus && window.firstResponder === self { window.makeFirstResponder(nil) }
             }
         }
 

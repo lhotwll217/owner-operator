@@ -548,6 +548,9 @@ struct ScheduleRow: Decodable, Identifiable, Equatable {
 
     /// A result the owner has not opened.
     var waiting: Bool { runs.contains(where: \.unread) }
+    /// The run the row shows and opens: the newest result that waits, else the latest run. A later
+    /// quiet run never stands in front of a failure the owner has not seen.
+    var headline: ScheduleRunRow? { runs.first(where: \.unread) ?? runs.first }
     var isCommand: Bool { payload.kind == "command" }
 }
 
@@ -690,9 +693,15 @@ struct RunQuestion: Equatable {
         "\(text)\n\n(About the scheduled run of \"\(schedule)\", schedule_runs.id \(runId))"
     }
 
-    /// The daemon titles a new chat by its first message on one line, where the reference follows a space.
+    /// The daemon titles a new chat by its first message on one line, cut short with "…", so the
+    /// reference follows a space and may itself be cut.
     static func title(_ title: String) -> String {
-        title.range(of: " (About the scheduled run of \"").map { String(title[..<$0.lowerBound]) } ?? title
+        let reference = " (About the scheduled run of \""
+        if let range = title.range(of: reference) { return String(title[..<range.lowerBound]) }
+        guard title.hasSuffix("…") else { return title }
+        let kept = title.dropLast()
+        guard let cut = (2..<reference.count).first(where: { kept.hasSuffix(reference.prefix($0)) }) else { return title }
+        return String(kept.dropLast(cut))
     }
 
     init(_ prompt: String) {

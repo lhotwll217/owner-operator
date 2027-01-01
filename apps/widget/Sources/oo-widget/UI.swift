@@ -65,6 +65,7 @@ struct WidgetRoot: View {
     @State private var nav: PanelNav
     @State private var foldedSessions: Set<SessionSection> = [.snoozed]
     @State private var foldedChats: Set<ChatGroupKind> = [.earlier]
+    @State private var chatQuery = ""
     @State private var unfoldedSchedule: String?
     @State private var scroll = ListScroll()
 
@@ -130,7 +131,7 @@ struct WidgetRoot: View {
             offline
         } else {
             PanelList(tab: .chats, scroll: scroll, maxHeight: listHeight) {
-                ChatList(onOpen: { nav.openChat($0) }, onNew: newChat, isOpen: { isOpen($0, in: $foldedChats) })
+                ChatList(onOpen: { nav.openChat($0) }, onNew: newChat, isOpen: { isOpen($0, in: $foldedChats) }, query: $chatQuery)
             }
         }
     }
@@ -890,7 +891,6 @@ struct OriginBadge: ViewModifier {
 struct IconButton: View {
     let systemName: String
     let help: String
-    var visible = true
     let action: () -> Void
     @State private var hovering = false
 
@@ -899,7 +899,6 @@ struct IconButton: View {
             Image(systemName: systemName).font(.system(size: 12, weight: .semibold))
                 .frame(width: 24, height: 24)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(hovering ? 0.18 : 0.08)))
-                .opacity(visible ? 1 : 0)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

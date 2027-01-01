@@ -6,12 +6,12 @@ import SwiftUI
 struct ScheduleList: View {
     @EnvironmentObject var client: DaemonClient
     let onOpen: (String) -> Void
-    /// The schedule whose earlier runs show.
+    /// The schedule whose other runs show.
     @Binding var unfolded: String?
 
     var body: some View {
         if client.schedules.isEmpty {
-            Text("No schedules yet").font(.system(size: 12)).foregroundStyle(.secondary)
+            Text(client.schedulesLoaded ? "No schedules yet" : "Couldn't load schedules").font(.system(size: 12)).foregroundStyle(.secondary)
                 .padding(.leading, SectionInset.text).padding(.vertical, 12)
         }
         VStack(spacing: 0) {
@@ -36,18 +36,18 @@ private struct ScheduleItem: View {
     let onOpen: (String) -> Void
     @Binding var unfolded: Bool
 
-    private var latest: ScheduleRunRow? { schedule.runs.first }
-    private var running: Bool { latest?.status == .running }
+    private var headline: ScheduleRunRow? { schedule.headline }
+    private var running: Bool { headline?.status == .running }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             TimelineView(.periodic(from: .now, by: running ? 1 : 60)) { context in
-                ItemRow(icon: "calendar", title: schedule.name, age: latest.map(age) ?? "",
+                ItemRow(icon: "calendar", title: schedule.name, age: headline.map(age) ?? "",
                         mark: schedule.waiting ? .waiting : running ? .working : .none,
-                        line: latest.map { runLine($0, now: context.date) } ?? "Has not run yet",
-                        failed: latest?.failed == true,
+                        line: headline.map { runLine($0, now: context.date) } ?? "Has not run yet",
+                        failed: headline?.failed == true,
                         detail: cadenceLabel(schedule, now: context.date)) {
-                    if let latest { onOpen(latest.id) }
+                    if let headline { onOpen(headline.id) }
                 }
             }
             .overlay(alignment: .topLeading) {
@@ -55,7 +55,7 @@ private struct ScheduleItem: View {
             }
             if unfolded {
                 VStack(spacing: 0) {
-                    ForEach(schedule.runs.dropFirst()) { run in
+                    ForEach(schedule.runs.filter { $0.id != headline?.id }) { run in
                         PastRunRow(run: run, age: age(run)) { onOpen(run.id) }
                     }
                 }
@@ -72,8 +72,8 @@ private struct ScheduleItem: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(unfolded ? "Hide earlier runs" : "Show earlier runs")
-        .accessibilityLabel("Earlier runs of \(schedule.name)")
+        .help(unfolded ? "Hide other runs" : "Show other runs")
+        .accessibilityLabel("Other runs of \(schedule.name)")
     }
 
     private func age(_ run: ScheduleRunRow) -> String { chatAge(run.finishedAt ?? run.startedAt) }

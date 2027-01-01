@@ -173,6 +173,7 @@ final class DaemonClient: ObservableObject {
             if let schedules = try? decode([ScheduleRow].self, from: await fetchData("/schedules", discovery)),
                let runs = try? decode([ScheduleRunRow].self, from: await fetchData("/schedule-runs", discovery)) {
                 serverSchedules = arrangeSchedules(schedules, runs: runs)
+                schedulesLoaded = true
                 rebuildSchedules()
                 for (id, seen) in pendingRunSeen { postRunSeen(seen.runId, schedule: id) }
             }
@@ -446,9 +447,13 @@ final class DaemonClient: ObservableObject {
 
     /// Every schedule with its latest runs, the one that ran last first.
     @Published private(set) var schedules: [ScheduleRow] = []
+    /// False until the daemon has listed its schedules, so an empty list is not read as having none.
+    @Published private(set) var schedulesLoaded = false
     /// Runs opened in full, by run id.
     @Published private(set) var runDetails: [String: ScheduleRunDetail] = [:]
 
+    /// Runs the owner opened, which stay open after newer runs push them off the list.
+    private var openedRuns: [String: (schedule: ScheduleRow, run: ScheduleRunRow)] = [:]
     private var serverSchedules: [ScheduleRow] = []
     /// By schedule: the run the owner opened and the instant that covers, until the daemon records it.
     private var pendingRunSeen: [String: (runId: String, through: String)] = [:]
@@ -462,7 +467,7 @@ final class DaemonClient: ObservableObject {
         for schedule in schedules {
             if let run = schedule.runs.first(where: { $0.id == id }) { return (schedule, run) }
         }
-        return nil
+        return openedRuns[id]
     }
 
     /// Load a finished run's output.
@@ -470,13 +475,15 @@ final class DaemonClient: ObservableObject {
         if runDetails[id] != nil { return true }
         guard let discovery = discover(),
               let detail = try? decode(ScheduleRunDetail.self, from: await fetchData("/schedule-runs/\(id)", discovery)) else { return false }
+        openedRuns[id] = scheduleRun(id)
         runDetails[id] = detail
         return true
     }
 
     /// The owner opened a run, which covers it and every run before it.
     func markRunSeen(_ id: String) {
-        guard let (schedule, run) = scheduleRun(id), schedule.waiting, let through = run.finishedAt ?? run.startedAt else { return }
+        guard let (schedule, run) = scheduleRun(id), schedule.waiting, let through = run.finishedAt ?? run.startedAt,
+              through > pendingRunSeen[schedule.id]?.through ?? "" else { return }
         pendingRunSeen[schedule.id] = (id, through)
         rebuildSchedules()
         postRunSeen(id, schedule: schedule.id)

@@ -18,7 +18,8 @@ says what about. Three tabs hold the three kinds of work, each grouped its own w
   schedules with the number waiting. An icon opens its tab.
 - **Open**, the tabs carry a yellow dot while something in them waits, so the two icons leave and the
   ticker takes their room.
-- Each tab reopens as it was left: the same chat or run, the same scroll position. Choosing the tab
+- Each tab reopens as it was left: the same chat or run, or its list at the same scroll position. An
+  open chat reopens at its latest message. Choosing the tab
   already showing, or the back button, returns to its list. The chevron collapses and reopens in place.
 - **New chat** is the first row of Chats, the plus in an open chat, and the right-click menu. It reuses
   an empty chat.
@@ -131,12 +132,12 @@ to the turn's events after the last one it received. A daemon restart ends a run
 
 Each row is one schedule: its latest result, when it runs, and its next run
 ([`ScheduleView.swift`](../apps/widget/Sources/oo-widget/ScheduleView.swift)). The schedule that ran
-last comes first. The chevron at its left unfolds the runs before it, up to ten in all. Opening a run
-shows everything it printed, and its error output if it failed.
+last comes first. The chevron at its left unfolds its other runs, up to the latest ten. Opening a run
+shows the end of what it printed (the daemon keeps the last 32 KB), and its error output if it failed.
 
 A failed or cut-off run waits on the owner, and so does one that printed something. A run that
-succeeded and printed nothing does not. Opening a run clears it and every run before it, so the
-latest result is the only one that must be opened.
+succeeded and printed nothing does not. The row shows and opens the newest result that waits, even behind newer runs that
+printed nothing. Opening a run clears it and every run before it.
 
 A scheduled run's own conversation cannot be continued, because its thread began outside the widget.
 The composer under a run asks about it in a new chat instead: the question carries the run's

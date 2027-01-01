@@ -816,7 +816,7 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
     entrypoint: entrypoint || (source === "codex" ? "codex" : null),
     // A resumed session is restamped with the resuming surface, so the first stamp is kept.
     surface,
-    // The Drawer's preview and unread mark read the latest reply, which an owner follow-up
+    // The widget's chat preview and unread mark read the latest reply, which an owner follow-up
     // does not move. Only widget chats carry it, so other sessions' text stays in their transcripts.
     ...(lastReply ? { lastReplyAt: iso(lastReply.ts || lastMsgTs), lastReplyText: lastReply.text } : {}),
     ...(surface === "widget" ? { lastTurnState: chatTurnState } : {}),
