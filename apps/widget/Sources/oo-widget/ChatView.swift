@@ -189,8 +189,7 @@ struct NavButton: View {
 /// The thread, scrolled by the Message Scroller rules: the owner's new message settles near the
 /// top with a sliver of the previous turn above it, the reply streams into the room below, the view
 /// follows only at the live edge, and any scroll or selection away from it holds the view still.
-/// A saved chat is as tall as its turns. Once a turn runs the thread takes its full height and
-/// keeps it, so the panel does not grow line by line under the reply.
+/// The thread is as tall as its turns until it reaches `maxHeight`, and scrolls from there.
 struct ThreadView: View {
     @EnvironmentObject var client: DaemonClient
     let chatId: String
@@ -205,9 +204,9 @@ struct ThreadView: View {
     @State private var readerScrolling = false
     @State private var atLiveEdge = true
     @State private var viewport: CGFloat = 0
-    /// The turn the owner sent while watching, given a viewport of room so it reads from its start.
+    /// The turn the owner sent in a thread already at full height, given a viewport of room so it
+    /// reads from its start. A shorter thread just grows, so no blank space opens under the question.
     @State private var anchored: String?
-    @State private var fullHeight = false
 
     private var turns: [ChatTurn] { client.chatTurns[chatId] ?? [] }
 
@@ -247,7 +246,7 @@ struct ThreadView: View {
             }
             .onChange(of: turns.last?.id) {
                 guard let last = turns.last, last.phase == .sending else { return }
-                anchored = last.id
+                anchored = viewport >= maxHeight - 1 ? last.id : nil
                 follow.engage()
                 position.scrollTo(edge: .bottom)
             }
@@ -270,10 +269,7 @@ struct ThreadView: View {
                     .transition(.opacity)
                 }
             }
-            .frame(minHeight: fullHeight ? maxHeight : nil, maxHeight: maxHeight)
-            .onChange(of: turns.contains(where: \.isRunning), initial: true) { _, running in
-                if running { fullHeight = true }
-            }
+            .frame(maxHeight: maxHeight)
         }
     }
 
@@ -292,6 +288,8 @@ struct TurnView: View {
     @EnvironmentObject var client: DaemonClient
     let chatId: String
     let turn: ChatTurn
+    /// A turn watched to its end keeps the status line's space, so its reply does not move.
+    @State private var watched = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -332,10 +330,20 @@ struct TurnView: View {
                         }
                     }
             }
-            outcome
-                .lineLimit(1)
-                .frame(height: 18)
+            if !completed || watched {
+                outcome
+                    .lineLimit(1)
+                    .frame(height: 18)
+            }
         }
+        .onChange(of: turn.isRunning, initial: true) { _, running in
+            if running { watched = true }
+        }
+    }
+
+    private var completed: Bool {
+        if case .ended(.completed, _) = turn.phase { return true }
+        return false
     }
 
     @ViewBuilder private var outcome: some View {

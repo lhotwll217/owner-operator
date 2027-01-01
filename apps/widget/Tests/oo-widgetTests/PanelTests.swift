@@ -208,6 +208,42 @@ struct NativePanelTests {
         #expect(window.frame.height == list, "one click returns to the list")
     }
 
+    @Test func aNewChatGrowsWithItsReplyAndLeavesNoBlankSpace() async throws {
+        let stub = StubChatGateway()
+        await stub.set(scripts: [[(1, .end(.completed, text: "Two sessions need you.", error: nil))]])
+        let client = ChatTests().client(stub)
+        await client.refresh()
+        let chat = client.newChat()
+        var nav = PanelNav()
+        nav.openChat(chat)
+        let screen = PanelScreen()
+        screen.visibleHeight = 900
+        let window = NativeChatWindow(WidgetRoot(nav: nav).environmentObject(client).environmentObject(screen), fit: true)
+        defer { window.close() }
+        await window.settle()
+        let empty = window.frame.height
+        client.drafts[chat] = "Which sessions need me?"
+        client.sendDraft(chat)
+        await ChatTests().until { client.chatTurns[chat]?.last?.isRunning == false }
+        await window.settle()
+        #expect(window.frame.height > empty && window.frame.height < 360, "grew from \(empty) to \(window.frame.height)")
+    }
+
+    @Test func earlierUnfoldsFromItsHeader() async throws {
+        let stub = StubChatGateway()
+        await stub.set(chats: #"[{"id":"old","title":"Old","unread":true,"lastMessageAt":"2026-01-01T00:00:00.000Z"}]"#)
+        let client = ChatTests().client(stub)
+        await client.refresh()
+        let window = await window(client)
+        defer { window.close() }
+        window.click(x: bubble, top: 22)
+        await window.settle()
+        let folded = window.frame.height
+        window.click(x: 100, top: folded - 24)
+        await window.settle()
+        #expect(window.frame.height > folded + 40, "the earlier chat and its search show")
+    }
+
     @Test func aListReopensWhereItWasScrolled() async throws {
         let stub = StubChatGateway()
         await stub.set(chats: chats(40))

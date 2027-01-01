@@ -1,4 +1,4 @@
-// Live proof of the Drawer chat against a running daemon. It drives the real WidgetRoot with
+// Live proof of the widget chat against a running daemon. It drives the real WidgetRoot with
 // clicks, typing, and scroll-wheel events, saves a screenshot of each state, and renders video
 // frames of sending, streaming, stopping, and reopening. It kills the daemon mid-reply and runs
 // the restart command, and forces a turn error by pointing the Operator at a model that does not
@@ -143,7 +143,15 @@ struct ChatProof {
                                                 context: nil, eventNumber: 1, clickCount: 0, pressure: 0)!)
             settle(0.3)
         }
-        let bubble: CGFloat = 387, chevron: CGFloat = 414
+        // Measured from the panel's top-left: the bar, the tabs, an open chat's back and plus buttons.
+        let bubble: CGFloat = 371, chevron: CGFloat = 422, tabs: CGFloat = 44 + 17, chatNav: CGFloat = 44 + 36 + 20
+        /// From anywhere in the panel to the Chats list, then its New chat row; an empty chat is reused.
+        func newChat() -> String {
+            if host.bounds.height < 60 { click(bubble, top: 22) }
+            if window.firstResponder is NSTextView { click(220, top: tabs) }
+            click(200, top: 44 + 36 + 6 + 17)
+            return client.chatTurns.first { $0.value.isEmpty }!.key
+        }
         func composer() -> NSTextView {
             guard let field = window.firstResponder as? NSTextView else { fatalError("the composer has focus") }
             return field
@@ -194,8 +202,9 @@ struct ChatProof {
         // Empty, sending, working, answered.
         recording = true
         click(bubble, top: 22)
-        precondition(window.firstResponder is NSTextView, "the bubble opens a chat with the composer focused")
-        let chatA = client.chatTurns.first { $0.value.isEmpty }!.key
+        precondition(client.chatTurns.isEmpty, "the bubble opens the list, not a blank chat")
+        let chatA = newChat()
+        precondition(window.firstResponder is NSTextView, "New chat opens with the composer focused")
         try shot("01-empty")
         send("Which runs are live right now? Answer in two short sentences.", paced: true)
         // The acknowledgement lands within milliseconds, so this frame renders after one layout pass.
@@ -223,10 +232,7 @@ struct ChatProof {
         try shot("05-continue")
         wait("the follow-up answer") { turns(chatA).last?.isRunning == false }
         recording = false
-        wait("the attention check marks the chat waiting", 90) { client.chatRow(chatA)?.needsYou == true }
-        settle(0.5)
-        try shot("05-waiting")
-        print("PASS waiting: the follow-up asked the owner and the chat needs you")
+        print("PASS follow-up: the chat answers a second turn")
 
         // Scroll up while a long reply streams: the view holds and jump to latest shows.
         send("List 40 numbered one-line tips for reviewing a pull request.")
@@ -248,7 +254,7 @@ struct ChatProof {
         precondition(turns(chatA).last!.reply.count > length || turns(chatA).last?.isRunning == false, "the reply kept streaming")
         precondition(abs(after - held) < 1, "the released view holds its place while the reply streams (\(held) → \(after))")
         print("PASS scroll release: view held at \(held) while the reply grew \(length) → \(turns(chatA).last!.reply.count)")
-        click(220, bottom: 78)
+        click(220, bottom: 80)
         settle(1.5)
         let gap = gapToLiveEdge()
         precondition(gap < ScrollFollow.tolerance + 2, "jump to latest returns to the live edge (gap \(gap))")
@@ -257,13 +263,13 @@ struct ChatProof {
 
         // A new chat, stopped mid-reply with a draft typed meanwhile.
         recording = true
-        click(440 - 8 - 16, top: 44 + 22)
+        click(440 - 6 - 16, top: chatNav)
         let chatB = client.chatTurns.first { $0.value.isEmpty }!.key
         send("Write a 600-word essay about lighthouses.", paced: true)
         wait("the essay streams") { turns(chatB).last?.reply.count ?? 0 > 150 }
         type("draft kept", paced: true)
         try shot("07-stopping")
-        click(408, bottom: 32)
+        click(406, bottom: 34)
         wait("the stop lands", 30) { turns(chatB).last?.isRunning == false }
         precondition(turns(chatB).last?.phase == .ended(.stopped, error: nil), "Stop ends the turn stopped")
         precondition(composer().string == "draft kept", "the draft stays after Stop")
@@ -279,7 +285,7 @@ struct ChatProof {
         var broken = try JSONSerialization.jsonObject(with: saved) as! [String: Any]
         broken["defaultModel"] = "no-such-model"
         try JSONSerialization.data(withJSONObject: broken).write(to: settings, options: .atomic)
-        click(440 - 8 - 16, top: 44 + 22)
+        click(440 - 6 - 16, top: chatNav)
         let chatC = client.chatTurns.first { $0.value.isEmpty }!.key
         send("Why did the nightly schedule fail?")
         wait("the turn fails", 120) { turns(chatC).last?.isRunning == false }
@@ -292,47 +298,30 @@ struct ChatProof {
         // Unread: collapse before a reply lands; the bubble counts the chat and the session counts stay.
         // A fresh chat, since the failed chat's session keeps the missing model.
         let counts = (client.needsYou, client.working)
-        click(440 - 8 - 16, top: 44 + 22)
+        click(440 - 6 - 16, top: chatNav)
         let chatE = client.chatTurns.first { $0.value.isEmpty }!.key
+        let waitingBefore = client.waitingChats
         send("Reply with one word: ready.")
-        click(bubble, top: 22)
+        click(chevron, top: 22)
         wait("the reply lands unread", 120) { client.chatRow(chatE)?.unread == true && turns(chatE).last?.isRunning == false }
         try shot("09-unread-collapsed")
-        let chatCount = client.chatAttentionCount()
-        precondition(chatCount == client.chatAttentionCount(except: chatE) + 1, "an unread reply adds one to the bubble")
+        let chatCount = client.waitingChats
+        precondition(chatCount == waitingBefore + 1, "an unread reply adds one to the bubble")
         precondition((client.needsYou, client.working) == counts, "the session counts ignore chats")
         print("PASS unread: bubble shows \(chatCount), session counts unchanged \(counts)")
 
-        // History, Done, and reopen.
+        // The bubble reopens the same chat, which reads the reply; back lists every chat.
         click(bubble, top: 22)
-        click(24, top: 44 + 22)
+        wait("the reopened chat reads its reply", 30) { client.chatRow(chatE)?.unread == false }
+        click(22, top: chatNav)
         try shot("10-history")
-        let rowsShown = groupChats(client.chatRows, running: client.runningChats).flatMap(\.rows).map(\.id)
-        precondition(Set([chatA, chatB, chatC, chatE]).isSubset(of: rowsShown), "every chat is in the Drawer")
-        // Open the first Needs you chat, the first row under the Drawer's search and its group label,
-        // then use its thread's Mark done. Synthetic mouse moves never reach SwiftUI's hover
-        // tracking, so the row's hover control is left to a real cursor.
-        let waitingChat = groupChats(client.chatRows, running: client.runningChats).first { $0.kind == .needsYou }!.rows[0].id
-        click(200, top: 44 + 44 + 33 + 25)
-        settle(1)
-        try shot("11-waiting-chat")
-        click(203, bottom: 75)
-        wait("Done lands", 20) { client.chatRow(waitingChat)?.done == true }
-        settle(0.5)
-        try shot("11-done")
-        click(24, top: 44 + 22)
-        try shot("11-history-done")
-        let doneGroup = groupChats(client.chatRows, running: []).first { $0.rows.contains { $0.id == waitingChat } }!
-        precondition(doneGroup.kind == .today, "a Done chat stays in history")
-        click(420, top: 300)
-        precondition(window.firstResponder is NSTextView, "the scrim closes the Drawer back to the chat")
-        print("PASS done: \(waitingChat) marked Done from its thread, listed in \(doneGroup.kind.title)")
+        let today = groupChats(client.chatRows, running: client.runningChats).first { $0.kind == .today }!.rows.map(\.id)
+        precondition(Set([chatA, chatB, chatC, chatE]).isSubset(of: today), "every chat from this run is listed under Today")
+        print("PASS history: the reply reads as seen and Today lists \(today.count) chats")
 
         // Reconnecting: kill the daemon mid-reply, then restart it.
         recording = true
-        click(bubble, top: 22)
-        click(bubble, top: 22)
-        let chatD = client.chatTurns.first { $0.value.isEmpty }!.key
+        let chatD = newChat()
         send("Count from 1 to 60, one number per line.", paced: true)
         wait("the count streams") { turns(chatD).last?.reply.count ?? 0 > 20 }
         precondition(ownsDiscovery(daemon), "only the daemon the proof launched may be killed")
@@ -349,18 +338,18 @@ struct ChatProof {
         try shot("13-after-restart")
         print("PASS reconnect: \(turns(chatD).last!.phase) after restart")
 
-        // The chevron collapses the chat and reopens to the session list.
+        // The chevron collapses the chat and reopens it; Sessions holds no widget chat.
         click(chevron, top: 22)
         precondition(host.bounds.height < 60, "the chevron collapses the chat")
         click(chevron, top: 22)
+        precondition(window.firstResponder is NSTextView, "reopening lands back in the chat")
+        click(80, top: tabs)
         settle(0.5)
-        try shot("14-reopen")
+        try shot("14-sessions")
         let chatIds = Set(client.chatRows.map(\.id))
         precondition(!client.snapshot.rows.contains { chatIds.contains($0.id) }, "the session list holds no widget chat")
-        precondition(host.bounds.height > 60 && window.firstResponder as? NSTextView == nil, "reopening lands on the session list")
-        settle(1)
         recording = false
-        print("PASS reopen: the session list shows, no widget chat among \(client.snapshot.rows.count) rows")
+        print("PASS reopen: the chat came back, no widget chat among \(client.snapshot.rows.count) sessions")
         print("FRAMES \(frameCount)")
     }
 

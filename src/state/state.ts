@@ -148,7 +148,7 @@ export class State {
   }
 
   /** Transcripts a full poll rereads past its time window: every visible row's, and every widget
-   * chat's whose reply was never read, so the Drawer gets older Done chats' replies too. */
+   * chat's whose reply was never read, so the Chats tab gets older Done chats' replies too. */
   transcriptPathsToRevisitExcept(scanned: ReadonlySet<string>): string[] {
     const paths = new Set([...this.visibleTranscriptPaths(), ...this.db.widgetTranscriptPathsMissingReply()]);
     return [...paths].filter((path) => !scanned.has(path));
@@ -246,7 +246,7 @@ export class State {
     return true;
   }
 
-  /** The widget Drawer's history: every widget chat, Done included. */
+  /** The widget's Chats tab: every widget chat, Done included. */
   listWidgetChats(): WidgetChatRow[] {
     return this.db.listWidgetChats();
   }

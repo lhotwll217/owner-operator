@@ -513,31 +513,34 @@ struct SectionHeader: View {
     @Binding var open: Bool
 
     var body: some View {
-        HStack(spacing: SectionInset.gap) {
-            Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold))
-                .rotationEffect(.degrees(open ? 90 : 0))
-                .frame(width: SectionInset.chevron, height: SectionInset.chevron)
-            Text(title.uppercased()).tracking(0.6)
-            Text(verbatim: "\(count)").foregroundStyle(.tertiary)
-            if !open && unread > 0 {
-                Spacer(minLength: 0)
-                HStack(spacing: 5) {
-                    Image(systemName: "envelope").font(.system(size: 12, weight: .semibold))
-                    Text(verbatim: "\(unread)").font(.system(size: 12, weight: .semibold).monospacedDigit())
+        Button { withAnimation(.easeInOut(duration: 0.2)) { open.toggle() } } label: {
+            HStack(spacing: SectionInset.gap) {
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .frame(width: SectionInset.chevron, height: SectionInset.chevron)
+                Text(title.uppercased()).tracking(0.6)
+                Text(verbatim: "\(count)").foregroundStyle(.tertiary)
+                if !open && unread > 0 {
+                    Spacer(minLength: 0)
+                    HStack(spacing: 5) {
+                        Image(systemName: "envelope").font(.system(size: 12, weight: .semibold))
+                        Text(verbatim: "\(unread)").font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    }
+                    .foregroundStyle(.yellow)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(unread) unread")
                 }
-                .foregroundStyle(.yellow)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(unread) unread")
             }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, SectionInset.edge).padding(.top, 4).padding(.bottom, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottom) { if open { Divider() } }
+            .contentShape(Rectangle())
         }
-        .font(.system(size: 13, weight: .semibold))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, SectionInset.edge).padding(.top, 4).padding(.bottom, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) { if open { Divider() } }
-        .contentShape(Rectangle())
-        .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { open.toggle() } }
-        .padding(.top, 10) // outside the tap target, so it never reaches the control above
+        .buttonStyle(.plain)
+        .accessibilityValue(open ? "expanded" : "collapsed")
+        .padding(.top, 10) // outside the click target, so it never reaches the control above
     }
 }
 

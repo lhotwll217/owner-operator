@@ -218,7 +218,7 @@ export interface DetailsRow {
   bookmarkMessageAt: string | null;
 }
 
-/** One widget chat in the Drawer's history. Attention is the chat's own assessment: delegated
+/** One widget chat on the Chats tab. Attention is the chat's own assessment: delegated
  * work below it does not turn a chat waiting on the owner into Working. */
 export interface WidgetChatRow {
   id: string;
@@ -235,7 +235,7 @@ export interface WidgetChatRow {
   lastReplyAt: string | null;
   /** How the latest turn ended; null while a started turn has no end entry, whether it runs or the
    * daemon lost it. A stopped or failed follow-up leaves `preview` on the previous reply, so the
-   * Drawer reads the outcome here. A question asked outside a daemon turn reads as completed. */
+   * Chats tab reads the outcome here. A question asked outside a daemon turn reads as completed. */
   lastTurnState: ChatTurnEnd | null;
 }
 
@@ -1105,7 +1105,7 @@ export class ThreadDb {
   }
 
   /** Widget chats whose reply was never read from their transcript, such as chats indexed before
-   * the reply columns existed. Done chats are included: the Drawer still lists them. */
+   * the reply columns existed. Done chats are included: the Chats tab still lists them. */
   widgetTranscriptPathsMissingReply(): string[] {
     const rows = this.db.prepare(
       `SELECT transcript_path AS path FROM threads

@@ -54,9 +54,12 @@ private struct ScheduleItem: View {
                 if schedule.runs.count > 1 { disclosure }
             }
             if unfolded {
-                ForEach(schedule.runs.dropFirst()) { run in
-                    PastRunRow(run: run, age: age(run)) { onOpen(run.id) }
+                VStack(spacing: 0) {
+                    ForEach(schedule.runs.dropFirst()) { run in
+                        PastRunRow(run: run, age: age(run)) { onOpen(run.id) }
+                    }
                 }
+                .padding(.bottom, 6)
             }
         }
     }

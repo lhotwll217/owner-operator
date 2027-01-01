@@ -8,7 +8,29 @@ read_when:
 
 # Widget
 
-A floating macOS panel that shows session triage. Sessions needing attention stay first.
+A floating macOS panel that routes attention: the collapsed bar says what is waiting, and opening it
+says what about. Three tabs hold the three kinds of work, each grouped its own way.
+
+## The bar and the tabs
+
+- **Collapsed**, the bar shows the sessions that need the owner in yellow, the working ones in green, a
+  ticker of sessions that came back in the last five minutes, and an icon each for chats and
+  schedules with the number waiting. An icon opens its tab.
+- **Open**, the tabs carry a yellow dot while something in them waits, so the two icons leave and the
+  ticker takes their room.
+- Each tab reopens as it was left: the same chat or run, the same scroll position. Choosing the tab
+  already showing, or the back button, returns to its list. The chevron collapses and reopens in place.
+- **New chat** is the first row of Chats, the plus in an open chat, and the right-click menu. It reuses
+  an empty chat.
+
+| Tab | Rows | Waiting means |
+| --- | --- | --- |
+| Sessions | coding-agent and terminal `oo` sessions | the needs-you section |
+| Chats | chats that began in the widget | the latest reply is unread |
+| Scheduled | one per schedule | a result the owner has not opened |
+
+## Sessions
+
 Triage happens in place: see each session's state and status summary, rename a thread, snooze it,
 or mark it done without opening its harness. Clicking a row opens the thread in its own app when a
 verified deep link exists (Codex, Claude desktop). Clicking an Antigravity row brings the app
@@ -41,7 +63,7 @@ nothing: the widget's 5-second poll shows it. Done, snooze, and wake hide the ro
 request runs, then the refetch places it.
 
 The widget is a pure Gateway client. It renders `/session-state`, the chat history at `/chats`,
-and the chat turns below, and never spawns a process or reads the `agent_runs` ledger directly.
+the chat turns below, and schedules with their runs, and never spawns a process or reads the `agent_runs` ledger directly.
 
 SSE frames remain invalidations rather than state. An agent-run invalidation refetches the complete
 session projection with an in-flight/dirty rule, and each replacement SSE connection refetches
@@ -67,26 +89,24 @@ To reopen the installed widget after **Quit oo-widget**, run this command in Ter
 launchctl kickstart gui/$(id -u)/com.owner-operator.widget
 ```
 
-## The Drawer chat
+## Chats
 
-The bar's bubble opens a chat with the Operator in a 440 × 760 panel, shorter on a short screen so
-the composer stays in view ([`ChatView.swift`](../apps/widget/Sources/oo-widget/ChatView.swift)).
-The bubble starts a new chat, reusing an empty one, and a chat's unsent draft survives hiding the
-panel. Return sends and Shift-Return inserts a newline. The composer takes the standard Edit commands and
-opts out of Writing Tools, whose badge otherwise sits at its caret. During onboarding the bubble opens setup
-instructions. The chevron collapses whatever is open and always reopens to the session list, so a chat
-opens only from the bubble or the Drawer. The chat answers in plain text; tool and skill activity
-stays out of it.
+The Chats tab lists every widget chat from `GET /chats`
+([`ChatView.swift`](../apps/widget/Sources/oo-widget/ChatView.swift)): Today open, then Earlier folded
+behind an envelope with its unread count. Both run newest message first. A chat whose reply is on its
+way sits in Today. Unfolding Earlier brings its search. An unread chat is bold and yellow until the
+owner opens it. A chat marked done outside the widget never counts as waiting.
 
-The Drawer, opened from the chat's list button, holds every widget chat from `GET /chats`: Needs
-you, then Working by creation, then Today and Earlier by latest message. Done chats stay listed
-with a Done mark, a filled circle. Hovering or tabbing to an eligible chat reveals its Mark done
-button. Bold titles are replies the owner has not viewed. The widget posts the seen watermark to
-`POST /chats/:id/seen` when the end of that reply is visible in the open thread. The widget keeps
-that timestamp after the panel closes and retries the write on a history refresh if needed. The
-bar's bubble counts chats that need the owner or have an unread reply, with no badge at zero. The
-list button shows a dot when another chat needs attention. Widget chats stay out of the session
-list, its counts, and its ticker.
+An open chat is a thread over a composer. It is as tall as its turns and
+grows with a reply, to at most 760 and less on a short screen so the composer stays in view.
+Unsent text survives collapsing and switching. Return sends and Shift-Return inserts a newline. The
+composer takes the standard Edit commands and opts out of Writing Tools, whose badge otherwise sits
+at its caret. During onboarding the panel shows setup instructions instead of the tabs. The chat
+answers in plain text; tool and skill activity stays out of it.
+
+The widget posts the seen watermark to `POST /chats/:id/seen` when the end of the latest reply is
+visible in the open thread. It keeps that timestamp after the panel closes and retries the write on a
+history refresh if needed.
 
 The thread scrolls by the
 [Message Scroller](https://ui.shadcn.com/docs/components/base/message-scroller) rules. A sent
@@ -105,6 +125,22 @@ When the Gateway drops, a yellow banner shows, the thread dims, a running turn r
 running on Owner Operator, and Send and Stop wait. The widget reattaches
 to the turn's events after the last one it received. A daemon restart ends a running turn
 `interrupted`, so after a restart the turn offers Retry rather than completing.
+
+## Scheduled
+
+Each row is one schedule: its latest result, when it runs, and its next run
+([`ScheduleView.swift`](../apps/widget/Sources/oo-widget/ScheduleView.swift)). The schedule that ran
+last comes first. The chevron at its left unfolds the runs before it, up to ten in all. Opening a run
+shows everything it printed, and its error output if it failed.
+
+A failed or cut-off run waits on the owner, and so does one that printed something. A run that
+succeeded and printed nothing does not. Opening a run clears it and every run before it, so the
+latest result is the only one that must be opened.
+
+A scheduled run's own conversation cannot be continued, because its thread began outside the widget.
+The composer under a run asks about it in a new chat instead: the question carries the run's
+`schedule_runs.id`, which the Operator reads with `oo db query`, and the thread shows the schedule's
+name above it. The routes are in [scheduler.md](scheduler.md#reading-runs).
 
 ## Chat turns
 
