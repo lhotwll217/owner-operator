@@ -83,12 +83,11 @@ private struct NewChatRow: View {
     }
 }
 
-/// One chat: its title between back and New chat, the thread, and the composer. A new chat is just
-/// the composer.
+/// One chat: its title between back and New chat, the thread, and the composer. It fills the
+/// height the panel gives it.
 struct ChatPanel: View {
     @EnvironmentObject var client: DaemonClient
     let chatId: String
-    let maxHeight: CGFloat
     let onBack: () -> Void
     let onNew: () -> Void
     @State private var loadFailed = false
@@ -103,9 +102,9 @@ struct ChatPanel: View {
                 if !isNew { NavButton(systemName: "plus", help: "New chat", action: onNew) }
             }
             if !client.online { reconnecting }
-            ThreadView(chatId: chatId, maxHeight: maxHeight - PanelNavBar<EmptyView>.height - Composer.height, loadFailed: loadFailed)
+            ThreadView(chatId: chatId, loadFailed: loadFailed)
                 .opacity(client.online ? 1 : 0.55)
-            Composer(draft: chatId, placeholder: isNew ? "Ask Owner Operator" : "Message", focused: $composerFocused,
+            Composer(draft: chatId, placeholder: "Message", focused: $composerFocused,
                      canSend: client.canSend(in: chatId), send: { client.sendDraft(chatId) },
                      stop: client.runningChats.contains(chatId) ? { client.stop(chatId) } : nil)
         }
@@ -145,8 +144,6 @@ struct PanelNavBar<Action: View>: View {
     let onBack: () -> Void
     @ViewBuilder let action: Action
 
-    static var height: CGFloat { 40 }
-
     var body: some View {
         HStack(spacing: 0) {
             NavButton(systemName: "chevron.left", help: backHelp, action: onBack)
@@ -158,7 +155,7 @@ struct PanelNavBar<Action: View>: View {
             action.frame(width: NavButton.size, height: NavButton.size)
         }
         .padding(.horizontal, 6)
-        .frame(height: Self.height)
+        .frame(height: 40)
     }
 }
 
@@ -189,11 +186,9 @@ struct NavButton: View {
 /// The thread, scrolled by the Message Scroller rules: the owner's new message settles near the
 /// top with a sliver of the previous turn above it, the reply streams into the room below, the view
 /// follows only at the live edge, and any scroll or selection away from it holds the view still.
-/// The thread is as tall as its turns until it reaches `maxHeight`, and scrolls from there.
 struct ThreadView: View {
     @EnvironmentObject var client: DaemonClient
     let chatId: String
-    let maxHeight: CGFloat
     let loadFailed: Bool
 
     /// How much of the previous turn stays in view above a new message.
@@ -204,8 +199,7 @@ struct ThreadView: View {
     @State private var readerScrolling = false
     @State private var atLiveEdge = true
     @State private var viewport: CGFloat = 0
-    /// The turn the owner sent in a thread already at full height, given a viewport of room so it
-    /// reads from its start. A shorter thread just grows, so no blank space opens under the question.
+    /// The turn the owner sent while watching, given a viewport of room so it reads from its start.
     @State private var anchored: String?
 
     private var turns: [ChatTurn] { client.chatTurns[chatId] ?? [] }
@@ -215,8 +209,10 @@ struct ThreadView: View {
             Text(loadFailed ? "Couldn't load this chat. Retrying…" : "Loading chat…")
                 .font(.system(size: 14))
                 .foregroundStyle(ChatPalette.secondary)
-                .frame(maxWidth: .infinity).frame(height: 60)
-        } else if !turns.isEmpty {
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if turns.isEmpty {
+            hello
+        } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(stamp).font(.system(size: 11)).foregroundStyle(ChatPalette.tertiary)
@@ -246,7 +242,7 @@ struct ThreadView: View {
             }
             .onChange(of: turns.last?.id) {
                 guard let last = turns.last, last.phase == .sending else { return }
-                anchored = viewport >= maxHeight - 1 ? last.id : nil
+                anchored = last.id
                 follow.engage()
                 position.scrollTo(edge: .bottom)
             }
@@ -269,8 +265,18 @@ struct ThreadView: View {
                     .transition(.opacity)
                 }
             }
-            .frame(maxHeight: maxHeight)
         }
+    }
+
+    private var hello: some View {
+        VStack(spacing: 2) {
+            Text("oo").font(.system(size: 14, weight: .bold)).foregroundStyle(Color(white: 0.11))
+                .frame(width: 40, height: 40).background(Circle().fill(ChatPalette.button))
+                .padding(.bottom, 8)
+            Text("Ask Owner Operator").font(.system(size: 17, weight: .semibold))
+            Text("You get the answer, not the steps.").font(.system(size: 14)).foregroundStyle(ChatPalette.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// "Today 14:32" over the first turn.
@@ -417,9 +423,6 @@ struct Composer: View {
     let canSend: Bool
     let send: () -> Void
     var stop: (() -> Void)?
-
-    /// Its height with one line of text.
-    static let height: CGFloat = 60
 
     private var text: Binding<String> {
         Binding(get: { client.drafts[draft] ?? "" }, set: { client.drafts[draft] = $0 })

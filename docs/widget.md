@@ -97,8 +97,9 @@ behind an envelope with its unread count. Both run newest message first. A chat 
 way sits in Today. Unfolding Earlier brings its search. An unread chat is bold and yellow until the
 owner opens it. A chat marked done outside the widget never counts as waiting.
 
-An open chat is a thread over a composer. It is as tall as its turns and
-grows with a reply, to at most 760 and less on a short screen so the composer stays in view.
+An open chat is a thread over a composer. An open chat or run always
+makes the panel 760 tall, or less on a short screen so the composer stays in view. The height never
+follows the content, so the composer stays put. Lists are as tall as their rows.
 Unsent text survives collapsing and switching. Return sends and Shift-Return inserts a newline. The
 composer takes the standard Edit commands and opts out of Writing Tools, whose badge otherwise sits
 at its caret. During onboarding the panel shows setup instructions instead of the tabs. The chat

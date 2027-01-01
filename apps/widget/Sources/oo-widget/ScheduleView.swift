@@ -108,7 +108,6 @@ struct RunPanel: View {
     @EnvironmentObject var client: DaemonClient
     let schedule: ScheduleRow
     let run: ScheduleRunRow
-    let maxHeight: CGFloat
     let onBack: () -> Void
     /// The chat that now holds the question.
     let onAsked: (String) -> Void
@@ -131,7 +130,6 @@ struct RunPanel: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14).padding(.vertical, 10)
             }
-            .frame(maxHeight: maxHeight - PanelNavBar<EmptyView>.height - 24 - Composer.height)
             Composer(draft: DaemonClient.runDraft(run.id), placeholder: "Ask about this run in a new chat", focused: $composerFocused,
                      canSend: client.online) {
                 if let chat = client.askAboutRun(run.id) { onAsked(chat) }

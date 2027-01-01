@@ -466,7 +466,7 @@ struct ChatTests {
 struct NativeChatTests {
     private let replyAt = "2026-12-01T10:02:00.000Z"
 
-    private func panel(_ chat: String) -> ChatPanel { ChatPanel(chatId: chat, maxHeight: 716, onBack: {}, onNew: {}) }
+    private func panel(_ chat: String) -> ChatPanel { ChatPanel(chatId: chat, onBack: {}, onNew: {}) }
 
     @Test func aReplyHoldsItsPositionWhenWorkingCompletes() async throws {
         let (events, stream) = AsyncThrowingStream<(seq: Int, event: ChatTurnEvent), Error>.makeStream()

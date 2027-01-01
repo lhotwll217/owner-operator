@@ -194,7 +194,7 @@ struct NativePanelTests {
         await window.settle()
         let chat = window.frame.height
         #expect(client.chatTurns["c0"]?.count == 1 && window.firstResponder is NSTextView)
-        #expect(chat < 320, "a short saved chat is as tall as its turns, not the full panel: \(chat)")
+        #expect(chat == 760, "a short saved chat opens at the one height")
 
         window.click(x: chevron, top: 22)
         await window.settle()
@@ -208,7 +208,7 @@ struct NativePanelTests {
         #expect(window.frame.height == list, "one click returns to the list")
     }
 
-    @Test func aNewChatGrowsWithItsReplyAndLeavesNoBlankSpace() async throws {
+    @Test func anOpenChatKeepsOneHeightWhateverItHolds() async throws {
         let stub = StubChatGateway()
         await stub.set(scripts: [[(1, .end(.completed, text: "Two sessions need you.", error: nil))]])
         let client = ChatTests().client(stub)
@@ -221,12 +221,14 @@ struct NativePanelTests {
         let window = NativeChatWindow(WidgetRoot(nav: nav).environmentObject(client).environmentObject(screen), fit: true)
         defer { window.close() }
         await window.settle()
-        let empty = window.frame.height
+        #expect(window.frame.height == 760, "a new chat")
         client.drafts[chat] = "Which sessions need me?"
         client.sendDraft(chat)
+        await window.settle()
+        #expect(window.frame.height == 760, "a chat being answered")
         await ChatTests().until { client.chatTurns[chat]?.last?.isRunning == false }
         await window.settle()
-        #expect(window.frame.height > empty && window.frame.height < 360, "grew from \(empty) to \(window.frame.height)")
+        #expect(window.frame.height == 760, "a chat with a short reply")
     }
 
     @Test func earlierUnfoldsFromItsHeader() async throws {
@@ -271,7 +273,7 @@ struct NativePanelTests {
         let client = ChatTests().client(stub)
         await client.refresh()
         let run = try #require(client.scheduleRun("ci1"))
-        let window = NativeChatWindow(RunPanel(schedule: run.schedule, run: run.run, maxHeight: 716, onBack: {}, onAsked: { _ in }).environmentObject(client))
+        let window = NativeChatWindow(RunPanel(schedule: run.schedule, run: run.run, onBack: {}, onAsked: { _ in }).environmentObject(client))
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(300))
         #expect(await stub.posts.isEmpty, "a run that has not loaded stays unread")

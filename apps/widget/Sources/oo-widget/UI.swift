@@ -73,8 +73,9 @@ struct WidgetRoot: View {
     private static let cornerRadius: CGFloat = 16
     private static let barHeight: CGFloat = 44
     private var listHeight: CGFloat { panelScreen.visibleHeight * 0.7 }
-    /// An open chat or run is at most 760 tall with the bar, less on a short screen so the composer stays in view.
-    private var threadHeight: CGFloat { min(760, panelScreen.visibleHeight - 92) - Self.barHeight - PanelTabs.height }
+    /// Every open chat and run makes the panel 760 tall, less on a short screen so the composer stays
+    /// in view. The height never follows the content, so the composer stays put.
+    private var openHeight: CGFloat { min(760, panelScreen.visibleHeight - 92) - Self.barHeight - PanelTabs.height }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -124,7 +125,7 @@ struct WidgetRoot: View {
 
     @ViewBuilder private var chats: some View {
         if let chat = nav.chat {
-            ChatPanel(chatId: chat, maxHeight: threadHeight, onBack: { nav.back() }, onNew: newChat).id(chat)
+            ChatPanel(chatId: chat, onBack: { nav.back() }, onNew: newChat).frame(height: openHeight).id(chat)
         } else if !client.online {
             offline
         } else {
@@ -136,7 +137,7 @@ struct WidgetRoot: View {
 
     @ViewBuilder private var scheduled: some View {
         if let run = nav.run, let (schedule, row) = client.scheduleRun(run) {
-            RunPanel(schedule: schedule, run: row, maxHeight: threadHeight, onBack: { nav.back() }, onAsked: { nav.openChat($0) }).id(run)
+            RunPanel(schedule: schedule, run: row, onBack: { nav.back() }, onAsked: { nav.openChat($0) }).frame(height: openHeight).id(run)
         } else if !client.online {
             offline
         } else {
