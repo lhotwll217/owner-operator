@@ -30,10 +30,3 @@ jobs:
           persist-credentials: false
       - run: swift build
       - run: swift test
-        env:
-          SHOTS: ${{ runner.temp }}/shots
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shots
-          path: ${{ runner.temp }}/shots
