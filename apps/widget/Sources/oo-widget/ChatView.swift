@@ -325,21 +325,13 @@ struct TurnView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, 8)
-                    .overlay(alignment: .bottomLeading) {
-                        if let replyAt = turn.replyAt {
-                            Color.clear.frame(width: 1, height: 1)
-                                .onScrollVisibilityChange(threshold: 1) { visible in
-                                    if visible { client.markChatSeen(chatId, through: replyAt) }
-                                }
-                                .id(replyAt)
-                                .allowsHitTesting(false)
-                        }
-                    }
+                    .overlay(alignment: .bottomLeading) { if !failed { seenMark } }
             }
             if !completed || watched {
                 outcome
                     .lineLimit(1)
                     .frame(height: 18)
+                    .overlay(alignment: .bottomLeading) { if failed { seenMark } }
             }
         }
         .onChange(of: turn.isRunning, initial: true) { _, running in
@@ -347,9 +339,23 @@ struct TurnView: View {
         }
     }
 
-    private var completed: Bool {
-        if case .ended(.completed, _) = turn.phase { return true }
-        return false
+    private var end: TurnEnd? {
+        if case .ended(let end, _) = turn.phase { return end }
+        return nil
+    }
+    private var completed: Bool { end == .completed }
+    private var failed: Bool { end == .error || end == .interrupted }
+
+    /// Marks the chat seen once the end of the reply, or the line saying it failed, is in view.
+    @ViewBuilder private var seenMark: some View {
+        if let replyAt = turn.replyAt {
+            Color.clear.frame(width: 1, height: 1)
+                .onScrollVisibilityChange(threshold: 1) { visible in
+                    if visible { client.markChatSeen(chatId, through: replyAt) }
+                }
+                .id(replyAt)
+                .allowsHitTesting(false)
+        }
     }
 
     @ViewBuilder private var outcome: some View {
@@ -474,7 +480,11 @@ private struct MessageEditor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.drawsBackground = false
-        let editor = Editor(frame: .zero)
+        // One line tall while empty, or a click on the empty field lands behind the editor.
+        let line = NSSize(width: 0, height: 17)
+        let editor = Editor(frame: NSRect(origin: .zero, size: line))
+        editor.minSize = line
+        editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         editor.delegate = context.coordinator
         editor.drawsBackground = false
         editor.isRichText = false

@@ -89,6 +89,7 @@ export interface ChatTurnOutcome {
   state: ChatTurnEnd;
   /** The turn's final reply text; a client replaces what it streamed with it. */
   text: string;
+  /** When the reply landed, or when the turn failed: the instant a seen mark must reach. */
   replyAt?: string;
   error?: string;
 }

@@ -477,6 +477,7 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
   // turn its turnId started, and a question outside a start/end bracket is a completed turn.
   let chatTurn = null;                     // {turnId, asked} while a started turn has no end
   let chatTurnState = null;                // how the latest turn ended; null while a started one has no end
+  let chatFailedAt = 0;                    // when the latest turn failed; 0 when it did not
   let cursorTail = null;                   // cursor: {role, lastBlock} of the LAST record
   // posthog-code (ACP): assistant narration arrives as many small agent_message chunks per
   // turn — buffer and flush as ONE assistant turn on the next user prompt. Turn completion is
@@ -617,17 +618,19 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
         if (o.customType === "oo-chat-turn" && o.data?.turnId) {
           chatTurn = { turnId: o.data.turnId, asked: false };
           chatTurnState = null;
+          chatFailedAt = 0;
         } else if (o.customType === "oo-chat-turn-end" && chatTurn && o.data?.turnId === chatTurn.turnId
           && CHAT_TURN_ENDS.includes(o.data.state)) {
           chatTurn = null;
           chatTurnState = o.data.state;
+          chatFailedAt = chatTurnState === "error" || chatTurnState === "interrupted" ? ts : 0;
         }
       } else if (o.type === "message") {
         if (ooSurface === undefined) ooSurface = null;
         const m = o.message || {};
         if (m.role === "user") {
           if (chatTurn && !chatTurn.asked) chatTurn.asked = true;
-          else { chatTurn = null; chatTurnState = "completed"; }
+          else { chatTurn = null; chatTurnState = "completed"; chatFailedAt = 0; }
         }
         if (m.role === "user" || m.role === "assistant") {
           const text = claudeText(m.content); // same shape: string or [{type:"text",text}] blocks
@@ -817,8 +820,10 @@ function parseSession({ file, source, mtime, btime, app, namespace, openCode }) 
     // A resumed session is restamped with the resuming surface, so the first stamp is kept.
     surface,
     // The widget's chat preview and unread mark read the latest reply, which an owner follow-up
-    // does not move. Only widget chats carry it, so other sessions' text stays in their transcripts.
-    ...(lastReply ? { lastReplyAt: iso(lastReply.ts || lastMsgTs), lastReplyText: lastReply.text } : {}),
+    // does not move. A turn that failed moves the mark too, so the missing answer reads unread. Only widget chats carry it, so other sessions' text stays in their transcripts.
+    ...(surface === "widget" && (chatFailedAt || lastReply)
+      ? { lastReplyAt: iso(chatFailedAt || lastReply.ts || lastMsgTs), ...(lastReply ? { lastReplyText: lastReply.text } : {}) }
+      : {}),
     ...(surface === "widget" ? { lastTurnState: chatTurnState } : {}),
     project,
     ...(diff ? { diffAdded: diff.added, diffDeleted: diff.deleted } : {}),

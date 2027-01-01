@@ -317,9 +317,10 @@ struct NativePanelTests {
         let window = NativeChatWindow(RunPanel(schedule: run.schedule, run: run.run, onBack: {}, onAsked: { _ in }).environmentObject(client))
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(200))
-        #expect(!(window.firstResponder is NSTextView))
+        #expect(window.firstResponder is NSTextView, "a run opens ready to ask about, as a chat does")
+        window.makeFirstResponder(nil)
         window.click(x: 90, y: 34)
-        #expect(window.firstResponder is NSTextView)
+        #expect(window.firstResponder is NSTextView, "a click on the empty field focuses it")
         await stub.set(schedules: "[]", runs: "[]")
         await client.refresh()
         try await Task.sleep(for: .milliseconds(200))

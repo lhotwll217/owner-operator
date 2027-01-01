@@ -112,7 +112,7 @@ struct RunPanel: View {
     /// The chat that now holds the question.
     let onAsked: (String) -> Void
     @State private var loadFailed = false
-    @State private var composerFocused = false
+    @State private var composerFocused = true
 
     var body: some View {
         VStack(spacing: 0) {

@@ -517,6 +517,20 @@ struct NativeChatTests {
         #expect(await stub.posts.first?.body["through"] as? String == replyAt)
     }
 
+    @Test func aFailedAnswerWaitsUntilItsChatIsOpened() async throws {
+        let stub = StubChatGateway()
+        await stub.set(chats: #"[{"id":"c9","title":"Chat","unread":true,"lastMessageAt":"2026-12-01T10:01:00.000Z","lastReplyAt":"\#(replyAt)","lastTurnState":"error"}]"#)
+        await stub.set(transcript: #"{"chatId":"c9","activeTurnId":null,"turns":[{"turnId":"t9","question":"Q","answer":"","state":"error","error":"no model configured","replyAt":"\#(replyAt)"}]}"#)
+        let client = ChatTests().client(stub)
+        await client.refresh()
+        #expect(client.waitingChats == 1)
+        let window = NativeChatWindow(panel("c9").environmentObject(client))
+        defer { window.close() }
+        await ChatTests().until { client.waitingChats == 0 }
+        #expect(client.waitingChats == 0)
+        #expect(await stub.posts.first?.body["through"] as? String == replyAt)
+    }
+
     @Test func anUnreadReplyBelowTheViewportStaysUnreadUntilJump() async throws {
         let stub = StubChatGateway()
         await stub.set(chats: unread)

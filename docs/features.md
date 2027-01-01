@@ -68,7 +68,7 @@ More: `oo search --help`, [sessions.md](sessions.md).
 - Shows agents that oo started under the session that started them. *Limit: open reports say deeper levels and Cursor runs can be missing ([#217](https://github.com/lhotwll217/owner-operator/issues/217), [#248](https://github.com/lhotwll217/owner-operator/issues/248)).*
 - Lets you rename, snooze or mark a session done. *Limit: a done session returns when any new message lands ([#215](https://github.com/lhotwll217/owner-operator/issues/215)).*
 - Opens Codex and Claude desktop sessions when you click them, except Codex sessions inside Conductor or Superset. Clicking any Antigravity row opens the desktop app without selecting a conversation. *Limit: The app may not show conversations started in the terminal with `agy`.*
-- Keeps your widget chats with today's in view and older ones folded, marks unread replies, and lets you stop or retry an answer. *Limit: only earlier chats can be searched.*
+- Keeps your widget chats with today's in view and older ones folded, marks unread and failed replies, and lets you stop or retry an answer. *Limit: only earlier chats can be searched.*
 - Shows each schedule's latest result and next run, marks results you have not opened, and lets you ask about a run in a new chat. *Limits:*
   - *It lists the last ten runs of each schedule, and the last 32 KB each run printed.*
   - *You cannot create, edit or start a schedule from the widget.*

@@ -27,7 +27,7 @@ says what about. Three tabs hold the three kinds of work, each grouped its own w
 | Tab | Rows | Waiting means |
 | --- | --- | --- |
 | Sessions | coding-agent and terminal `oo` sessions | the needs-you section |
-| Chats | chats that began in the widget | the latest reply is unread |
+| Chats | chats that began in the widget | the latest reply, or a failure to reply, is unread |
 | Scheduled | one per schedule | a result the owner has not opened |
 
 ## Sessions
@@ -106,8 +106,11 @@ composer takes the standard Edit commands and opts out of Writing Tools, whose b
 at its caret. During onboarding the panel shows setup instructions instead of the tabs. The chat
 answers in plain text; tool and skill activity stays out of it.
 
-The widget posts the seen watermark to `POST /chats/:id/seen` when the end of the latest reply is
-visible in the open thread. It keeps that timestamp after the panel closes and retries the write on a
+A turn that fails or is cut off waits on the owner as a reply does, from the moment it ended. One the
+owner stopped does not, and neither does one lost to a daemon crash, which records no end.
+
+The widget posts the seen watermark to `POST /chats/:id/seen` when the end of the latest reply, or
+the line saying it failed, is visible in the open thread. It keeps that timestamp after the panel closes and retries the write on a
 history refresh if needed.
 
 The thread scrolls by the

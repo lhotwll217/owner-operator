@@ -138,6 +138,15 @@ try {
     "a stopped follow-up reports its outcome beside the previous reply",
   );
 
+  await seen("newest", { through: "2026-06-11T11:05:00.000Z" });
+  state.recordObservation(chat("newest", "2026-06-11T11:20:00.000Z", {
+    lastRole: "user", lastReplyAt: "2026-06-11T11:21:00.000Z", lastReplyText: "the follow-up answer", lastTurnState: "error",
+  }));
+  assert.equal((await byId("newest"))?.unread, true, "a follow-up that failed waits on the owner");
+  await seen("newest", { through: "2026-06-11T11:21:00.000Z" });
+  assert.equal((await byId("newest"))?.unread, false, "opening it clears it");
+  state.recordObservation(chat("newest", "2026-06-11T11:30:00.000Z", { lastReplyText: "the retried answer" }));
+
   await seen("middle", { through: "2026-06-30T00:00:00.000Z" });
   assert.equal((await byId("middle"))?.attention, "needs-you", "seen leaves attention alone");
   state.recordObservation(chat("middle", "2026-06-10T11:00:00.000Z"));

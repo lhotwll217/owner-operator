@@ -369,6 +369,7 @@ struct ChatTurn: Identifiable, Equatable {
     var streamed: [Int: String] = [:]
     /// The final reply, once the turn ends.
     var answer = ""
+    /// When the reply landed, or when the turn failed.
     var replyAt: String?
     /// When this widget saw the turn start; nil for a turn it found already running.
     var startedAt: Date?
@@ -449,7 +450,8 @@ func chatPreview(_ row: ChatRow, running: Bool) -> String {
     }
 }
 
-/// A chat waits on the owner while its latest reply is unread. Opening it is what clears it.
+/// A chat waits on the owner while its latest reply, or its failure to reply, is unread. Opening it
+/// is what clears it.
 func chatWaiting(_ row: ChatRow, running: Bool) -> Bool {
     !running && !row.done && row.unread
 }
