@@ -6,6 +6,8 @@ import Foundation
 enum WidgetGatewayEventKind: String, Decodable {
     case stateChanged = "state.changed"
     case agentRunChanged = "agent-run.changed"
+    case scheduleChanged = "schedule.changed"
+    case scheduleRunChanged = "schedule-run.changed"
 }
 
 struct WidgetGatewayEvent: Decodable {
@@ -271,14 +273,14 @@ enum TurnEnd: String, Decodable {
     case completed, stopped, error, interrupted
 }
 
-/// One widget chat in the Drawer's history, as `GET /chats` returns it. Decodes leniently, as the
+/// One widget chat on the Chats tab, as `GET /chats` returns it. Decodes leniently, as the
 /// session rows do.
 struct ChatRow: Decodable, Identifiable, Equatable {
     let id: String
     var title: String
     /// The latest reply's text; nil before the first reply.
     var preview: String?
-    var needsYou: Bool
+    /// Marked done outside the widget, such as by an agent: its replies stop counting as waiting.
     var done: Bool
     /// A reply landed after the latest one the owner viewed in the widget.
     var unread: Bool
@@ -290,15 +292,14 @@ struct ChatRow: Decodable, Identifiable, Equatable {
     var lastTurnState: TurnEnd?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, preview, attention, done, unread, createdAt, lastMessageAt, lastReplyAt, lastTurnState
+        case id, title, preview, done, unread, createdAt, lastMessageAt, lastReplyAt, lastTurnState
     }
 
-    init(id: String, title: String, preview: String? = nil, needsYou: Bool = false, done: Bool = false, unread: Bool = false,
+    init(id: String, title: String, preview: String? = nil, done: Bool = false, unread: Bool = false,
          createdAt: String? = nil, lastMessageAt: String? = nil, lastReplyAt: String? = nil, lastTurnState: TurnEnd? = nil) {
         self.id = id
         self.title = title
         self.preview = preview
-        self.needsYou = needsYou
         self.done = done
         self.unread = unread
         self.createdAt = createdAt
@@ -310,9 +311,8 @@ struct ChatRow: Decodable, Identifiable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        title = RunQuestion.title((try? c.decode(String.self, forKey: .title)) ?? "")
         preview = try? c.decode(String.self, forKey: .preview)
-        needsYou = (try? c.decode(String.self, forKey: .attention)) == "needs-you"
         done = (try? c.decode(Bool.self, forKey: .done)) ?? false
         unread = (try? c.decode(Bool.self, forKey: .unread)) ?? false
         createdAt = try? c.decode(String.self, forKey: .createdAt)
@@ -432,47 +432,33 @@ struct ChatTranscript: Decodable {
     }
 }
 
-/// A chat as the Drawer lists it: the status mark it wears, in priority order.
-enum ChatStatus: Equatable {
-    case working, needsYou, done, idle
+/// Model output as one line of a list: the Markdown marks that would read as noise removed.
+func listPreview(_ text: String) -> String {
+    var line = text.replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "**", with: "")
+    while line.hasPrefix("#") { line.removeFirst() }
+    return line.trimmingCharacters(in: .whitespaces)
 }
 
-func chatStatus(_ row: ChatRow, running: Bool) -> ChatStatus {
-    if running { return .working }
-    if row.done { return .done }
-    if row.needsYou { return .needsYou }
-    return .idle
-}
-
-/// The line under a chat's title in the Drawer.
+/// The line under a chat's title.
 func chatPreview(_ row: ChatRow, running: Bool) -> String {
-    if running { return "Working…" }
+    if running { return "Replying…" }
     switch row.lastTurnState {
     case .stopped: return "Stopped. Open the chat to retry."
     case .error, .interrupted: return "No answer. Open the chat to retry."
-    case .completed, nil: return (row.preview ?? "").replacingOccurrences(of: "`", with: "")
+    case .completed, nil: return listPreview(row.preview ?? "")
     }
 }
 
-/// A reply waiting on the owner marks the doors into the Drawer, never the session counts.
+/// A chat waits on the owner while its latest reply is unread. Opening it is what clears it.
 func chatWaiting(_ row: ChatRow, running: Bool) -> Bool {
-    let status = chatStatus(row, running: running)
-    return status == .needsYou || (status == .idle && row.unread)
+    !running && !row.done && row.unread
 }
 
 enum ChatGroupKind: String, CaseIterable, Identifiable {
-    case needsYou, working, today, earlier
+    case today, earlier
 
     var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .needsYou: return "Needs you"
-        case .working: return "Working"
-        case .today: return "Today"
-        case .earlier: return "Earlier"
-        }
-    }
+    var title: String { self == .today ? "Today" : "Earlier" }
 }
 
 struct ChatGroup: Identifiable, Equatable {
@@ -481,28 +467,21 @@ struct ChatGroup: Identifiable, Equatable {
     var id: ChatGroupKind { kind }
 }
 
-/// The Drawer's groups: Needs you, then Working by creation so it never shuffles, then the rest
-/// by latest message, Done included. A query keeps rows whose title or preview contains it.
-func groupChats(_ rows: [ChatRow], running: Set<String>, query: String = "", now: Date = Date(), calendar: Calendar = .current) -> [ChatGroup] {
-    let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-    let matching = rows.filter { row in
-        q.isEmpty || "\(row.title) \(chatPreview(row, running: running.contains(row.id)))".lowercased().contains(q)
+/// The Chats tab's groups, newest message first. A chat with a reply on its way is today's, even
+/// before the daemon has indexed the message that reopened it.
+func groupChats(_ rows: [ChatRow], running: Set<String>, now: Date = Date(), calendar: Calendar = .current) -> [ChatGroup] {
+    let newestFirst = rows.sorted { ($0.lastMessageAt ?? "") > ($1.lastMessageAt ?? "") }
+    let byKind = Dictionary(grouping: newestFirst) { row -> ChatGroupKind in
+        let at = row.lastMessageAt.flatMap(parseISODate) ?? .distantPast
+        return running.contains(row.id) || calendar.isDate(at, inSameDayAs: now) ? .today : .earlier
     }
-    let latest: (ChatRow, ChatRow) -> Bool = { ($0.lastMessageAt ?? "") > ($1.lastMessageAt ?? "") }
-    func kind(_ row: ChatRow) -> ChatGroupKind {
-        switch chatStatus(row, running: running.contains(row.id)) {
-        case .needsYou: return .needsYou
-        case .working: return .working
-        case .done, .idle:
-            let at = row.lastMessageAt.flatMap(parseISODate) ?? .distantPast
-            return calendar.isDate(at, inSameDayAs: now) ? .today : .earlier
-        }
-    }
-    return ChatGroupKind.allCases.compactMap { group in
-        var members = matching.filter { kind($0) == group }
-        members.sort(by: group == .working ? { ($0.createdAt ?? "") < ($1.createdAt ?? "") } : latest)
-        return members.isEmpty ? nil : ChatGroup(kind: group, rows: members)
-    }
+    return ChatGroupKind.allCases.compactMap { kind in byKind[kind].map { ChatGroup(kind: kind, rows: $0) } }
+}
+
+/// Whether a chat's title or preview contains the search text.
+func chatMatches(_ row: ChatRow, query: String) -> Bool {
+    let query = query.trimmingCharacters(in: .whitespaces)
+    return query.isEmpty || "\(row.title) \(chatPreview(row, running: false))".localizedCaseInsensitiveContains(query)
 }
 
 /// "now", "23m", "5h", "1d" from an ISO instant.
@@ -513,6 +492,217 @@ func chatAge(_ iso: String?, now: Date = Date()) -> String {
     if seconds < 3600 { return "\(Int(seconds / 60))m" }
     if seconds < 86400 { return "\(Int(seconds / 3600))h" }
     return "\(Int(seconds / 86400))d"
+}
+
+/// A provider error can carry a URL and a stack; a line of the widget shows its first line, shortened.
+func briefError(_ error: String) -> String {
+    let line = error.split(separator: "\n").first.map(String.init) ?? error
+    return line.count > 120 ? line.prefix(119).trimmingCharacters(in: .whitespaces) + "…" : line
+}
+
+/// "38s", "2m 5s" since a start.
+func elapsed(_ since: Date, _ now: Date) -> String {
+    let seconds = max(0, Int(now.timeIntervalSince(since)))
+    return seconds < 60 ? "\(seconds)s" : "\(seconds / 60)m \(seconds % 60)s"
+}
+
+// MARK: - Schedules
+
+/// What starts a schedule, matching core/scheduling.ts ScheduleTrigger.
+enum ScheduleTrigger: Decodable, Equatable {
+    case once
+    case every(TimeInterval)
+    case cron(String, timeZone: String)
+    case needsYou
+    case runFinished
+    case unknown
+
+    enum CodingKeys: String, CodingKey { case kind, everyMs, expression, timeZone }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        switch try c.decode(String.self, forKey: .kind) {
+        case "at": self = .once
+        case "every": self = .every(try c.decode(Double.self, forKey: .everyMs) / 1000)
+        case "cron": self = .cron(try c.decode(String.self, forKey: .expression), timeZone: try c.decode(String.self, forKey: .timeZone))
+        case "needs-you": self = .needsYou
+        case "run-finished": self = .runFinished
+        default: self = .unknown
+        }
+    }
+}
+
+/// A schedule as `GET /schedules` returns it, with its latest runs from `GET /schedule-runs`, newest first.
+struct ScheduleRow: Decodable, Identifiable, Equatable {
+    struct Payload: Decodable, Equatable { let kind: String }
+
+    let id: String
+    let name: String
+    let enabled: Bool
+    let trigger: ScheduleTrigger
+    let payload: Payload
+    let nextRunAt: String?
+    var runs: [ScheduleRunRow] = []
+
+    enum CodingKeys: String, CodingKey { case id, name, enabled, trigger, payload, nextRunAt }
+
+    /// A result the owner has not opened.
+    var waiting: Bool { runs.contains(where: \.unread) }
+    var isCommand: Bool { payload.kind == "command" }
+}
+
+enum ScheduleRunStatus: String, Decodable {
+    case running, completed, failed, interrupted
+}
+
+/// One run as `GET /schedule-runs` lists it.
+struct ScheduleRunRow: Decodable, Identifiable, Equatable {
+    let id: String
+    let scheduleId: String
+    let status: ScheduleRunStatus
+    let startedAt: String?
+    let finishedAt: String?
+    let error: String?
+    let preview: String?
+    var unread: Bool
+
+    var failed: Bool { status == .failed || status == .interrupted }
+}
+
+/// One run in full, as `GET /schedule-runs/:id` returns it.
+struct ScheduleRunDetail: Decodable, Equatable {
+    let id: String
+    let stdoutTail: String?
+    let stderrTail: String?
+
+    /// What the run printed, and its error output when it failed.
+    func output(failed: Bool) -> String {
+        [stdoutTail, failed ? stderrTail : nil]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+    }
+}
+
+/// Attach runs to their schedules: the schedule that ran last comes first, then those yet to run
+/// by when they will.
+func arrangeSchedules(_ schedules: [ScheduleRow], runs: [ScheduleRunRow]) -> [ScheduleRow] {
+    let bySchedule = Dictionary(grouping: runs, by: \.scheduleId)
+    let rows = schedules.map { schedule in
+        var row = schedule
+        row.runs = bySchedule[schedule.id] ?? []
+        return row
+    }
+    let ran = rows.filter { !$0.runs.isEmpty }.sorted { ($0.runs[0].startedAt ?? "") > ($1.runs[0].startedAt ?? "") }
+    let waiting = rows.filter { $0.runs.isEmpty }.sorted { ($0.nextRunAt ?? "~") < ($1.nextRunAt ?? "~") }
+    return ran + waiting
+}
+
+/// How a run failed, as a sentence: "Failed. Timed out after 300s".
+func runFailure(_ run: ScheduleRunRow) -> String {
+    let outcome = run.status == .interrupted ? "Cut off." : "Failed."
+    guard let error = run.error.map(briefError), let first = error.first else { return outcome }
+    return "\(outcome) \(first.uppercased())\(error.dropFirst())"
+}
+
+/// A run's outcome in one line.
+func runLine(_ run: ScheduleRunRow, now: Date = Date()) -> String {
+    switch run.status {
+    case .running: return run.startedAt.flatMap(parseISODate).map { "Running for \(elapsed($0, now))" } ?? "Running"
+    case .completed: return run.preview.map(listPreview) ?? "No output"
+    case .failed, .interrupted: return runFailure(run)
+    }
+}
+
+/// When a schedule runs, then its next run: "Every 2h, next in 40m", "Weekdays 8:45, next Mon".
+func cadenceLabel(_ schedule: ScheduleRow, now: Date = Date(), calendar: Calendar = .current) -> String {
+    let cadence: String
+    switch schedule.trigger {
+    case .once: cadence = "Once"
+    case .every(let seconds): cadence = "Every \(durationLabel(seconds))"
+    case .cron(let expression, let timeZone): cadence = cronLabel(expression, timeZone: timeZone, now: now, calendar: calendar)
+    case .needsYou: cadence = "When a session needs you"
+    case .runFinished: cadence = "When an agent run finishes"
+    case .unknown: cadence = "Scheduled"
+    }
+    if let next = schedule.nextRunAt.flatMap(parseISODate) {
+        return "\(cadence), \(nextRunLabel(next, now: now, calendar: calendar))"
+    }
+    // A one-time schedule turns itself off once it has run.
+    return schedule.enabled || schedule.trigger == .once ? cadence : "\(cadence), off"
+}
+
+/// The largest unit that divides the interval: "30m", "4h", "2d".
+private func durationLabel(_ seconds: TimeInterval) -> String {
+    let whole = Int(seconds)
+    for (unit, size) in [("d", 86400), ("h", 3600), ("m", 60)] where whole >= size && whole % size == 0 {
+        return "\(whole / size)\(unit)"
+    }
+    return "\(whole)s"
+}
+
+private func nextRunLabel(_ next: Date, now: Date, calendar: Calendar) -> String {
+    let minutes = max(1, Int((next.timeIntervalSince(now) / 60).rounded(.up)))
+    if minutes < 60 { return "next in \(minutes)m" }
+    if minutes < 24 * 60 { return "next in \(Int((Double(minutes) / 60).rounded()))h" }
+    if minutes < 7 * 24 * 60 { return "next \(calendar.shortWeekdaySymbols[calendar.component(.weekday, from: next) - 1])" }
+    return "next \(calendar.component(.day, from: next)) \(calendar.shortMonthSymbols[calendar.component(.month, from: next) - 1])"
+}
+
+/// The everyday cron shapes in words; any other expression shows as written. A schedule in another
+/// time zone names it, since its hours are not the owner's.
+func cronLabel(_ expression: String, timeZone: String, now: Date = Date(), calendar: Calendar = .current) -> String {
+    let fields = expression.split(separator: " ").map(String.init)
+    guard fields.count == 5, fields[2] == "*", fields[3] == "*" else { return expression }
+    let (minute, hour, day) = (fields[0], fields[1], fields[4])
+    func step(_ field: String) -> Int? { field.hasPrefix("*/") ? Int(field.dropFirst(2)) : nil }
+
+    if day == "*", hour == "*" {
+        if let every = step(minute) { return "Every \(every)m" }
+        return Int(minute).map { "Hourly at :" + String(format: "%02d", $0) } ?? expression
+    }
+    guard let minute = Int(minute) else { return expression }
+    if day == "*", let every = step(hour) { return "Every \(every)h" }
+    guard let hour = Int(hour) else { return expression }
+    let days: String
+    switch day.uppercased() {
+    case "*": days = "Daily"
+    case "1-5", "MON-FRI": days = "Weekdays"
+    case "0,6", "6,0", "SAT,SUN": days = "Weekends"
+    default:
+        guard let weekday = Int(day), (0...7).contains(weekday) else { return expression }
+        days = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"][weekday % 7]
+    }
+    let label = "\(days) \(hour):" + String(format: "%02d", minute)
+    guard let zone = TimeZone(identifier: timeZone), zone.secondsFromGMT(for: now) != calendar.timeZone.secondsFromGMT(for: now),
+          let city = timeZone.split(separator: "/").last else { return label }
+    return "\(label) \(city.replacingOccurrences(of: "_", with: " ")) time"
+}
+
+/// A chat question about one scheduled run. The reference goes after the question, so the chat is
+/// titled by what the owner asked and the Operator can look the run up by its id.
+struct RunQuestion: Equatable {
+    let text: String
+    /// The schedule's name; nil for a question about no run.
+    let schedule: String?
+
+    static func prompt(_ text: String, schedule: String, runId: String) -> String {
+        "\(text)\n\n(About the scheduled run of \"\(schedule)\", schedule_runs.id \(runId))"
+    }
+
+    /// The daemon titles a new chat by its first message on one line, where the reference follows a space.
+    static func title(_ title: String) -> String {
+        title.range(of: " (About the scheduled run of \"").map { String(title[..<$0.lowerBound]) } ?? title
+    }
+
+    init(_ prompt: String) {
+        let reference = #/\n\n\(About the scheduled run of "(.+)", schedule_runs\.id [0-9A-Za-z-]+\)$/#
+        guard let match = prompt.firstMatch(of: reference) else {
+            (text, schedule) = (prompt, nil)
+            return
+        }
+        (text, schedule) = (String(prompt[..<match.range.lowerBound]), String(match.1))
+    }
 }
 
 /// The Message Scroller's follow rule. The view follows streamed output only while the reader is

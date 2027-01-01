@@ -1,54 +1,94 @@
 // The widget's SwiftUI content, hosted inside the floating panel. Collapsed = a small always-on
-// bar (needs-you and working counts · the fresh needs-you ticker). Expanded in place = the
-// session state in the daemon's sections and order, or a chat with the Operator (ChatView.swift).
+// bar: the signal. Expanded in place = three tabs: the session state in the daemon's sections and
+// order, the chats with the Operator (ChatView.swift), and the schedules (ScheduleView.swift).
 // Nothing here computes state or order — it renders the daemon's snapshot.
 
 import SwiftUI
 
-/// What the panel shows under the bar.
-enum PanelContent {
-    case collapsed, sessions, chat
+enum PanelTab: String, CaseIterable, Identifiable {
+    case sessions, chats, scheduled
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
 }
 
-/// The whole widget: the compact bar, plus the session list or a chat when opened. The floating
-/// panel auto-sizes to this view, so changing `content` resizes the HUD.
+/// Where the panel is. It outlives collapsing and switching tabs, so each tab reopens as it was left.
+struct PanelNav: Equatable {
+    var open = false
+    private(set) var tab = PanelTab.sessions
+    /// The open chat; nil is the list of chats.
+    private(set) var chat: String?
+    /// The open scheduled run; nil is the list of schedules.
+    private(set) var run: String?
+
+    /// The bar's icons open a tab as it was left.
+    mutating func show(_ tab: PanelTab) {
+        self.tab = tab
+        open = true
+    }
+
+    /// Choosing the tab already showing returns to its list.
+    mutating func select(_ tab: PanelTab) {
+        if self.tab == tab { back() }
+        self.tab = tab
+    }
+
+    mutating func openChat(_ id: String) {
+        chat = id
+        show(.chats)
+    }
+
+    mutating func openRun(_ id: String) {
+        run = id
+        show(.scheduled)
+    }
+
+    mutating func back() {
+        switch tab {
+        case .sessions: break
+        case .chats: chat = nil
+        case .scheduled: run = nil
+        }
+    }
+}
+
+/// How far each tab's list is scrolled. Not observed: scrolling redraws nothing.
+final class ListScroll {
+    var offsets: [PanelTab: CGFloat] = [:]
+}
+
+/// The whole widget: the compact bar, plus the tabs when open. The floating panel auto-sizes to
+/// this view, so changing `nav` resizes the HUD.
 struct WidgetRoot: View {
     @EnvironmentObject var client: DaemonClient
     @EnvironmentObject var panelScreen: PanelScreen
-    @State private var content = PanelContent.collapsed
-    @State private var chatId = ""
-    @State private var collapsed: Set<SessionSection> = [.snoozed]
+    @State private var nav: PanelNav
+    @State private var foldedSessions: Set<SessionSection> = [.snoozed]
+    @State private var foldedChats: Set<ChatGroupKind> = [.earlier]
+    @State private var unfoldedSchedule: String?
+    @State private var scroll = ListScroll()
+
+    init(nav: PanelNav = PanelNav()) { _nav = State(initialValue: nav) }
 
     private static let cornerRadius: CGFloat = 16
-    /// The chat is a phone-sized 440 × 760 panel, shorter on a short screen so the composer stays in view.
-    private var chatHeight: CGFloat { min(760, panelScreen.visibleHeight - 92) - 44 }
+    private static let barHeight: CGFloat = 44
+    private var listHeight: CGFloat { panelScreen.visibleHeight * 0.7 }
+    /// An open chat or run is at most 760 tall with the bar, less on a short screen so the composer stays in view.
+    private var threadHeight: CGFloat { min(760, panelScreen.visibleHeight - 92) - Self.barHeight - PanelTabs.height }
 
     var body: some View {
         VStack(spacing: 0) {
-            CompactBar(content: $content, onBubble: toggleChat)
-            if content != .collapsed && client.setupRequired {
-                setupRequired
-            } else if content == .chat {
-                ChatPanel(chatId: $chatId).frame(height: chatHeight)
-            } else if content == .sessions {
-                if !client.online {
-                    offline
+            CompactBar(nav: $nav)
+            if nav.open {
+                if client.setupRequired {
+                    setupRequired
                 } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(client.snapshot.sections) { section in
-                                // Needs you always shows, so an empty panel still answers the question.
-                                if section.kind == .needsYou || !section.rows.isEmpty {
-                                    SectionView(section: section, open: Binding(
-                                        get: { !collapsed.contains(section.kind) },
-                                        set: { if $0 { collapsed.remove(section.kind) } else { collapsed.insert(section.kind) } }
-                                    ))
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 6).padding(.bottom, 10)
+                    PanelTabs(nav: $nav)
+                    switch nav.tab {
+                    case .sessions: sessions
+                    case .chats: chats
+                    case .scheduled: scheduled
                     }
-                    .frame(maxHeight: panelScreen.visibleHeight * 0.7)
                 }
             }
         }
@@ -58,20 +98,59 @@ struct WidgetRoot: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous).strokeBorder(.white.opacity(0.08)))
         .contextMenu {
-            Button(content == .collapsed ? "Expand" : "Collapse") { content = content == .collapsed ? .sessions : .collapsed }
+            Button("New chat", action: newChat)
+            Button(nav.open ? "Collapse" : "Expand") { nav.open.toggle() }
             Divider()
             Button("Quit oo-widget") { NSApp.terminate(nil) }
         }
     }
 
-    /// The bubble opens a new chat, reusing an empty one, and closes the chat it opened.
-    private func toggleChat() {
-        if content == .chat {
-            content = .collapsed
+    private func newChat() { nav.openChat(client.newChat()) }
+
+    @ViewBuilder private var sessions: some View {
+        if !client.online {
+            offline
         } else {
-            chatId = client.newChat()
-            content = .chat
+            PanelList(tab: .sessions, scroll: scroll, maxHeight: listHeight) {
+                ForEach(client.snapshot.sections) { section in
+                    // Needs you always shows, so an empty panel still answers the question.
+                    if section.kind == .needsYou || !section.rows.isEmpty {
+                        SectionView(section: section, open: isOpen(section.kind, in: $foldedSessions))
+                    }
+                }
+            }
         }
+    }
+
+    @ViewBuilder private var chats: some View {
+        if let chat = nav.chat {
+            ChatPanel(chatId: chat, maxHeight: threadHeight, onBack: { nav.back() }, onNew: newChat).id(chat)
+        } else if !client.online {
+            offline
+        } else {
+            PanelList(tab: .chats, scroll: scroll, maxHeight: listHeight) {
+                ChatList(onOpen: { nav.openChat($0) }, onNew: newChat, isOpen: { isOpen($0, in: $foldedChats) })
+            }
+        }
+    }
+
+    @ViewBuilder private var scheduled: some View {
+        if let run = nav.run, let (schedule, row) = client.scheduleRun(run) {
+            RunPanel(schedule: schedule, run: row, maxHeight: threadHeight, onBack: { nav.back() }, onAsked: { nav.openChat($0) }).id(run)
+        } else if !client.online {
+            offline
+        } else {
+            PanelList(tab: .scheduled, scroll: scroll, maxHeight: listHeight) {
+                ScheduleList(onOpen: { nav.openRun($0) }, unfolded: $unfoldedSchedule)
+            }
+        }
+    }
+
+    private func isOpen<Kind: Hashable>(_ kind: Kind, in folded: Binding<Set<Kind>>) -> Binding<Bool> {
+        Binding(
+            get: { !folded.wrappedValue.contains(kind) },
+            set: { if $0 { folded.wrappedValue.remove(kind) } else { folded.wrappedValue.insert(kind) } }
+        )
     }
 
     private var offline: some View {
@@ -93,30 +172,95 @@ struct WidgetRoot: View {
     }
 }
 
-/// The one header, the same collapsed and expanded: the yellow needs-you count, the green working
-/// count, and the ticker of rows that just came back to the owner. The bubble opens a chat; the
-/// chevron opens the session list and collapses whatever is open, so reopening never lands in a
-/// chat. The rest of the bar stays draggable so the panel can be repositioned.
-struct CompactBar: View {
-    @EnvironmentObject var client: DaemonClient
-    @Binding var content: PanelContent
-    let onBubble: () -> Void
+/// A tab's list, as tall as its rows up to `maxHeight`, reopened at the offset it was left.
+struct PanelList<Content: View>: View {
+    private let tab: PanelTab
+    private let scroll: ListScroll
+    private let maxHeight: CGFloat
+    private let content: Content
+    @State private var position: ScrollPosition
+
+    init(tab: PanelTab, scroll: ListScroll, maxHeight: CGFloat, @ViewBuilder content: () -> Content) {
+        self.tab = tab
+        self.scroll = scroll
+        self.maxHeight = maxHeight
+        self.content = content()
+        _position = State(initialValue: ScrollPosition(y: scroll.offsets[tab] ?? 0))
+    }
 
     var body: some View {
-        let chatCount = client.chatAttentionCount()
-        let chatAction = content == .chat ? "Close the chat" : "New chat with Owner Operator"
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) { content }
+                .padding(.horizontal, 6).padding(.bottom, 10)
+        }
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, offset in scroll.offsets[tab] = offset }
+        .frame(maxHeight: maxHeight)
+    }
+}
+
+/// The three tabs. A yellow dot marks one holding something that waits on the owner; the counts
+/// stay in the bar.
+struct PanelTabs: View {
+    @EnvironmentObject var client: DaemonClient
+    @Binding var nav: PanelNav
+
+    static let height: CGFloat = 36
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(PanelTab.allCases) { tab in
+                let selected = nav.tab == tab
+                Button { nav.select(tab) } label: {
+                    HStack(spacing: 6) {
+                        Text(tab.title)
+                        if waiting(tab) { Circle().fill(HeaderPalette.yellow).frame(width: 6, height: 6) }
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(.white.opacity(selected ? 0.13 : 0)))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityValue(waiting(tab) ? "waiting on you" : "")
+            }
+        }
+        .padding(2)
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.3)))
+        .padding(.horizontal, 14).padding(.top, 2).padding(.bottom, 4)
+    }
+
+    private func waiting(_ tab: PanelTab) -> Bool {
+        switch tab {
+        case .sessions: client.needsYou > 0
+        case .chats: client.waitingChats > 0
+        case .scheduled: client.waitingSchedules > 0
+        }
+    }
+}
+
+/// The one header: the yellow needs-you count, the green working count, and the ticker of rows
+/// that just came back to the owner. Collapsed it also carries the chats and schedules that wait;
+/// open, the tabs say that and the ticker takes the room. The rest of the bar stays draggable so
+/// the panel can be repositioned.
+struct CompactBar: View {
+    @EnvironmentObject var client: DaemonClient
+    @Binding var nav: PanelNav
+
+    var body: some View {
         HStack(spacing: 0) {
             if client.online && client.setupRequired {
                 Text("setup required").font(.system(size: 13, weight: .medium)).foregroundStyle(HeaderPalette.yellow)
                 Spacer(minLength: 6)
             } else if client.online {
-                HStack(spacing: 14) {
+                HStack(spacing: 10) {
                     needsYouCount
                     if client.working > 0 { workingCount }
                 }
                 if !fresh.isEmpty {
-                    Rectangle().fill(.white.opacity(0.16)).frame(width: 1, height: 18)
-                        .padding(.horizontal, 12)
                     FreshTicker(items: fresh)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
@@ -126,43 +270,20 @@ struct CompactBar: View {
                 Text("daemon offline").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                 Spacer(minLength: 6)
             }
-            Button(action: onBubble) {
-                HStack(spacing: 4) {
-                    Image(systemName: content == .chat ? "bubble.left.fill" : "bubble.left")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(content == .chat ? 0.95 : 0.6))
-                    if chatCount > 0 {
-                        Text(verbatim: "\(chatCount)")
-                            .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 4)
-                            .frame(minHeight: 15)
-                            .background(HeaderPalette.yellow, in: Capsule())
-                            .fixedSize()
-                    }
-                }
-                .padding(.horizontal, 5)
-                .frame(minWidth: 26)
-                .frame(height: 26)
-                .background(RoundedRectangle(cornerRadius: 7).fill(content == .chat ? Color.white.opacity(0.08) : .clear))
-                .contentShape(Rectangle())
+            if !nav.open {
+                BarIcon(systemName: "bubble.left", name: "Chats", count: client.waitingChats) { nav.show(.chats) }
+                BarIcon(systemName: "calendar", name: "Scheduled", count: client.waitingSchedules) { nav.show(.scheduled) }
             }
-            .buttonStyle(.plain)
-            .padding(.leading, 8)
-            .help(chatAction)
-            .accessibilityLabel(chatAction)
-            .accessibilityValue(chatCount == 0 ? "" : "\(chatCount) \(chatCount == 1 ? "chat needs" : "chats need") attention")
-            Button { content = content == .collapsed ? .sessions : .collapsed } label: {
-                Image(systemName: content == .collapsed ? "chevron.down" : "chevron.up")
+            Button { nav.open.toggle() } label: {
+                Image(systemName: nav.open ? "chevron.up" : "chevron.down")
                     .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
-                    .frame(width: 24, height: 24)
+                    .frame(width: 24, height: 32)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.leading, 2)
-            .help(content == .collapsed ? "Show sessions" : "Collapse the panel")
+            .help(nav.open ? "Collapse the panel" : "Expand the panel")
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, 14).padding(.trailing, 6)
         .frame(height: 44)
         .contentShape(Rectangle())
         .dragsPanel()
@@ -194,6 +315,43 @@ struct CompactBar: View {
     private var fresh: [SessionStateRow] { client.freshNeedsYou() }
 }
 
+/// A door into one tab, with the number waiting behind it.
+private struct BarIcon: View {
+    let systemName: String
+    let name: String
+    let count: Int
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: systemName)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(hovering ? 0.95 : 0.7))
+                if count > 0 {
+                    Text(verbatim: "\(count)")
+                        .font(.system(size: 10.5, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 4)
+                        .frame(minWidth: 15, minHeight: 15)
+                        .background(HeaderPalette.yellow, in: Capsule())
+                        .fixedSize()
+                }
+            }
+            .padding(.horizontal, 4)
+            .frame(minWidth: 26, minHeight: 32, maxHeight: 32)
+            .background(RoundedRectangle(cornerRadius: 8).fill(.white.opacity(hovering ? 0.08 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(name)
+        .accessibilityLabel(name)
+        .accessibilityValue(count == 0 ? "" : "\(count) waiting on you")
+    }
+}
+
 extension View {
     /// Drags the floating panel from this view: background dragging (`isMovableByWindowBackground`)
     /// does not move the panel when the press lands on SwiftUI content.
@@ -219,7 +377,7 @@ private struct PanelDrag: ViewModifier {
     }
 }
 
-private enum HeaderPalette {
+enum HeaderPalette {
     static let yellow = Color(red: 1.0, green: 0.82, blue: 0.16)
     static let green = Color(red: 0.36, green: 0.90, blue: 0.52)
     static let tickerRepo = Color(red: 0.55, green: 0.82, blue: 1.0)
@@ -238,10 +396,8 @@ private func repoAttributes(size: CGFloat, color: Color = projectBlue) -> Attrib
 
 private func lineText(_ r: SessionStateRow) -> Text {
     var out = AttributedString(r.repo, attributes: repoAttributes(size: 13, color: HeaderPalette.tickerRepo))
-    var arrow = AttributeContainer(); arrow.foregroundColor = .white.opacity(0.55)
-    out.append(AttributedString("  →  ", attributes: arrow))
     var step = AttributeContainer(); step.foregroundColor = .white.opacity(0.96)
-    out.append(AttributedString(r.displayStatusSummary ?? r.title, attributes: step))
+    out.append(AttributedString("  \(r.displayStatusSummary ?? r.title)", attributes: step))
     guard let mark = AppBadge.textMark(for: r.app) else { return Text(out) }
     return mark + Text(" ") + Text(out)
 }
@@ -272,6 +428,9 @@ struct FreshTicker: View {
     @State private var gen = 0
     @State private var timer: Timer?
 
+    /// Text starts past the leading fade and scrolls out under both, so no letter is cut in half.
+    private let lead: CGFloat = 14
+    private let fade: CGFloat = 20
     private let gap: CGFloat = 56     // blank between the loop's end and its repeat
     private let speed: Double = 26    // points/sec — slow
     private let sitSeconds: Double = 10
@@ -285,9 +444,16 @@ struct FreshTicker: View {
                     })
                 tickerText(items).font(.system(size: 13, weight: .medium)).lineLimit(1).fixedSize()
             }
-            .offset(x: offset)
+            .offset(x: lead + offset)
             .frame(width: geo.size.width, height: 18, alignment: .leading)
             .clipped()
+            .mask {
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: lead)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: fade)
+                }
+            }
             .onAppear { containerWidth = geo.size.width; restart() }
             .onChange(of: geo.size.width) { _, width in containerWidth = width; restart() }
         }
@@ -312,7 +478,7 @@ struct FreshTicker: View {
     }
 
     private func scrollThrough(_ g: Int) {
-        guard textWidth > containerWidth else { sit(g); return } // it all fits → just keep sitting
+        guard textWidth > containerWidth - lead - fade else { sit(g); return } // it all fits → just keep sitting
         let distance = Double(textWidth + gap)
         let dur = distance / speed
         withAnimation(.linear(duration: dur)) { offset = -CGFloat(distance) }
@@ -331,15 +497,52 @@ private struct TickerTextWidthKey: PreferenceKey {
 
 
 /// Where a section's rows line up: the header text's leading edge, past the chevron.
-private enum SectionInset {
+enum SectionInset {
     static let edge: CGFloat = 8
     static let chevron: CGFloat = 10
     static let gap: CGFloat = 6
     static let text = edge + chevron + gap
 }
 
-/// One section: a small caps header with its root count, ruled off from its rows while open, then
-/// its rows in daemon order. Every section folds from its header; Snoozed starts folded.
+/// A small caps header with its count, ruled off from its rows while open. A folded section still
+/// shows how many unread rows it holds.
+struct SectionHeader: View {
+    let title: String
+    let count: Int
+    var unread = 0
+    @Binding var open: Bool
+
+    var body: some View {
+        HStack(spacing: SectionInset.gap) {
+            Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold))
+                .rotationEffect(.degrees(open ? 90 : 0))
+                .frame(width: SectionInset.chevron, height: SectionInset.chevron)
+            Text(title.uppercased()).tracking(0.6)
+            Text(verbatim: "\(count)").foregroundStyle(.tertiary)
+            if !open && unread > 0 {
+                Spacer(minLength: 0)
+                HStack(spacing: 5) {
+                    Image(systemName: "envelope").font(.system(size: 12, weight: .semibold))
+                    Text(verbatim: "\(unread)").font(.system(size: 12, weight: .semibold).monospacedDigit())
+                }
+                .foregroundStyle(.yellow)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(unread) unread")
+            }
+        }
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, SectionInset.edge).padding(.top, 4).padding(.bottom, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { if open { Divider() } }
+        .contentShape(Rectangle())
+        .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { open.toggle() } }
+        .padding(.top, 10) // outside the tap target, so it never reaches the control above
+    }
+}
+
+/// One session section: its header with its root count, then its rows in daemon order. Every
+/// section folds from its header; Snoozed starts folded.
 struct SectionView: View {
     @EnvironmentObject var client: DaemonClient
     let section: SectionRows
@@ -347,21 +550,7 @@ struct SectionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: SectionInset.gap) {
-                Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold))
-                    .rotationEffect(.degrees(open ? 90 : 0))
-                    .frame(width: SectionInset.chevron, height: SectionInset.chevron)
-                Text(section.kind.title.uppercased()).tracking(0.6)
-                Text(verbatim: "\(section.count)").foregroundStyle(.tertiary)
-            }
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, SectionInset.edge).padding(.top, 4).padding(.bottom, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .bottom) { if open { Divider() } }
-            .contentShape(Rectangle())
-            .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { open.toggle() } }
-            .padding(.top, 10) // outside the tap target, so it never reaches the panel's chevron
+            SectionHeader(title: section.kind.title, count: section.count, open: $open)
 
             if open {
                 if section.rows.isEmpty {
@@ -581,6 +770,69 @@ struct RowView: View {
         let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         // Empty clears the rename (AI titles resume); an unchanged title is a no-op.
         if t != row.title { onRename(t) }
+    }
+}
+
+/// A row of the Chats and Scheduled tabs: icon, title, and age on line 1, then one line of what was
+/// said. Waiting is bold with a yellow dot and age, as a session that needs the owner is.
+struct ItemRow: View {
+    enum Mark { case none, waiting, working }
+
+    let icon: String
+    let title: String
+    let age: String
+    let mark: Mark
+    let line: String
+    var failed = false
+    var detail: String?
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: RowView.badgeGap) {
+                Image(systemName: icon).font(.system(size: 13)).foregroundStyle(.secondary)
+                    .frame(width: RowView.badgeSize, height: RowView.badgeSize)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(title)
+                            .font(.system(size: 14, weight: mark == .waiting ? .semibold : .regular))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        ItemAge(age: age, mark: mark)
+                    }
+                    if !line.isEmpty {
+                        Text(line).font(.system(size: 13))
+                            .foregroundStyle(failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    }
+                    if let detail { Text(detail).font(.system(size: 12)).foregroundStyle(.tertiary) }
+                }
+                .lineLimit(1).truncationMode(.tail)
+            }
+            .padding(.vertical, 8).padding(.leading, SectionInset.text).padding(.trailing, SectionInset.edge)
+            .background(RoundedRectangle(cornerRadius: 8).fill(hovering ? Color.primary.opacity(0.06) : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// An age behind its dot: yellow while it waits on the owner, green while it works.
+struct ItemAge: View {
+    let age: String
+    let mark: ItemRow.Mark
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if mark != .none { Circle().fill(mark == .waiting ? Color.yellow : Color.green).frame(width: 6, height: 6) }
+            Text(age).fontWeight(mark == .waiting ? .semibold : .regular)
+                .foregroundStyle(mark == .waiting ? AnyShapeStyle(.yellow) : AnyShapeStyle(.secondary))
+        }
+        .font(.system(size: 12))
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(mark == .waiting ? "waiting on you" : mark == .working ? "working" : "")
     }
 }
 

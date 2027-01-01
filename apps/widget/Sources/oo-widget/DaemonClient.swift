@@ -163,11 +163,18 @@ final class DaemonClient: ObservableObject {
             setupRequired = readiness.setupRequired
             online = true
             rebuild()
-            // A daemon without the Drawer's history keeps the chats it had; the session list still renders.
+            // A daemon without the chat history keeps the chats it had; the session list still renders.
             if let chats = try? decode([ChatRow].self, from: await fetchData("/chats", discovery)) {
                 serverChats = chats
                 rebuildChats()
                 for id in pendingSeen.keys { flushSeen(id) }
+            }
+            // So does a daemon that does not list schedule runs.
+            if let schedules = try? decode([ScheduleRow].self, from: await fetchData("/schedules", discovery)),
+               let runs = try? decode([ScheduleRunRow].self, from: await fetchData("/schedule-runs", discovery)) {
+                serverSchedules = arrangeSchedules(schedules, runs: runs)
+                rebuildSchedules()
+                for (id, seen) in pendingRunSeen { postRunSeen(seen.runId, schedule: id) }
             }
         } catch {
             clearDisconnectedState()
@@ -188,7 +195,7 @@ final class DaemonClient: ObservableObject {
 
     // MARK: - Widget chats
 
-    /// The Drawer's rows: the daemon's history, plus chats this widget started that the session
+    /// The Chats tab's rows: the daemon's history, plus chats this widget started that the session
     /// monitor has not indexed yet.
     @Published private(set) var chatRows: [ChatRow] = []
     /// Each chat's turns as this widget knows them, by chat id.
@@ -198,11 +205,9 @@ final class DaemonClient: ObservableObject {
 
     private var serverChats: [ChatRow] = []
     private var chatTitles: [String: String] = [:]
-    private var pendingDone: Set<String> = []
     private var seenThrough: [String: String] = [:]
     private var pendingSeen: [String: String] = [:]
     private var seenInFlight: Set<String> = []
-    private var reopened: Set<String> = []
     private var stopRequested: Set<String> = []
     private var followers: [String: Task<Void, Never>] = [:]
 
@@ -211,13 +216,13 @@ final class DaemonClient: ObservableObject {
 
     func chatRow(_ id: String) -> ChatRow? { chatRows.first { $0.id == id } }
 
-    /// Chats other than `except` waiting on the owner: a reply to read or a question to answer.
-    func chatAttentionCount(except: String? = nil) -> Int {
+    /// Chats with a reply the owner has not opened.
+    var waitingChats: Int {
         let running = runningChats
-        return chatRows.count { $0.id != except && chatWaiting($0, running: running.contains($0.id)) }
+        return chatRows.count { chatWaiting($0, running: running.contains($0.id)) }
     }
 
-    /// A fresh chat, or the empty one already open, so the bubble never piles up empty chats.
+    /// A fresh chat, or the empty one already open, so New chat never piles up empty chats.
     func newChat() -> String {
         if let empty = chatTurns.first(where: { $0.value.isEmpty && chatRow($0.key) == nil })?.key { return empty }
         let id = UUID().uuidString.lowercased()
@@ -278,8 +283,6 @@ final class DaemonClient: ObservableObject {
     private func startTurn(_ chatId: String, question: String) {
         let sendId = UUID().uuidString.lowercased()
         chatTurns[chatId, default: []].append(ChatTurn(id: sendId, sendId: sendId, question: question, phase: .sending, startedAt: Date()))
-        // The owner just replied: a Done or waiting chat is open again.
-        reopened.insert(chatId)
         rebuildChats()
         Task { await post(chatId, localId: sendId, question: question, sendId: sendId) }
     }
@@ -390,21 +393,6 @@ final class DaemonClient: ObservableObject {
         rebuildChats()
     }
 
-    /// Mark a chat Done from the Drawer or its thread. A new message reopens it.
-    func markChatDone(_ id: String) {
-        pendingDone.insert(id)
-        reopened.remove(id)
-        rebuildChats()
-        Task {
-            if let discovery = discover(), let body = try? JSONSerialization.data(withJSONObject: ["ids": [id]]) {
-                try? await postData("/done", body, discovery)
-            }
-            await refetch()
-            pendingDone.remove(id)
-            rebuildChats()
-        }
-    }
-
     /// Keep the latest visible reply even if the view closes before history catches up.
     func markChatSeen(_ id: String, through: String) {
         guard through > (seenThrough[id] ?? "") else { return }
@@ -435,40 +423,107 @@ final class DaemonClient: ObservableObject {
         }
     }
 
-    /// The daemon's rows win; local writes in flight and unindexed chats layer on top.
+    /// The daemon's rows win; seen marks in flight and unindexed chats layer on top.
     private func rebuildChats() {
         var rows = serverChats
-        // The scan has caught up with a send once the row's latest message is newer than the send.
-        reopened = reopened.filter { id in
-            guard let row = rows.first(where: { $0.id == id }) else { return true }
-            let sent = chatTurns[id]?.last?.startedAt ?? .distantPast
-            return (row.lastMessageAt.flatMap(parseISODate) ?? .distantPast) < sent.addingTimeInterval(-1)
-        }
         for index in rows.indices {
             if let reply = rows[index].lastReplyAt, let seen = seenThrough[rows[index].id], reply <= seen {
                 rows[index].unread = false
-            }
-            if pendingDone.contains(rows[index].id) { rows[index].done = true }
-            if reopened.contains(rows[index].id) {
-                rows[index].done = false
-                rows[index].needsYou = false
             }
         }
         for (id, turns) in chatTurns where !turns.isEmpty && !rows.contains(where: { $0.id == id }) {
             let last = turns.last!
             let started = turns.first?.startedAt.map(isoString)
-            rows.append(ChatRow(id: id, title: chatTitles[id] ?? turns[0].question, preview: last.reply.isEmpty ? nil : last.reply,
-                                done: pendingDone.contains(id), createdAt: started,
+            rows.append(ChatRow(id: id, title: chatTitles[id] ?? RunQuestion(turns[0].question).text,
+                                preview: last.reply.isEmpty ? nil : last.reply, createdAt: started,
                                 lastMessageAt: last.startedAt.map(isoString) ?? started,
                                 lastTurnState: { if case .ended(let end, _) = last.phase { return end } else { return nil } }()))
         }
         if chatRows != rows { chatRows = rows }
     }
 
+    // MARK: - Schedules
+
+    /// Every schedule with its latest runs, the one that ran last first.
+    @Published private(set) var schedules: [ScheduleRow] = []
+    /// Runs opened in full, by run id.
+    @Published private(set) var runDetails: [String: ScheduleRunDetail] = [:]
+
+    private var serverSchedules: [ScheduleRow] = []
+    /// By schedule: the run the owner opened and the instant that covers, until the daemon records it.
+    private var pendingRunSeen: [String: (runId: String, through: String)] = [:]
+
+    private var runSeenInFlight: Set<String> = []
+
+    /// Schedules with a result the owner has not opened.
+    var waitingSchedules: Int { schedules.count(where: \.waiting) }
+
+    func scheduleRun(_ id: String) -> (schedule: ScheduleRow, run: ScheduleRunRow)? {
+        for schedule in schedules {
+            if let run = schedule.runs.first(where: { $0.id == id }) { return (schedule, run) }
+        }
+        return nil
+    }
+
+    /// Load a finished run's output.
+    func loadRun(_ id: String) async -> Bool {
+        if runDetails[id] != nil { return true }
+        guard let discovery = discover(),
+              let detail = try? decode(ScheduleRunDetail.self, from: await fetchData("/schedule-runs/\(id)", discovery)) else { return false }
+        runDetails[id] = detail
+        return true
+    }
+
+    /// The owner opened a run, which covers it and every run before it.
+    func markRunSeen(_ id: String) {
+        guard let (schedule, run) = scheduleRun(id), schedule.waiting, let through = run.finishedAt ?? run.startedAt else { return }
+        pendingRunSeen[schedule.id] = (id, through)
+        rebuildSchedules()
+        postRunSeen(id, schedule: schedule.id)
+    }
+
+    /// A failed write stays pending for the next refresh.
+    private func postRunSeen(_ id: String, schedule: String) {
+        guard runSeenInFlight.insert(id).inserted else { return }
+        Task {
+            defer { runSeenInFlight.remove(id) }
+            guard let discovery = discover(),
+                  (try? await postData("/schedule-runs/\(id)/seen", Data("{}".utf8), discovery)) != nil else { return }
+            await refetch()
+            if pendingRunSeen[schedule]?.runId == id { pendingRunSeen.removeValue(forKey: schedule) }
+            rebuildSchedules()
+        }
+    }
+
+    private func rebuildSchedules() {
+        var rows = serverSchedules
+        for index in rows.indices {
+            guard let seen = pendingRunSeen[rows[index].id] else { continue }
+            for run in rows[index].runs.indices where (rows[index].runs[run].finishedAt ?? "~") <= seen.through {
+                rows[index].runs[run].unread = false
+            }
+        }
+        if schedules != rows { schedules = rows }
+    }
+
+    /// Ask the run's draft as the first question of a new chat; nil when it cannot be sent.
+    func askAboutRun(_ id: String) -> String? {
+        let draft = Self.runDraft(id)
+        let question = (drafts[draft] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard online, !setupRequired, !question.isEmpty, let (schedule, _) = scheduleRun(id) else { return nil }
+        let chat = UUID().uuidString.lowercased()
+        drafts[draft] = ""
+        startTurn(chat, question: RunQuestion.prompt(question, schedule: schedule.name, runId: id))
+        return chat
+    }
+
+    /// Where a run's unsent question is kept in `drafts`.
+    nonisolated static func runDraft(_ id: String) -> String { "run:\(id)" }
+
     /// Agent-run events also invalidate the session projection's parent state.
     func receive(_ event: WidgetGatewayEvent) async {
         switch event.kind {
-        case .stateChanged, .agentRunChanged:
+        case .stateChanged, .agentRunChanged, .scheduleChanged, .scheduleRunChanged:
             await refresh()
         }
     }

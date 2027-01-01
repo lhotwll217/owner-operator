@@ -1,4 +1,4 @@
-// Unit tests for widget chats: the Gateway's chat payloads, the Drawer's status, preview, and
+// Unit tests for widget chats: the Gateway's chat payloads, the Chats tab's preview, waiting, and
 // grouping rules, the Message Scroller follow rule, and the client's send, stream, reattach, and
 // retry flow over stubbed Gateway seams.
 
@@ -8,8 +8,12 @@ import Testing
 import Foundation
 @testable import oo_widget
 
-private actor StubChatGateway {
+actor StubChatGateway {
     var chats = Data("[]".utf8)
+    var sessions = Data("[]".utf8)
+    var schedules = Data("[]".utf8)
+    var scheduleRuns = Data("[]".utf8)
+    var runDetail: Data?
     var transcript: Data?
     private(set) var sends: [[String: String]] = []
     private(set) var posts: [(path: String, body: [String: Any])] = []
@@ -24,10 +28,13 @@ private actor StubChatGateway {
     func fetch(_ path: String) throws -> Data {
         switch path {
         case "/ready": return Data("{\"setupRequired\":\(setupRequired)}".utf8)
-        case "/session-state": return Data("[]".utf8)
+        case "/session-state": return sessions
         case "/chats": return chats
+        case "/schedules": return schedules
+        case "/schedule-runs": return scheduleRuns
         default:
             if path.hasPrefix("/chats/"), let transcript { return transcript }
+            if path.hasPrefix("/schedule-runs/"), let runDetail { return runDetail }
             throw URLError(.badURL)
         }
     }
@@ -56,6 +63,9 @@ private actor StubChatGateway {
     }
 
     func set(setupRequired: Bool) { self.setupRequired = setupRequired }
+    func set(sessions: String) { self.sessions = Data(sessions.utf8) }
+    func set(schedules: String, runs: String) { (self.schedules, scheduleRuns) = (Data(schedules.utf8), Data(runs.utf8)) }
+    func set(runDetail: String) { self.runDetail = Data(runDetail.utf8) }
     func set(chats: String) { self.chats = Data(chats.utf8) }
     func set(transcript: String) { self.transcript = Data(transcript.utf8) }
     func set(scripts: [[(Int, ChatTurnEvent)]]) { self.scripts = scripts }
@@ -66,7 +76,7 @@ private actor StubChatGateway {
 
 @Suite("widget chats")
 struct ChatTests {
-    @MainActor fileprivate func client(_ stub: StubChatGateway, turnEvents: DaemonClient.TurnEvents? = nil) -> DaemonClient {
+    @MainActor func client(_ stub: StubChatGateway, turnEvents: DaemonClient.TurnEvents? = nil) -> DaemonClient {
         DaemonClient(
             discover: { DaemonClient.Discovery(port: 1, authToken: "t") },
             fetchData: { path, _ in try await stub.fetch(path) },
@@ -83,7 +93,7 @@ struct ChatTests {
         )
     }
 
-    @MainActor fileprivate func until(_ condition: () async -> Bool) async {
+    @MainActor func until(_ condition: () async -> Bool) async {
         for _ in 0..<300 {
             if await condition() { return }
             try? await Task.sleep(for: .milliseconds(10))
@@ -101,11 +111,11 @@ struct ChatTests {
          {"id":"c2","title":"Old ask","preview":null,"attention":"idle","done":true,"unread":false,"createdAt":null,"lastMessageAt":null,"lastReplyAt":null,"lastTurnState":null},
          {"id":"c3","attention":"later","lastTurnState":"exploded","extra":1}]
         """.utf8))
-        #expect(rows[0] == ChatRow(id: "c1", title: "Who owns the helper?", preview: "Nobody yet.", needsYou: true, unread: true,
+        #expect(rows[0] == ChatRow(id: "c1", title: "Who owns the helper?", preview: "Nobody yet.", unread: true,
                                    createdAt: "2026-12-01T10:00:00.000Z", lastMessageAt: "2026-12-01T10:02:00.000Z",
                                    lastReplyAt: "2026-12-01T10:02:00.000Z", lastTurnState: .completed))
         #expect(rows[1].done && rows[1].preview == nil && rows[1].lastTurnState == nil)
-        #expect(rows[2] == ChatRow(id: "c3", title: ""), "unknown attention and turn states read as idle and none")
+        #expect(rows[2] == ChatRow(id: "c3", title: ""), "an unknown turn state reads as none")
     }
 
     @Test func turnEventsDecodeTextAndEnd() throws {
@@ -155,48 +165,39 @@ struct ChatTests {
         }
     }
 
-    @Test func statusPrefersWorkingThenDoneThenNeedsYou() {
-        let waiting = ChatRow(id: "a", title: "a", needsYou: true)
-        #expect(chatStatus(waiting, running: true) == .working)
-        #expect(chatStatus(waiting, running: false) == .needsYou)
-        #expect(chatStatus(ChatRow(id: "b", title: "b", needsYou: true, done: true), running: false) == .done)
-        #expect(chatStatus(ChatRow(id: "c", title: "c"), running: false) == .idle)
-    }
-
     @Test func previewSaysHowTheLatestTurnEnded() {
-        let row = ChatRow(id: "a", title: "a", preview: "Use `oo runs list`.")
-        #expect(chatPreview(row, running: false) == "Use oo runs list.")
-        #expect(chatPreview(row, running: true) == "Working…")
+        let row = ChatRow(id: "a", title: "a", preview: "## Use `oo runs list` **now**.")
+        #expect(chatPreview(row, running: false) == "Use oo runs list now.")
+        #expect(chatPreview(row, running: true) == "Replying…")
         var stopped = row; stopped.lastTurnState = .stopped
         #expect(chatPreview(stopped, running: false) == "Stopped. Open the chat to retry.")
         var failed = row; failed.lastTurnState = .interrupted
         #expect(chatPreview(failed, running: false) == "No answer. Open the chat to retry.")
     }
 
-    @Test func aWaitingOrUnreadChatMarksTheDoorsButADoneOneDoesNot() {
-        #expect(chatWaiting(ChatRow(id: "a", title: "a", needsYou: true), running: false))
-        #expect(chatWaiting(ChatRow(id: "b", title: "b", unread: true), running: false))
-        #expect(!chatWaiting(ChatRow(id: "c", title: "c", needsYou: true, done: true, unread: true), running: false))
+    @Test func onlyAnUnreadReplyWaitsOnTheOwner() {
+        #expect(chatWaiting(ChatRow(id: "a", title: "a", unread: true), running: false))
+        #expect(!chatWaiting(ChatRow(id: "b", title: "b"), running: false))
+        #expect(!chatWaiting(ChatRow(id: "c", title: "c", done: true, unread: true), running: false))
         #expect(!chatWaiting(ChatRow(id: "d", title: "d", unread: true), running: true))
     }
 
-    @Test func drawerGroupsNeedsYouWorkingTodayEarlier() throws {
+    @Test func chatsGroupIntoTodayAndEarlier() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "Europe/Helsinki"))
         let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 15)))
         let rows = [
-            ChatRow(id: "earlier", title: "Which noun lists runs?", done: true, lastMessageAt: iso(-26 * 3600, from: now)),
+            ChatRow(id: "earlier", title: "Which noun lists runs?", lastMessageAt: iso(-26 * 3600, from: now)),
             ChatRow(id: "today-old", title: "PR ready?", lastMessageAt: iso(-3 * 3600, from: now)),
-            ChatRow(id: "work-2", title: "Release notes", createdAt: iso(-60, from: now), lastMessageAt: iso(-1, from: now)),
-            ChatRow(id: "needs", title: "Scheduler migration", needsYou: true, lastMessageAt: iso(-23 * 60, from: now)),
-            ChatRow(id: "today-new", title: "Done child row", done: true, lastMessageAt: iso(-60 * 60, from: now)),
-            ChatRow(id: "work-1", title: "Live runs", createdAt: iso(-600, from: now), lastMessageAt: iso(-2, from: now)),
+            ChatRow(id: "reopened", title: "Release notes", lastMessageAt: iso(-50 * 3600, from: now)),
+            ChatRow(id: "today-new", title: "Live runs", unread: true, lastMessageAt: iso(-60, from: now)),
         ]
-        let groups = groupChats(rows, running: ["work-1", "work-2"], now: now, calendar: calendar)
-        #expect(groups.map(\.kind) == [.needsYou, .working, .today, .earlier])
-        #expect(groups.map { $0.rows.map(\.id) } == [["needs"], ["work-1", "work-2"], ["today-new", "today-old"], ["earlier"]])
-        #expect(groupChats(rows, running: [], query: "RELEASE", now: now, calendar: calendar).flatMap(\.rows).map(\.id) == ["work-2"])
-        #expect(groupChats(rows, running: [], query: "nothing like it", now: now, calendar: calendar).isEmpty)
+        let groups = groupChats(rows, running: ["reopened"], now: now, calendar: calendar)
+        #expect(groups.map(\.kind) == [.today, .earlier])
+        #expect(groups.map { $0.rows.map(\.id) } == [["today-new", "today-old", "reopened"], ["earlier"]],
+                "a chat whose reply is on its way never hides in Earlier")
+        #expect(groupChats([], running: []).isEmpty)
+        #expect(chatMatches(rows[2], query: " RELEASE ") && !chatMatches(rows[2], query: "ready") && chatMatches(rows[2], query: ""))
     }
 
     @Test func ageReadsInTheLargestWholeUnit() {
@@ -419,25 +420,18 @@ struct ChatTests {
         #expect(client.chatTurns["c9"]?.first?.reply == "Notes for 0.9")
     }
 
-    @Test @MainActor func doneAndSeenWriteThroughTheGateway() async throws {
+    @Test @MainActor func seenWritesThroughTheGateway() async throws {
         let stub = StubChatGateway()
-        await stub.set(chats: #"[{"id":"c1","title":"t","attention":"needs-you","done":false,"unread":true,"lastReplyAt":"2026-12-01T10:02:00.000Z","lastMessageAt":"2026-12-01T10:02:00.000Z"}]"#)
+        await stub.set(chats: #"[{"id":"c1","title":"t","unread":true,"lastReplyAt":"2026-12-01T10:02:00.000Z","lastMessageAt":"2026-12-01T10:02:00.000Z"}]"#)
         let client = client(stub)
         await client.refresh()
-        #expect(client.chatAttentionCount() == 1)
-        #expect(client.chatAttentionCount(except: "c1") == 0)
+        #expect(client.waitingChats == 1)
         client.markChatSeen("c1", through: "2026-12-01T10:02:00.000Z")
-        client.markChatDone("c1")
-        #expect(client.chatRow("c1")?.done == true, "Done shows before the daemon confirms it")
-        #expect(client.chatAttentionCount() == 0)
-        var posts = await stub.posts
-        for _ in 0..<300 where posts.count < 2 {
-            try await Task.sleep(nanoseconds: 10_000_000)
-            posts = await stub.posts
-        }
-        #expect(posts.filter { $0.path == "/chats/c1/seen" }.count == 1)
-        #expect(posts.contains { $0.path == "/chats/c1/seen" && $0.body["through"] as? String == "2026-12-01T10:02:00.000Z" })
-        #expect(posts.contains { $0.path == "/done" && ($0.body["ids"] as? [String]) == ["c1"] })
+        await until { client.waitingChats == 0 }
+        #expect(client.waitingChats == 0)
+        let posts = await stub.posts
+        #expect(posts.map(\.path) == ["/chats/c1/seen"])
+        #expect(posts.first?.body["through"] as? String == "2026-12-01T10:02:00.000Z")
     }
 
     @Test(arguments: [false, true])
@@ -452,7 +446,7 @@ struct ChatTests {
         await client.refresh()
         client.markChatSeen("c1", through: visible)
         await until { await stub.posts.count == 1 }
-        #expect(client.chatAttentionCount() == 1)
+        #expect(client.waitingChats == 1)
 
         if newerReplyIndexed {
             await stub.set(chats: unread.replacingOccurrences(of: visible, with: newer))
@@ -463,35 +457,16 @@ struct ChatTests {
         }
         #expect(await stub.posts.map { $0.body["through"] as? String } == [visible, visible])
         #expect(client.chatRow("c1")?.lastReplyAt == (newerReplyIndexed ? newer : visible))
-        #expect(client.chatAttentionCount() == (newerReplyIndexed ? 1 : 0))
-    }
-
-    @Test @MainActor func theBubbleCountsEachChatNeedingAttentionOnce() async {
-        let stub = StubChatGateway()
-        let client = client(stub)
-        await client.refresh()
-        #expect(client.chatAttentionCount() == 0)
-
-        await stub.set(chats: """
-        [{"id":"waiting","attention":"needs-you"},
-         {"id":"unread","unread":true,"lastReplyAt":"2026-12-01T10:02:00.000Z"},
-         {"id":"both","attention":"needs-you","unread":true},
-         {"id":"done","attention":"needs-you","unread":true,"done":true},
-         {"id":"read","unread":false}]
-        """)
-        await client.refresh()
-        #expect(client.chatAttentionCount() == 3)
-
-        client.markChatSeen("unread", through: "2026-12-01T10:02:00.000Z")
-        await until { client.chatRow("unread")?.unread == false }
-        #expect(client.chatAttentionCount() == 2)
+        #expect(client.waitingChats == (newerReplyIndexed ? 1 : 0))
     }
 }
 
-@Suite("native Drawer", .serialized)
+@Suite("native chat", .serialized)
 @MainActor
 struct NativeChatTests {
     private let replyAt = "2026-12-01T10:02:00.000Z"
+
+    private func panel(_ chat: String) -> ChatPanel { ChatPanel(chatId: chat, maxHeight: 716, onBack: {}, onNew: {}) }
 
     @Test func aReplyHoldsItsPositionWhenWorkingCompletes() async throws {
         let (events, stream) = AsyncThrowingStream<(seq: Int, event: ChatTurnEvent), Error>.makeStream()
@@ -499,7 +474,7 @@ struct NativeChatTests {
         let client = ChatTests().client(StubChatGateway(), turnEvents: { _, _, _ in events })
         await client.refresh()
         let chat = client.newChat()
-        let panel = NativeChatWindow(ChatPanel(chatId: .constant(chat)).environmentObject(client))
+        let panel = NativeChatWindow(panel(chat).environmentObject(client))
         defer { panel.close() }
         client.drafts[chat] = "Show the results."
         client.sendDraft(chat)
@@ -528,7 +503,7 @@ struct NativeChatTests {
         await stub.set(chats: unread)
         let client = ChatTests().client(stub)
         await client.refresh()
-        let panel = NativeChatWindow(ChatPanel(chatId: .constant("c9")).environmentObject(client))
+        let panel = NativeChatWindow(panel("c9").environmentObject(client))
         defer { panel.close() }
 
         try await Task.sleep(for: .milliseconds(300))
@@ -550,7 +525,7 @@ struct NativeChatTests {
         await stub.set(scripts: [[(1, earlier)]])
         await client.refresh()
         let chat = client.newChat()
-        let panel = NativeChatWindow(ChatPanel(chatId: .constant(chat)).environmentObject(client))
+        let panel = NativeChatWindow(panel(chat).environmentObject(client))
         defer { panel.close() }
         client.drafts[chat] = "Earlier question"
         client.sendDraft(chat)
@@ -579,7 +554,7 @@ struct NativeChatTests {
         let client = ChatTests().client(stub)
         await client.refresh()
         let chat = client.newChat()
-        let panel = NativeChatWindow(ChatPanel(chatId: .constant(chat)).environmentObject(client))
+        let panel = NativeChatWindow(panel(chat).environmentObject(client))
         client.drafts[chat] = "A quick question"
         client.sendDraft(chat)
         await ChatTests().until { client.chatTurns[chat]?.last?.replyAt == replyAt }
@@ -593,7 +568,7 @@ struct NativeChatTests {
         await ChatTests().until { client.chatRow(chat)?.unread == false }
         #expect(await stub.posts.map(\.path) == ["/chats/\(chat)/seen"])
         #expect(await stub.posts.first?.body["through"] as? String == replyAt)
-        #expect(client.chatAttentionCount() == 0)
+        #expect(client.waitingChats == 0)
     }
 
     @Test func shiftReturnInsertsANewlineAndPlainReturnSendsBothLines() async throws {
@@ -602,10 +577,9 @@ struct NativeChatTests {
         let client = ChatTests().client(stub)
         await client.refresh()
         let chat = client.newChat()
-        let panel = NativeChatWindow(ChatPanel(chatId: .constant(chat)).environmentObject(client))
+        let panel = NativeChatWindow(panel(chat).environmentObject(client))
         defer { panel.close() }
         try await Task.sleep(for: .milliseconds(250))
-        panel.click(x: 90, y: 30)
         let field = try #require(panel.firstResponder as? NSTextView)
         field.insertText("First line", replacementRange: field.selectedRange())
         panel.press("\r", code: 36, modifiers: .shift)
@@ -625,7 +599,7 @@ struct NativeChatTests {
         let chat = client.newChat()
         NSApplication.shared.setActivationPolicy(.accessory)
         NSApp.mainMenu = makeMainMenu()
-        let host = NSHostingController(rootView: ChatPanel(chatId: .constant(chat)).environmentObject(client).frame(width: 440, height: 716))
+        let host = NSHostingController(rootView: panel(chat).environmentObject(client).frame(width: 440, height: 716, alignment: .top))
         let panel = FloatingPanel(contentViewController: host, panelScreen: PanelScreen())
         panel.showTopRight()
         defer {
@@ -666,52 +640,6 @@ struct NativeChatTests {
         NSApp.sendAction(action, to: responder, from: item)
     }
 
-    @Test func tabReachesMarkDoneOnAnIdleDrawerRow() async throws {
-        let stub = StubChatGateway()
-        await stub.set(chats: #"[{"id":"c9","title":"Idle chat"}]"#)
-        let client = ChatTests().client(stub)
-        await client.refresh()
-        let panel = NativeChatWindow(ChatDrawer(current: "", onOpen: { _ in
-            Issue.record("Tabbing to Mark done opened the chat")
-        }, onClose: {}).environmentObject(client))
-        defer { panel.close() }
-        try await Task.sleep(for: .milliseconds(250))
-        panel.click(x: 100, y: 690)
-        #expect(panel.firstResponder is NSTextView)
-        for _ in 0..<2 {
-            panel.press("\t", code: 48)
-            try await Task.sleep(for: .milliseconds(130))
-        }
-        panel.press(" ", code: 49)
-        try await Task.sleep(for: .milliseconds(250))
-        #expect(await stub.posts.first?.path == "/done")
-        #expect(await stub.posts.first?.body["ids"] as? [String] == ["c9"])
-    }
-
-    @Test func theBubbleShowsSetupRequiredInsteadOfAComposer() async throws {
-        let stub = StubChatGateway()
-        await stub.set(setupRequired: true)
-        let client = ChatTests().client(stub)
-        await client.refresh()
-        let screen = PanelScreen()
-        screen.visibleHeight = 900
-        let panel = NativeChatWindow(WidgetRoot().environmentObject(client).environmentObject(screen), fit: true)
-        defer { panel.close() }
-        try await Task.sleep(for: .milliseconds(200))
-        panel.click(x: 387, y: 22)
-        try await Task.sleep(for: .milliseconds(200))
-        let bubbleHeight = panel.contentView!.fittingSize.height
-        #expect(bubbleHeight > 44 && bubbleHeight < 150)
-        #expect(!(panel.firstResponder is NSTextView))
-
-        panel.click(x: 414, y: 22)
-        try await Task.sleep(for: .milliseconds(200))
-        panel.click(x: 414, y: 22)
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(panel.contentView!.fittingSize.height == bubbleHeight)
-        #expect(await stub.sends.isEmpty)
-    }
-
     private var unread: String {
         #"[{"id":"c9","title":"Saved chat","unread":true,"lastReplyAt":"\#(replyAt)"}]"#
     }
@@ -723,8 +651,9 @@ struct NativeChatTests {
     }
 }
 
+/// The widget in a real window, driven by real events.
 @MainActor
-private final class NativeChatWindow: NSWindow {
+final class NativeChatWindow: NSWindow {
     override var canBecomeKey: Bool { true }
 
     var threadScrollView: NSScrollView? {
@@ -738,7 +667,7 @@ private final class NativeChatWindow: NSWindow {
     init<Content: View>(_ root: Content, fit: Bool = false) {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
-        let host = NSHostingView(rootView: fit ? AnyView(root) : AnyView(root.frame(width: 440, height: 716)))
+        let host = NSHostingView(rootView: fit ? AnyView(root) : AnyView(root.frame(width: 440, height: 716, alignment: .top)))
         let size = fit ? host.fittingSize : NSSize(width: 440, height: 716)
         super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
@@ -748,6 +677,23 @@ private final class NativeChatWindow: NSWindow {
         orderFrontRegardless()
         makeKey()
     }
+
+    /// Resize to the content, as the floating panel does.
+    func fit() {
+        guard let size = contentView?.fittingSize, size != frame.size else { return }
+        setContentSize(size)
+        setFrameOrigin(.zero)
+    }
+
+    /// Let SwiftUI settle, then resize to what it drew.
+    func settle() async {
+        for _ in 0..<3 {
+            try? await Task.sleep(for: .milliseconds(100))
+            fit()
+        }
+    }
+
+    func click(x: CGFloat, top: CGFloat) { click(x: x, y: frame.height - top) }
 
     func press(_ character: String, code: UInt16, modifiers: NSEvent.ModifierFlags = []) {
         for type in [NSEvent.EventType.keyDown, .keyUp] {
