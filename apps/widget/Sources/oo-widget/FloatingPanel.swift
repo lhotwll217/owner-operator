@@ -35,6 +35,8 @@ final class FloatingPanel: NSPanel {
         contentView = viewport
         vc.view.frame = bar
         viewport.addSubview(vc.view)
+        // Dim the clipped remainder so departing controls read as inactive.
+        outgoing.alphaValue = 0.65
         outgoing.imageScaling = .scaleNone
         outgoing.clipsToBounds = true
         viewport.addSubview(outgoing)
@@ -99,7 +101,7 @@ final class FloatingPanel: NSPanel {
     // A collapse clips the current composition, including a shrink already in progress.
     func clipOutgoing(at height: CGFloat) {
         interrupt()
-        if height == bar.height { return }
+        if height == bar.height || (pendingImage == nil && height < frame.height) { return }
         outgoing.image = nil
         outgoing.frame = .zero
         defer { pendingImage = nil }

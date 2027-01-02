@@ -186,6 +186,28 @@ struct MotionTests {
         #expect(panel.frame == list)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func disclosuresStayUnderThePointer(above: Bool, reduced: Bool) async throws {
+        let panel = try await HiddenPanel(reduceMotion: reduced, twoSchedules: true)
+        defer { panel.close() }
+        if above { panel.placeAtBottom(); await panel.settle() }
+        func click(_ point: NSPoint) async {
+            if above { panel.pressFromBottom(point) } else { panel.press(point) }
+            await panel.settle()
+        }
+        await click(chevron)
+        await click(scheduledTab)
+        let list = panel.frame.height
+        await click(NSPoint(x: 18, y: above ? 143 : 103))
+        let one = panel.frame.height
+        #expect(one > list)
+        let second = NSPoint(x: 18, y: one - (above ? 23 : 63))
+        for expected in [one + one - list, one, one + one - list] {
+            await click(second)
+            #expect(panel.frame.height == expected)
+        }
+    }
+
     @Test func collapseDuringShrinkKeepsTheVisibleRows() async throws {
         let panel = try await HiddenPanel()
         defer { panel.close() }
@@ -195,13 +217,15 @@ struct MotionTests {
         for _ in 0..<100 where panel.frame == full { try await Task.sleep(for: .milliseconds(5)) }
         let rows = panel.outgoingRows
         panel.press(chevron)
-        for _ in 0..<20 where panel.frame.height > 450 {
+        for _ in 0..<3 where panel.frame.height > 450 {
             #expect((panel.outgoingRows == rows) == true)
             try await Task.sleep(for: .milliseconds(8))
         }
+        #expect(panel.frame.height > 450)
+        panel.press(chevron)
+        try await Task.sleep(for: .milliseconds(16))
+        #expect((panel.outgoingRows == rows) == true)
         await panel.settle()
-        #expect(panel.frame.height == 44)
-        await panel.click(chevron)
         #expect(panel.frame.height > 100 && panel.frame.height < full.height)
     }
 
@@ -290,14 +314,18 @@ private final class HiddenPanel {
         }.joined(separator: ",") + "]"
     }
 
-    init(fresh: Bool = false, reduceMotion: Bool = false) async throws {
+    init(fresh: Bool = false, reduceMotion: Bool = false, twoSchedules: Bool = false) async throws {
         let now = isoString(Date())
         await stub.set(sessions: fresh ? Self.sessions(fresh: true, summary: "Every check on the release branch has passed and it waits for you") : Self.sessions())
         await stub.set(chats: "[" + (0..<40).map { #"{"id":"c\#($0)","title":"Chat \#($0)","lastMessageAt":"\#(now)"}"# }.joined(separator: ",") + "]")
         await stub.set(transcript: #"{"chatId":"c0","activeTurnId":null,"turns":[{"turnId":"t0","question":"Q","answer":"\#((1...80).map { "Line \($0)" }.joined(separator: "\\n"))","state":"completed"}]}"#)
-        await stub.set(
-            schedules: #"[{"id":"ci","name":"Check CI","enabled":true,"trigger":{"kind":"every","everyMs":7200000,"anchorMs":0},"payload":{"kind":"command"},"nextRunAt":null}]"#,
-            runs: "[" + (0..<4).map { #"{"id":"r\#($0)","scheduleId":"ci","status":"completed","startedAt":"\#(now)","finishedAt":"\#(now)","error":null,"preview":"Run \#($0)","unread":false}"# }.joined(separator: ",") + "]")
+        let ids = twoSchedules ? ["ci", "second"] : ["ci"]
+        let schedules = ids.map { id in #"{"id":"\#(id)","name":"Check CI","enabled":true,"trigger":{"kind":"every","everyMs":7200000,"anchorMs":0},"payload":{"kind":"command"},"nextRunAt":null}"# }
+        let runs = ids.flatMap { id in
+            (0..<4).map { #"{"id":"r\#($0)\#(id == "ci" ? "" : id)","scheduleId":"\#(id)","status":"completed","startedAt":"\#(now)","finishedAt":"\#(now)","error":null,"preview":"Run \#($0)","unread":false}"# }
+        }
+        await stub.set(schedules: "[" + schedules.joined(separator: ",") + "]",
+                       runs: "[" + runs.joined(separator: ",") + "]")
         client = ChatTests().client(stub)
         await client.refresh()
         let root = WidgetRoot().environmentObject(client).environmentObject(screen)

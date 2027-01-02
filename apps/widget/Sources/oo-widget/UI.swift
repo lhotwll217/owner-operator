@@ -96,7 +96,21 @@ struct PanelNav: Equatable {
 
 /// How far each tab's list is scrolled. Not observed: scrolling redraws nothing.
 final class ListScroll {
-    var offsets: [PanelTab: CGFloat] = [:]
+    struct Reading: Equatable {
+        let offset: CGFloat
+        let content: CGFloat
+        let viewport: CGFloat
+        let fromBottom: Bool
+
+        func position(fromBottom: Bool, height: CGFloat) -> CGFloat {
+            guard self.fromBottom != fromBottom else { return offset }
+            // Chats reverse order around the bar. Mirror the middle of the visible passage.
+            let middle = content - offset - viewport / 2
+            return max(0, min(content - height, middle - height / 2))
+        }
+    }
+
+    var offsets: [PanelTab: Reading] = [:]
 }
 
 /// The whole widget: the compact bar, plus the tabs when open. The floating panel auto-sizes to
@@ -109,7 +123,7 @@ struct WidgetRoot: View {
     @State private var foldedSessions: Set<SessionSection> = [.snoozed]
     @State private var foldedChats: Set<ChatGroupKind> = [.earlier]
     @State private var chatQuery = ""
-    @State private var unfoldedSchedule: String?
+    @State private var unfoldedSchedule: Set<String> = []
     @State private var scroll = ListScroll()
 
     init(nav: PanelNav = PanelNav()) { _nav = State(initialValue: nav) }
@@ -125,7 +139,7 @@ struct WidgetRoot: View {
         let navigation: PanelNav
         let chats: Set<ChatGroupKind>
         let sessions: Set<SessionSection>
-        let schedule: String?
+        let schedule: Set<String>
     }
 
     private var navigation: Binding<PanelNav> {
@@ -224,6 +238,7 @@ struct WidgetRoot: View {
                     })
                 }, query: $chatQuery)
             }
+            .id(panelScreen.above)
             .id(panelScreen.above && foldedChats.contains(.today))
         }
     }
@@ -238,7 +253,7 @@ struct WidgetRoot: View {
                 ScheduleList(onOpen: { nav.openRun($0) }, unfolded: Binding(
                     get: { unfoldedSchedule },
                     set: { next in
-                        if unfoldedSchedule != nil && !reduceMotion { panelScreen.panel?.captureOutgoing() }
+                        if next.count < unfoldedSchedule.count && !reduceMotion { panelScreen.panel?.captureOutgoing() }
                         unfoldedSchedule = next
                     }
                 ))
@@ -295,7 +310,7 @@ struct PanelList<Content: View>: View {
         self.content = content()
         self.fromBottom = fromBottom
         let initial = fromBottom ? ScrollPosition(edge: .bottom) : ScrollPosition(y: 0)
-        _position = State(initialValue: scroll.offsets[tab].map { ScrollPosition(y: $0) } ?? initial)
+        _position = State(initialValue: scroll.offsets[tab].map { ScrollPosition(y: $0.position(fromBottom: fromBottom, height: maxHeight)) } ?? initial)
     }
 
     var body: some View {
@@ -305,7 +320,12 @@ struct PanelList<Content: View>: View {
         }
         .defaultScrollAnchor(fromBottom ? .bottom : .top, for: .sizeChanges)
         .scrollPosition($position)
-        .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, offset in scroll.offsets[tab] = offset }
+        .onScrollGeometryChange(for: ListScroll.Reading.self) {
+            ListScroll.Reading(offset: $0.contentOffset.y, content: $0.contentSize.height,
+                               viewport: $0.containerSize.height, fromBottom: fromBottom)
+        } action: { _, reading in
+            if reading.viewport > 0 { scroll.offsets[tab] = reading }
+        }
         .frame(maxHeight: maxHeight)
     }
 }

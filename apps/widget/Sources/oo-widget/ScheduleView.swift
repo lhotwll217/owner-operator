@@ -6,8 +6,8 @@ import SwiftUI
 struct ScheduleList: View {
     @EnvironmentObject var client: DaemonClient
     let onOpen: (String) -> Void
-    /// The schedule whose other runs show.
-    @Binding var unfolded: String?
+    /// The schedules whose other runs show.
+    @Binding var unfolded: Set<String>
 
     var body: some View {
         if client.schedules.isEmpty {
@@ -17,8 +17,11 @@ struct ScheduleList: View {
         VStack(spacing: 0) {
             ForEach(client.schedules) { schedule in
                 ScheduleItem(schedule: schedule, onOpen: onOpen, unfolded: Binding(
-                    get: { unfolded == schedule.id },
-                    set: { unfolded = $0 ? schedule.id : nil }
+                    get: { unfolded.contains(schedule.id) },
+                    set: { open in
+                        if open { unfolded.insert(schedule.id) }
+                        else { unfolded.remove(schedule.id) }
+                    }
                 ))
                 .overlay(alignment: .top) {
                     if schedule.id != client.schedules.first?.id {
