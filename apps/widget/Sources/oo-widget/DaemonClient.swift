@@ -577,7 +577,7 @@ final class DaemonClient: ObservableObject {
         await send(id, path, body)
     }
 
-    /// The hide happens synchronously so a caller's animation covers it.
+    /// The row hides at once; the request runs behind it.
     private func hideThenWrite(_ id: String, _ path: String, _ body: [String: Any]) {
         hide(id)
         Task { await send(id, path, body) }
