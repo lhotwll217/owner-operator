@@ -465,8 +465,9 @@ struct MotionTests {
         }
     }
 
-    @Test func filteringEarlierRetainsTheRowsUntilTheEdgePasses() async throws {
-        let panel = try await HiddenPanel()
+    @Test(arguments: [false, true], [false, true])
+    func filteringEarlierRetainsTheRowsUntilTheEdgePasses(above: Bool, reduced: Bool) async throws {
+        let panel = try await HiddenPanel(reduceMotion: reduced)
         defer { panel.close() }
         let time = isoString(Date().addingTimeInterval(-172800))
         let rows = (0..<40).map { i in
@@ -474,18 +475,68 @@ struct MotionTests {
         }
         await panel.stub.set(chats: "[" + rows.joined(separator: ",") + "]")
         await panel.client.refresh()
-        await panel.click(NSPoint(x: 371, y: 22))
-        await panel.click(NSPoint(x: 100, y: 143))
-        await panel.click(NSPoint(x: 100, y: 171))
+        if above { panel.placeAtBottom(); await panel.settle() }
+        for point in [NSPoint(x: 371, y: 22), NSPoint(x: 100, y: above ? 153 : 143),
+                      NSPoint(x: 100, y: above ? 181 : 171)] {
+            if above { panel.pressFromBottom(point) } else { panel.press(point) }
+            await panel.settle()
+        }
         let field = try #require(panel.window.firstResponder as? NSTextView)
         let tall = panel.frame
+        let location = field.convert(field.bounds, to: nil).minY + tall.minY
         field.insertText("no match", replacementRange: field.selectedRange())
         await ChatTests().until { panel.frame.height < tall.height }
-        try #require(panel.frame.height > 410 && panel.frame.height < tall.height)
-        #expect(panel.outgoingRows.joined().contains { $0 > 100 })
+        if !reduced {
+            try #require(panel.frame.height > 410 && panel.frame.height < tall.height)
+            #expect(panel.outgoingRows.joined().contains { $0 > 100 })
+        }
         field.insertText("", replacementRange: NSRange(location: 0, length: 8))
         await panel.settle()
         #expect(panel.frame == tall)
+        #expect(field.convert(field.bounds, to: nil).minY + panel.frame.minY == location)
+        #expect(field.visibleRect.height > 0 && panel.window.firstResponder === field)
+        field.insertText("Chat", replacementRange: field.selectedRange())
+        #expect(field.string == "Chat")
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func refreshKeepsDepartingRowsAndCanReverse(above: Bool, offline: Bool) async throws {
+        let panel = try await HiddenPanel()
+        defer { panel.close() }
+        let rows = HiddenPanel.sessions(1...20)
+        await panel.stub.set(sessions: rows)
+        await panel.client.refresh()
+        if above { panel.placeAtBottom(); await panel.settle() }
+        await panel.click(chevron)
+        let tall = panel.frame
+        await panel.stub.set(sessions: offline ? "invalid" : "[]")
+        await panel.client.refresh()
+        await ChatTests().until { panel.frame.height < tall.height }
+        try #require(panel.frame.height > 410 && panel.frame.height < tall.height)
+        #expect(panel.outgoingRows.joined().contains { $0 > 100 })
+        await panel.stub.set(sessions: rows)
+        await panel.client.refresh()
+        await panel.settle()
+        #expect(panel.frame == tall)
+    }
+
+    @Test func crossingTheMidpointDuringShrinkKeepsTheBarClear() async throws {
+        let panel = try await HiddenPanel()
+        defer { panel.close() }
+        let bounds = try #require(NSScreen.main).visibleFrame
+        panel.window.placeBar(at: NSPoint(x: 100, y: bounds.midY + 28))
+        await panel.settle()
+        await panel.click(NSPoint(x: 371, y: 22))
+        let tall = panel.frame
+        panel.press(sessionsTab)
+        await ChatTests().until { panel.frame.height < tall.height }
+        let strip = try #require(panel.window.contentView?.subviews.compactMap { $0 as? NSImageView }.first)
+        try #require(strip.frame.height > 0)
+        panel.window.placeBar(at: NSPoint(x: 100, y: bounds.midY + 16))
+        #expect(strip.frame.minY >= 80)
+        await panel.settle()
+        #expect(panel.frame.maxY > bounds.midY + 16)
+        #expect(panel.frame.minY == bounds.midY + 16 - 44)
     }
 
     @Test func doneKeepsTheRemovedSubtreeUntilTheEdgePasses() async throws {

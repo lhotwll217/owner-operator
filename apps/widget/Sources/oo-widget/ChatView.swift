@@ -37,7 +37,7 @@ struct ChatList: View {
             if open.wrappedValue {
                 let matches = group.kind == .earlier ? group.rows.filter { chatMatches($0, query: query) } : group.rows
                 let rows = above ? Array(matches.reversed()) : matches
-                if group.kind == .earlier { search }
+                if !above && group.kind == .earlier { search }
                 LazyVStack(spacing: 0) {
                     ForEach(rows) { row in
                         let replying = running.contains(row.id)
@@ -53,6 +53,7 @@ struct ChatList: View {
                     Text("No matching chats").font(.system(size: 12)).foregroundStyle(.secondary)
                         .padding(.leading, SectionInset.text).padding(.vertical, 6)
                 }
+                if above && group.kind == .earlier { search }
             }
             if above { header }
         }

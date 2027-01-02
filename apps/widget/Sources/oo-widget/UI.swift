@@ -3,6 +3,7 @@
 // order, the chats with the Operator (ChatView.swift), and the schedules (ScheduleView.swift).
 // Nothing here computes state or order — it renders the daemon's snapshot.
 
+import Combine
 import SwiftUI
 
 private enum DetailVisible: EnvironmentKey {
@@ -134,6 +135,7 @@ struct WidgetRoot: View {
     @State private var chatQuery = ""
     @State private var unfoldedSchedule: Set<String> = []
     @State private var scroll = ListScroll()
+    @State private var listUpdates: AnyCancellable?
     @State private var destinationRun: PanelVisit?
 
     init(nav: PanelNav = PanelNav()) { _nav = State(initialValue: nav) }
@@ -221,7 +223,35 @@ struct WidgetRoot: View {
         }
         // The ticker too: unanimated, its loop ends where it began, so the line stays still.
         .transaction { if reduceMotion { $0.animation = nil } }
+        .onChange(of: nav, initial: true) { _, _ in observeList() }
+        .onChange(of: reduceMotion) { _, _ in observeList() }
         .onChange(of: nav.run, initial: true) { _, run in client.setOpenRun(run) }
+    }
+
+    // Subscribe synchronously to willSet so a refresh cannot clear the rows before capture.
+    private func observeList() {
+        listUpdates = nil
+        guard nav.open, !reduceMotion, let panel = panelScreen.panel else { return }
+        let rows: AnyPublisher<Void, Never>
+        switch nav.tab {
+        case .sessions:
+            rows = client.$snapshot.removeDuplicates { old, new in
+                old.rows.elementsEqual(new.rows) {
+                    $0.id == $1.id && $0.section == $1.section && $0.displayStatusSummary == $1.displayStatusSummary
+                }
+            }.dropFirst().map { _ in () }.eraseToAnyPublisher()
+        case .scheduled where nav.run == nil:
+            rows = client.$schedules.dropFirst().map { _ in () }.eraseToAnyPublisher()
+        case .chats where nav.chat == nil:
+            rows = client.$chatRows.dropFirst().map { _ in () }.eraseToAnyPublisher()
+        default:
+            return
+        }
+        let availability = client.$online.removeDuplicates().dropFirst().map { _ in () }
+        let setup = client.$setupRequired.removeDuplicates().dropFirst().map { _ in () }
+        listUpdates = rows.merge(with: availability, setup).sink { [weak panel] in
+            panel?.captureOutgoing()
+        }
     }
 
     private func newChat() { navigation.wrappedValue.openChat(client.newChat()) }
@@ -703,17 +733,10 @@ struct SectionHeader: View {
 
 /// Session rows keep daemon order on either side of the disclosure.
 struct SectionView: View {
-    @EnvironmentObject private var screen: PanelScreen
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.panelAbove) private var above
     @EnvironmentObject var client: DaemonClient
     let section: SectionRows
     @Binding var open: Bool
-
-    private func remove(_ action: () -> Void) {
-        if !reduceMotion { screen.panel?.captureOutgoing() }
-        action()
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -729,9 +752,9 @@ struct SectionView: View {
                     RowView(
                         row: row,
                         onOpen: { client.open(row) },
-                        onSnooze: { date in remove { client.snooze(row.id, until: date) } },
-                        onWake: { remove { client.wake(row.id) } },
-                        onDone: { remove { client.markDone(row.id) } },
+                        onSnooze: { client.snooze(row.id, until: $0) },
+                        onWake: { client.wake(row.id) },
+                        onDone: { client.markDone(row.id) },
                         onRename: { client.rename(row.id, to: $0) }
                     )
                     .overlay(alignment: .top) {

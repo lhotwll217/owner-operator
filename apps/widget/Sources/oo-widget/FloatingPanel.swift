@@ -167,8 +167,11 @@ final class FloatingPanel: NSPanel {
         setFrame(rect, display: false)
         let target = host.view.frame.height
         host.view.setFrameOrigin(NSPoint(x: 0, y: above ? 0 : height - target))
-        if let size = outgoing.image?.size, !above {
-            outgoing.setFrameOrigin(NSPoint(x: 0, y: height - size.height))
+        if let size = outgoing.image?.size {
+            // Crossing the screen midpoint moves the strip to the other free edge.
+            outgoing.above = above
+            let boundary = size.height - outgoing.frame.height
+            outgoing.setFrameOrigin(NSPoint(x: 0, y: above ? boundary : height - size.height))
         }
         contentView?.displayIfNeeded()
     }
