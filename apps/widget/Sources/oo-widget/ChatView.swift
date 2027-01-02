@@ -87,12 +87,13 @@ private struct NewChatRow: View {
 /// height the panel gives it.
 struct ChatPanel: View {
     @EnvironmentObject var client: DaemonClient
-    let chatId: String
+    let visit: PanelVisit
     let onBack: () -> Void
     let onNew: () -> Void
     @State private var loadFailed = false
     @State private var composerFocused = true
 
+    private var chatId: String { visit.id }
     private var turns: [ChatTurn]? { client.chatTurns[chatId] }
     private var isNew: Bool { turns?.isEmpty == true && client.chatRow(chatId) == nil }
 
@@ -104,7 +105,7 @@ struct ChatPanel: View {
             if !client.online { reconnecting }
             ThreadView(chatId: chatId, loadFailed: loadFailed)
                 .opacity(client.online ? 1 : 0.55)
-            Composer(draft: chatId, placeholder: "Message", focused: $composerFocused,
+            Composer(visit: visit, draft: chatId, placeholder: "Message", focused: $composerFocused,
                      canSend: client.canSend(in: chatId), send: { client.sendDraft(chatId) },
                      stop: client.runningChats.contains(chatId) ? { client.stop(chatId) } : nil)
         }
@@ -422,6 +423,7 @@ struct WorkingLine: View {
 /// while a turn runs. Without the connection both wait, and typing still works.
 struct Composer: View {
     @EnvironmentObject var client: DaemonClient
+    let visit: PanelVisit
     /// The unsent text's key in `DaemonClient.drafts`.
     let draft: String
     let placeholder: String
@@ -444,7 +446,7 @@ struct Composer: View {
                 .hidden()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay {
-                    MessageEditor(text: text, focused: focused, send: send)
+                    MessageEditor(visit: visit, text: text, focused: focused, send: send)
                 }
                 .overlay(alignment: .topLeading) {
                     if text.wrappedValue.isEmpty {
@@ -471,6 +473,7 @@ struct Composer: View {
 
 // SwiftUI submits modified Return from a vertical TextField before its key handlers run.
 private struct MessageEditor: NSViewRepresentable {
+    let visit: PanelVisit
     @Binding var text: String
     var focused: Binding<Bool>
     let send: () -> Void
@@ -481,7 +484,6 @@ private struct MessageEditor: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         let editor = Editor(frame: .zero)
-        editor.delegate = context.coordinator
         editor.drawsBackground = false
         editor.isRichText = false
         editor.allowsUndo = true
@@ -493,6 +495,12 @@ private struct MessageEditor: NSViewRepresentable {
         editor.font = .systemFont(ofSize: 14)
         editor.textColor = .labelColor
         editor.setAccessibilityLabel("Message")
+        editor.string = text
+        if let selection = visit.selection, NSMaxRange(selection) <= (text as NSString).length {
+            editor.setSelectedRange(selection)
+        }
+        // Setting the text moves the caret, which a delegate would record over the visit's selection.
+        editor.delegate = context.coordinator
         scroll.documentView = editor
         return scroll
     }
@@ -542,6 +550,11 @@ private struct MessageEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let editor = notification.object as? Editor else { return }
             view.text = editor.string
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let editor = notification.object as? Editor else { return }
+            view.visit.selection = editor.selectedRange()
         }
 
         func textDidBeginEditing(_ notification: Notification) { view.focused.wrappedValue = true }

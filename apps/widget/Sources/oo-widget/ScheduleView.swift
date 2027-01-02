@@ -106,6 +106,7 @@ private struct PastRunRow: View {
 /// One run: when it runs and how it went, everything it printed, and a question about it.
 struct RunPanel: View {
     @EnvironmentObject var client: DaemonClient
+    let visit: PanelVisit
     let schedule: ScheduleRow
     let run: ScheduleRunRow
     let onBack: () -> Void
@@ -130,7 +131,7 @@ struct RunPanel: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14).padding(.vertical, 10)
             }
-            Composer(draft: DaemonClient.runDraft(run.id), placeholder: "Ask about this run in a new chat", focused: $composerFocused,
+            Composer(visit: visit, draft: DaemonClient.runDraft(run.id), placeholder: "Ask about this run in a new chat", focused: $composerFocused,
                      canSend: client.online) {
                 if let chat = client.askAboutRun(run.id) { onAsked(chat) }
             }

@@ -12,14 +12,32 @@ enum PanelTab: String, CaseIterable, Identifiable {
     var title: String { rawValue.capitalized }
 }
 
+/// One stay in an open chat or run, from opening it until going back to its list. Leaving for
+/// another tab or collapsing keeps it, so coming back resumes. Not observed: moving the caret
+/// redraws nothing.
+final class PanelVisit: Hashable {
+    /// The open chat's or run's id.
+    let id: String
+    /// What typing replaces in the composer; nil, the end of the draft, until the caret moves.
+    var selection: NSRange?
+
+    init(_ id: String) { self.id = id }
+
+    static func == (a: PanelVisit, b: PanelVisit) -> Bool { a === b }
+    func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+}
+
 /// Where the panel is. It outlives collapsing and switching tabs, so each tab reopens as it was left.
 struct PanelNav: Equatable {
     var open = false
     private(set) var tab = PanelTab.sessions
     /// The open chat; nil is the list of chats.
-    private(set) var chat: String?
+    private(set) var chatVisit: PanelVisit?
     /// The open scheduled run; nil is the list of schedules.
-    private(set) var run: String?
+    private(set) var runVisit: PanelVisit?
+
+    var chat: String? { chatVisit?.id }
+    var run: String? { runVisit?.id }
 
     /// The bar's icons open a tab as it was left.
     mutating func show(_ tab: PanelTab) {
@@ -34,20 +52,20 @@ struct PanelNav: Equatable {
     }
 
     mutating func openChat(_ id: String) {
-        chat = id
+        chatVisit = PanelVisit(id)
         show(.chats)
     }
 
     mutating func openRun(_ id: String) {
-        run = id
+        runVisit = PanelVisit(id)
         show(.scheduled)
     }
 
     mutating func back() {
         switch tab {
         case .sessions: break
-        case .chats: chat = nil
-        case .scheduled: run = nil
+        case .chats: chatVisit = nil
+        case .scheduled: runVisit = nil
         }
     }
 }
@@ -125,8 +143,8 @@ struct WidgetRoot: View {
     }
 
     @ViewBuilder private var chats: some View {
-        if let chat = nav.chat {
-            ChatPanel(chatId: chat, onBack: { nav.back() }, onNew: newChat).frame(height: openHeight).id(chat)
+        if let visit = nav.chatVisit {
+            ChatPanel(visit: visit, onBack: { nav.back() }, onNew: newChat).frame(height: openHeight).id(visit)
         } else if !client.online {
             offline
         } else {
@@ -137,8 +155,8 @@ struct WidgetRoot: View {
     }
 
     @ViewBuilder private var scheduled: some View {
-        if let run = nav.run, let (schedule, row) = client.scheduleRun(run) {
-            RunPanel(schedule: schedule, run: row, onBack: { nav.back() }, onAsked: { nav.openChat($0) }).frame(height: openHeight).id(run)
+        if let visit = nav.runVisit, let (schedule, row) = client.scheduleRun(visit.id) {
+            RunPanel(visit: visit, schedule: schedule, run: row, onBack: { nav.back() }, onAsked: { nav.openChat($0) }).frame(height: openHeight).id(visit)
         } else if !client.online {
             offline
         } else {

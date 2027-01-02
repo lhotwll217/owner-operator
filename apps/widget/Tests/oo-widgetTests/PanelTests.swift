@@ -301,7 +301,7 @@ struct NativePanelTests {
         let client = ChatTests().client(stub)
         await client.refresh()
         let run = try #require(client.scheduleRun("ci1"))
-        let window = NativeChatWindow(RunPanel(schedule: run.schedule, run: run.run, onBack: {}, onAsked: { _ in }).environmentObject(client))
+        let window = NativeChatWindow(RunPanel(visit: PanelVisit(run.run.id), schedule: run.schedule, run: run.run, onBack: {}, onAsked: { _ in }).environmentObject(client))
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(300))
         #expect(await stub.posts.isEmpty, "a run that has not loaded stays unread")
@@ -317,7 +317,7 @@ struct NativePanelTests {
         let client = ChatTests().client(stub)
         await client.refresh()
         let run = try #require(client.scheduleRun("ci1"))
-        let window = NativeChatWindow(RunPanel(schedule: run.schedule, run: run.run, onBack: {}, onAsked: { _ in }).environmentObject(client))
+        let window = NativeChatWindow(RunPanel(visit: PanelVisit(run.run.id), schedule: run.schedule, run: run.run, onBack: {}, onAsked: { _ in }).environmentObject(client))
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(200))
         let composer = try #require(window.firstResponder as? NSTextView, "a run opens ready to ask about, as a chat does")
