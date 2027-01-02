@@ -8,6 +8,10 @@ final class PanelScreen: ObservableObject {
     @Published var room: CGFloat = .infinity
     @Published var settledHeight: CGFloat? = WidgetRoot.barHeight
     weak var panel: FloatingPanel?
+
+    func targetHeight(for height: CGFloat) -> CGFloat {
+        min(height.rounded(.up), WidgetRoot.barHeight + room)
+    }
 }
 
 final class FloatingPanel: NSPanel {
@@ -123,7 +127,7 @@ final class FloatingPanel: NSPanel {
 
     func resize(to height: CGFloat, reduced: Bool) {
         let start = frame.height
-        let end = min(height.rounded(.up), bar.height + panelScreen.room)
+        let end = panelScreen.targetHeight(for: height)
         timer?.invalidate()
         guard !reduced, start != end else { finish(end); return }
         panelScreen.settledHeight = nil

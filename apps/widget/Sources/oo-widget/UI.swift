@@ -192,7 +192,7 @@ struct WidgetRoot: View {
         .environment(\.detailVisible, nav.open && (panelScreen.panel == nil ||
             (nav.tab == .scheduled
                 ? destinationRun == nav.runVisit && panelScreen.settledHeight != nil
-                : panelScreen.settledHeight == (openHeight + PanelTabs.height + Self.barHeight).rounded(.up))))
+                : panelScreen.settledHeight == panelScreen.targetHeight(for: openHeight + PanelTabs.height + Self.barHeight))))
         .frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: Destination.self) {
