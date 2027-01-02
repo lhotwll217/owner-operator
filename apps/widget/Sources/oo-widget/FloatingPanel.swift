@@ -90,7 +90,7 @@ final class FloatingPanel: NSPanel {
     }
 
     func captureOutgoing(leavingDetail: Bool = false) {
-        interrupt()
+        // A fold in a capped list may not trigger a replacement resize.
         guard let view = contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         // Preserve the full composer in the departing pixels without a live insertion point.
         let editor = leavingDetail ? firstResponder as? NSTextView : nil

@@ -130,6 +130,7 @@ struct MotionTests {
         defer { panel.close() }
         await panel.click(NSPoint(x: 371, y: 22))
         await panel.click(NSPoint(x: 200, y: 171))
+        await ChatTests().until { panel.window.firstResponder is NSTextView }
         let editor = try #require(panel.window.firstResponder as? NSTextView)
         editor.insertText("one two three", replacementRange: NSRange(location: 0, length: 0))
         editor.setSelectedRange(NSRange(location: 4, length: 3))
@@ -344,6 +345,63 @@ struct MotionTests {
         #expect((panel.outgoingRows == rows) == true)
         await panel.settle()
         #expect(panel.frame.height > 100 && panel.frame.height < full.height)
+    }
+
+    @Test(arguments: [false, true])
+    func shortRunKeepsTheDepartingScheduleRows(above: Bool) async throws {
+        let panel = try await HiddenPanel(scheduleCount: 16)
+        defer { panel.close() }
+        await panel.stub.set(runDetail: #"{"id":"r0","stdoutTail":"Ready","stderrTail":null}"#)
+        if above { panel.placeAtBottom(); await panel.settle() }
+        func press(_ point: NSPoint) {
+            if above { panel.pressFromBottom(point) } else { panel.press(point) }
+        }
+        press(chevron)
+        await panel.settle()
+        press(scheduledTab)
+        await panel.settle()
+        let list = panel.frame
+        press(NSPoint(x: 200, y: above ? 143 : 103))
+        for _ in 0..<100 where panel.frame.height == list.height {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(panel.frame.height < list.height)
+        var samples = 0
+        for _ in 0..<4 where panel.frame.height > 450 {
+            #expect(panel.outgoingRows.joined().contains { $0 > 100 })
+            samples += 1
+            try await Task.sleep(for: .milliseconds(6))
+        }
+        #expect(samples > 1)
+        press(NSPoint(x: 22, y: 100))
+        await panel.settle()
+        #expect(panel.frame == list)
+    }
+
+    @Test func growingRunDraftKeepsTheEditorActive() async throws {
+        let panel = try await HiddenPanel()
+        defer { panel.close() }
+        await panel.stub.set(runDetail: #"{"id":"r0","stdoutTail":"Ready","stderrTail":null}"#)
+        await panel.click(chevron)
+        await panel.click(scheduledTab)
+        await panel.click(NSPoint(x: 200, y: 111))
+        await ChatTests().until { panel.window.firstResponder is NSTextView }
+        let editor = try #require(panel.window.firstResponder as? NSTextView)
+        let short = panel.frame.height
+        editor.insertText("one\ntwo\n", replacementRange: editor.selectedRange())
+        await ChatTests().until { panel.frame.height > short }
+        #expect(panel.frame.height > short)
+        for letter in "three" {
+            try await Task.sleep(for: .milliseconds(10))
+            try #require(panel.window.firstResponder === editor)
+            editor.insertText(String(letter), replacementRange: editor.selectedRange())
+        }
+        #expect(editor.string == "one\ntwo\nthree")
+        editor.insertText("short", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        await panel.settle()
+        #expect(panel.window.firstResponder === editor)
+        #expect(editor.string == "short")
+        #expect(panel.frame.height == short)
     }
 
     @Test func aScheduleRevealsItsOtherRuns() async throws {

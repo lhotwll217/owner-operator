@@ -13,7 +13,16 @@ private enum PanelAbove: EnvironmentKey {
     static let defaultValue = false
 }
 
+private enum PanelOpen: EnvironmentKey {
+    static let defaultValue = true
+}
+
 extension EnvironmentValues {
+    var panelOpen: Bool {
+        get { self[PanelOpen.self] }
+        set { self[PanelOpen.self] = newValue }
+    }
+
     var detailVisible: Bool {
         get { self[DetailVisible.self] }
         set { self[DetailVisible.self] = newValue }
@@ -177,6 +186,7 @@ struct WidgetRoot: View {
             CompactBar(nav: navigation)
         }
         .environment(\.panelAbove, panelScreen.above)
+        .environment(\.panelOpen, nav.open)
         .environment(\.detailVisible, nav.open && (panelScreen.panel == nil ||
             (nav.tab == .scheduled
                 ? destinationRun == nav.runVisit && panelScreen.settledHeight != nil
@@ -214,7 +224,7 @@ struct WidgetRoot: View {
         .onChange(of: nav.run, initial: true) { _, run in client.setOpenRun(run) }
     }
 
-    private func newChat() { nav.openChat(client.newChat()) }
+    private func newChat() { navigation.wrappedValue.openChat(client.newChat()) }
 
     @ViewBuilder private var sessions: some View {
         if !client.online {
@@ -238,7 +248,7 @@ struct WidgetRoot: View {
             offline
         } else {
             PanelList(tab: .chats, scroll: scroll, maxHeight: listHeight, fromBottom: panelScreen.above) {
-                ChatList(onOpen: { nav.openChat($0) }, onNew: newChat, isOpen: { kind in
+                ChatList(onOpen: { navigation.wrappedValue.openChat($0) }, onNew: newChat, isOpen: { kind in
                     let binding = isOpen(kind, in: $foldedChats)
                     return Binding(get: { binding.wrappedValue }, set: { open in
                         if panelScreen.above && kind == .today { scroll.offsets[.chats] = nil }
@@ -253,12 +263,12 @@ struct WidgetRoot: View {
 
     @ViewBuilder private var scheduled: some View {
         if let visit = nav.runVisit, let (schedule, row) = client.scheduleRun(visit.id) {
-            RunPanel(visit: visit, schedule: schedule, run: row, onBack: { navigation.wrappedValue.back() }, onAsked: { nav.openChat($0) }).frame(maxHeight: openHeight).id(visit)
+            RunPanel(visit: visit, schedule: schedule, run: row, onBack: { navigation.wrappedValue.back() }, onAsked: { navigation.wrappedValue.openChat($0) }).frame(maxHeight: openHeight).id(visit)
         } else if !client.online {
             offline
         } else {
             PanelList(tab: .scheduled, scroll: scroll, maxHeight: listHeight, fromBottom: panelScreen.above) {
-                ScheduleList(onOpen: { nav.openRun($0) }, unfolded: Binding(
+                ScheduleList(onOpen: { navigation.wrappedValue.openRun($0) }, unfolded: Binding(
                     get: { unfoldedSchedule },
                     set: { next in
                         if next.count < unfoldedSchedule.count && !reduceMotion { panelScreen.panel?.captureOutgoing() }

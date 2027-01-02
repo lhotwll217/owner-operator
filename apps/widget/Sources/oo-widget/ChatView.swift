@@ -590,9 +590,12 @@ private struct MessageEditor: NSViewRepresentable {
         context.coordinator.view = self
         guard let editor = scroll.documentView as? Editor else { return }
         if editor.string != text { editor.string = text }
-        editor.send = context.environment.detailVisible ? send : nil
-        editor.wantsFocus = context.environment.detailVisible && focused.wrappedValue
-        if !context.environment.detailVisible, editor.window?.firstResponder === editor {
+        // An existing editor keeps accepting input while its draft changes the panel height.
+        let editing = editor.window?.firstResponder === editor
+        let active = context.environment.detailVisible || (context.environment.panelOpen && editing)
+        editor.send = active ? send : nil
+        editor.wantsFocus = active && focused.wrappedValue
+        if !active && editing {
             editor.window?.makeFirstResponder(nil)
         }
         editor.updateFocus()
