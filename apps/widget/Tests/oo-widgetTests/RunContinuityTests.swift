@@ -82,8 +82,10 @@ private final class Frames {
         observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { [weak self, weak window] _, _ in
             MainActor.assumeIsolated {
                 guard let self, let window else { return }
+                let committed = window.frame.height
                 window.fit()
-                guard window.frame.height == 760, let scroll = window.threadScrollView else { return }
+                // A pass that resizes the window is not a frame: its content is laid out for the old size.
+                guard committed == window.frame.height, window.frame.height == 760, let scroll = window.threadScrollView else { return }
                 self.offsets.append(scroll.contentView.bounds.minY)
                 if self.first == nil { self.first = window.output }
             }

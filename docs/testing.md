@@ -33,6 +33,14 @@ it down. `live` is opt-in (auto-skips without auth); `smoke` is run by hand.
 turns on every installed harness through the installed daemon or an isolated checkout daemon, and
 reports per feature with evidence.
 
+**The widget suite stays off your desktop.** Its windows are real ones, kept transparent by
+[`hideFromOwner()`](../apps/widget/Tests/oo-widgetTests/HiddenWindow.swift): they take the tests'
+events, ignore your mouse, and never take the keyboard. Copy and paste run against a private
+pasteboard, so your clipboard is not touched. A new window test uses the same call. To check a run,
+build [`DesktopCheck.swift`](../apps/widget/Tests/DesktopCheck.swift) and give it the test command. It
+samples visible windows, the frontmost app, keyboard focus, and the clipboard until the command ends,
+and its header says how it reads each one.
+
 ## Layout
 
 ```

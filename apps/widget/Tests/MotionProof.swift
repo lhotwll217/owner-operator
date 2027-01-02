@@ -57,8 +57,8 @@ struct MotionProof {
     /// The panel makes itself key on a click, which would take typing from the app in front.
     private static func neverTakeTheKeyboard() {
         let key: @convention(block) (NSWindow) -> Bool = { _ in true }
-        let makeKey: @convention(block) (NSWindow) -> Void = { _ in }
-        for (name, block) in [("isKeyWindow", key as Any), ("makeKeyWindow", makeKey as Any)] {
+        let becomeKey: @convention(block) (NSWindow) -> Void = { _ in }
+        for (name, block) in [("isKeyWindow", key as Any), ("becomeKeyWindow", becomeKey as Any)] {
             let selector = NSSelectorFromString(name)
             class_addMethod(FloatingPanel.self, selector, imp_implementationWithBlock(block), method_getTypeEncoding(class_getInstanceMethod(NSWindow.self, selector)!))
         }

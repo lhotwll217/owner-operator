@@ -321,7 +321,7 @@ struct NativePanelTests {
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(200))
         let composer = try #require(window.firstResponder as? NSTextView, "a run opens ready to ask about, as a chat does")
-        // Focus it as a click does. A test window that is not key swallows the click itself.
+        // Focus it as a click does.
         window.makeFirstResponder(nil)
         window.makeFirstResponder(composer)
         await stub.set(schedules: "[]", runs: "[]")

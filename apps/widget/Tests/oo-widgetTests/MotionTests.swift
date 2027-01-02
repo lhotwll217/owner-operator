@@ -1,5 +1,5 @@
 // What holds still while the owner switches around the widget, measured on the real WidgetRoot in
-// the real FloatingPanel. The panel is transparent, ignores the mouse, and never takes the keyboard.
+// the real FloatingPanel.
 
 import AppKit
 import SwiftUI
@@ -136,24 +136,6 @@ private final class HiddenPanel {
 
     var frame: NSRect { window.frame }
 
-    /// The panel makes itself key on a click, which would take typing from the app in front. Only a
-    /// transparent panel is kept from it, so other tests' panels behave as they ship.
-    private static let neverTakesTheKeyboard: Void = {
-        func override(_ name: String, _ make: (Selector, IMP) -> Any) {
-            let selector = NSSelectorFromString(name), method = class_getInstanceMethod(NSWindow.self, selector)!
-            let block = make(selector, method_getImplementation(method))
-            class_addMethod(FloatingPanel.self, selector, imp_implementationWithBlock(block), method_getTypeEncoding(method))
-        }
-        override("isKeyWindow") { selector, original in
-            let original = unsafeBitCast(original, to: (@convention(c) (NSWindow, Selector) -> Bool).self)
-            return { $0.alphaValue == 0 || original($0, selector) } as @convention(block) (NSWindow) -> Bool
-        }
-        override("makeKeyWindow") { selector, original in
-            let original = unsafeBitCast(original, to: (@convention(c) (NSWindow, Selector) -> Void).self)
-            return { if $0.alphaValue > 0 { original($0, selector) } } as @convention(block) (NSWindow) -> Void
-        }
-    }()
-
     static func sessions(_ ids: ClosedRange<Int> = 1...3, fresh: Bool = false, summary: String = "Ready.") -> String {
         let since = fresh ? isoString(Date()) : "2026-01-01T00:00:00.000Z"
         return "[" + ids.map {
@@ -162,8 +144,6 @@ private final class HiddenPanel {
     }
 
     init(fresh: Bool = false, reduceMotion: Bool = false) async throws {
-        NSApplication.shared.setActivationPolicy(.prohibited)
-        _ = Self.neverTakesTheKeyboard
         let now = isoString(Date())
         await stub.set(sessions: fresh ? Self.sessions(fresh: true, summary: "Every check on the release branch has passed and it waits for you") : Self.sessions())
         await stub.set(chats: "[" + (0..<40).map { #"{"id":"c\#($0)","title":"Chat \#($0)","lastMessageAt":"\#(now)"}"# }.joined(separator: ",") + "]")
@@ -181,8 +161,7 @@ private final class HiddenPanel {
         self.host = host
         window = FloatingPanel(contentViewController: host, panelScreen: screen)
         window.isReleasedWhenClosed = false
-        window.alphaValue = 0
-        window.ignoresMouseEvents = true
+        window.hideFromOwner()
         window.showTopRight()
         await settle()
     }
