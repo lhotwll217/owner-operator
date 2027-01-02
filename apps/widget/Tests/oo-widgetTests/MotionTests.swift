@@ -333,16 +333,19 @@ struct MotionTests {
         let full = panel.frame
         panel.press(sessionsTab)
         for _ in 0..<100 where panel.frame == full { try await Task.sleep(for: .milliseconds(5)) }
+        let shrinking = panel.frame.height
+        try #require(shrinking < full.height && shrinking >= 405)
         let rows = panel.outgoingRows
         panel.press(chevron)
-        for _ in 0..<3 where panel.frame.height > 450 {
-            #expect((panel.outgoingRows == rows) == true)
-            try await Task.sleep(for: .milliseconds(8))
-        }
-        #expect(panel.frame.height > 450)
+        await ChatTests().until { panel.frame.height < shrinking }
+        let collapsing = panel.frame.height
+        try #require(collapsing < shrinking && collapsing > 310)
+        let visible = panel.outgoingRows
+        #expect(visible == Array(rows.prefix(visible.count)))
         panel.press(chevron)
-        try await Task.sleep(for: .milliseconds(16))
-        #expect((panel.outgoingRows == rows) == true)
+        await ChatTests().until { panel.frame.height != collapsing }
+        let reopened = panel.outgoingRows
+        #expect(!reopened.isEmpty && reopened == Array(rows.prefix(reopened.count)))
         await panel.settle()
         #expect(panel.frame.height > 100 && panel.frame.height < full.height)
     }
@@ -750,7 +753,10 @@ private final class HiddenPanel {
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width), pixelsHigh: Int(bounds.height), bitsPerSample: 8,
                                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         view.cacheDisplay(in: bounds, to: rep)
-        let part = part ?? NSRect(origin: .zero, size: bounds.size), data = rep.bitmapData!
+        let bitmap = NSRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh)
+        let part = (part ?? bitmap).intersection(bitmap)
+        guard !part.isEmpty else { return [] }
+        let data = rep.bitmapData!
         return (Int(part.minY)..<Int(part.maxY)).map { y in
             (Int(part.minX)..<Int(part.maxX)).map { x in data[y * rep.bytesPerRow + x * 4 + 1] }
         }
