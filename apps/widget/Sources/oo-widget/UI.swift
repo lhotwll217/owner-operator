@@ -146,7 +146,10 @@ struct WidgetRoot: View {
         Binding(get: { nav }, set: { next in
             if next != nav {
                 panelScreen.panel?.interrupt()
-                if nav.open && next.open && !reduceMotion { panelScreen.panel?.captureOutgoing() }
+                if next.open && (nav.open || next.tab != nav.tab) && !reduceMotion {
+                    let detail = (nav.tab == .chats && nav.chat != nil) || (nav.tab == .scheduled && nav.run != nil)
+                    panelScreen.panel?.captureOutgoing(leavingDetail: detail)
+                }
                 nav = next
             }
         })
@@ -212,7 +215,7 @@ struct WidgetRoot: View {
         if !client.online {
             offline
         } else {
-            PanelList(tab: .sessions, scroll: scroll, maxHeight: listHeight) {
+            PanelList(tab: .sessions, scroll: scroll, maxHeight: listHeight, fromBottom: panelScreen.above) {
                 ForEach(client.snapshot.sections) { section in
                     // Needs you always shows, so an empty panel still answers the question.
                     if section.kind == .needsYou || !section.rows.isEmpty {
@@ -249,7 +252,7 @@ struct WidgetRoot: View {
         } else if !client.online {
             offline
         } else {
-            PanelList(tab: .scheduled, scroll: scroll, maxHeight: listHeight) {
+            PanelList(tab: .scheduled, scroll: scroll, maxHeight: listHeight, fromBottom: panelScreen.above) {
                 ScheduleList(onOpen: { nav.openRun($0) }, unfolded: Binding(
                     get: { unfoldedSchedule },
                     set: { next in
@@ -323,8 +326,16 @@ struct PanelList<Content: View>: View {
         .onScrollGeometryChange(for: ListScroll.Reading.self) {
             ListScroll.Reading(offset: $0.contentOffset.y, content: $0.contentSize.height,
                                viewport: $0.containerSize.height, fromBottom: fromBottom)
-        } action: { _, reading in
-            if reading.viewport > 0 { scroll.offsets[tab] = reading }
+        } action: { previous, reading in
+            guard reading.viewport > 0 else { return }
+            scroll.offsets[tab] = reading
+            // Above the bar, disclosure rows are inserted before their heading.
+            // Once the viewport is full the remaining growth belongs in its offset.
+            if fromBottom, previous.viewport > 0, previous.content != reading.content {
+                let distance = max(0, previous.content - previous.viewport - previous.offset)
+                let offset = max(0, reading.content - reading.viewport - distance)
+                if offset != reading.offset { position.scrollTo(y: offset) }
+            }
         }
         .frame(maxHeight: maxHeight)
     }

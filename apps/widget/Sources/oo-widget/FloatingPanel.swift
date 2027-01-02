@@ -15,7 +15,7 @@ final class FloatingPanel: NSPanel {
     private let host: NSViewController
     private var bar = NSRect(x: 0, y: 0, width: 440, height: 44)
     private var timer: Timer?
-    private let outgoing = NSImageView()
+    private let outgoing = DepartingRows()
     private var pendingImage: NSImage?
 
     init(contentViewController vc: NSViewController, panelScreen: PanelScreen) {
@@ -89,12 +89,20 @@ final class FloatingPanel: NSPanel {
         timer?.invalidate()
     }
 
-    func captureOutgoing() {
+    func captureOutgoing(leavingDetail: Bool = false) {
         interrupt()
         guard let view = contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         let image = NSImage(size: view.bounds.size)
         image.addRepresentation(rep)
+        // The composer sits at the bottom, outside the incoming list when opening down.
+        // Never show an inert text field or caret after Back.
+        if leavingDetail && !panelScreen.above {
+            image.lockFocus()
+            NSColor(white: 0.1, alpha: 1).setFill()
+            NSRect(x: 0, y: 0, width: image.size.width, height: 64).fill()
+            image.unlockFocus()
+        }
         pendingImage = image
     }
 
@@ -109,6 +117,7 @@ final class FloatingPanel: NSPanel {
         let size = image.size
         outgoing.image = image
         let above = panelScreen.above
+        outgoing.above = above
         outgoing.imageAlignment = above ? .alignTop : .alignBottom
         outgoing.frame = NSRect(x: 0, y: above ? height : 0, width: size.width, height: size.height - height)
     }
@@ -164,4 +173,21 @@ final class FloatingPanel: NSPanel {
         }
         contentView?.displayIfNeeded()
     }
+}
+
+/// Fade the cut through the old rows so partial labels never join the new list.
+private final class DepartingRows: NSImageView {
+    var above = false
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let background = NSColor(white: 0.1, alpha: 1)
+        let top = above == isFlipped
+        let start = NSPoint(x: 0, y: top ? bounds.maxY - 24 : bounds.minY + 24)
+        let end = NSPoint(x: 0, y: start.y + (top ? -40 : 40))
+        NSGradient(starting: background, ending: background.withAlphaComponent(0))?
+            .draw(from: start, to: end, options: [.drawsBeforeStartingLocation])
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

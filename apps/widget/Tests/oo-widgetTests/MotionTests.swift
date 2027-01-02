@@ -77,6 +77,8 @@ struct MotionTests {
         panel.placeAtBottom()
         await panel.settle()
         await panel.click(NSPoint(x: 371, y: 22))
+        for _ in 0..<100 where panel.frame.height == 44 { try await Task.sleep(for: .milliseconds(5)) }
+        await panel.settle()
         let open = panel.frame
         let initial = panel.newestChat
         let today = NSPoint(x: 100, y: 153)
@@ -188,7 +190,7 @@ struct MotionTests {
 
     @Test(arguments: [false, true], [false, true])
     func disclosuresStayUnderThePointer(above: Bool, reduced: Bool) async throws {
-        let panel = try await HiddenPanel(reduceMotion: reduced, twoSchedules: true)
+        let panel = try await HiddenPanel(reduceMotion: reduced, scheduleCount: 2)
         defer { panel.close() }
         if above { panel.placeAtBottom(); await panel.settle() }
         func click(_ point: NSPoint) async {
@@ -206,6 +208,55 @@ struct MotionTests {
             await click(second)
             #expect(panel.frame.height == expected)
         }
+    }
+
+    @Test(arguments: [false, true])
+    func fullScheduleListKeepsItsDisclosure(reduced: Bool) async throws {
+        let panel = try await HiddenPanel(reduceMotion: reduced, scheduleCount: 16)
+        defer { panel.close() }
+        panel.placeAtBottom()
+        await panel.settle()
+        for target in [chevron, scheduledTab] {
+            panel.pressFromBottom(target)
+            await panel.settle()
+        }
+        let list = panel.frame
+        let rows = panel.newestChat
+        let point = NSPoint(x: 18, y: 143)
+        panel.pressFromBottom(point)
+        await panel.settle()
+        #expect(panel.frame == list)
+        #expect((panel.newestChat != rows) == true)
+        panel.pressFromBottom(point)
+        await panel.settle()
+        #expect((panel.newestChat == rows) == true)
+    }
+
+    @Test(arguments: [false, true])
+    func calendarRedirectsCollapseWithoutClearingChats(above: Bool) async throws {
+        let panel = try await HiddenPanel()
+        defer { panel.close() }
+        if above { panel.placeAtBottom(); await panel.settle() }
+        func press(_ x: CGFloat) {
+            let at = NSPoint(x: x, y: 22)
+            if above { panel.pressFromBottom(at) } else { panel.press(at) }
+        }
+        press(371)
+        await panel.settle()
+        let full = panel.frame.height
+        press(422)
+        for _ in 0..<100 where panel.frame.height == full { try await Task.sleep(for: .milliseconds(5)) }
+        press(396)
+        var samples = 0
+        for _ in 0..<30 where panel.frame.height > 450 {
+            try await Task.sleep(for: .milliseconds(6))
+            guard panel.frame.height > 450 else { break }
+            #expect(panel.outgoingRows.joined().contains { $0 > 100 })
+            samples += 1
+        }
+        #expect(samples > 1)
+        await panel.settle()
+        #expect(panel.frame.height == 166)
     }
 
     @Test func collapseDuringShrinkKeepsTheVisibleRows() async throws {
@@ -314,12 +365,12 @@ private final class HiddenPanel {
         }.joined(separator: ",") + "]"
     }
 
-    init(fresh: Bool = false, reduceMotion: Bool = false, twoSchedules: Bool = false) async throws {
+    init(fresh: Bool = false, reduceMotion: Bool = false, scheduleCount: Int = 1) async throws {
         let now = isoString(Date())
         await stub.set(sessions: fresh ? Self.sessions(fresh: true, summary: "Every check on the release branch has passed and it waits for you") : Self.sessions())
         await stub.set(chats: "[" + (0..<40).map { #"{"id":"c\#($0)","title":"Chat \#($0)","lastMessageAt":"\#(now)"}"# }.joined(separator: ",") + "]")
         await stub.set(transcript: #"{"chatId":"c0","activeTurnId":null,"turns":[{"turnId":"t0","question":"Q","answer":"\#((1...80).map { "Line \($0)" }.joined(separator: "\\n"))","state":"completed"}]}"#)
-        let ids = twoSchedules ? ["ci", "second"] : ["ci"]
+        let ids = ["ci"] + (1..<scheduleCount).map { "schedule-\($0)" }
         let schedules = ids.map { id in #"{"id":"\#(id)","name":"Check CI","enabled":true,"trigger":{"kind":"every","everyMs":7200000,"anchorMs":0},"payload":{"kind":"command"},"nextRunAt":null}"# }
         let runs = ids.flatMap { id in
             (0..<4).map { #"{"id":"r\#($0)\#(id == "ci" ? "" : id)","scheduleId":"\#(id)","status":"completed","startedAt":"\#(now)","finishedAt":"\#(now)","error":null,"preview":"Run \#($0)","unread":false}"# }
