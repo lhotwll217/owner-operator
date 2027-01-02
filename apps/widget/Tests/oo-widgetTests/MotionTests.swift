@@ -93,6 +93,8 @@ struct MotionTests {
         #expect(panel.frame == open)
         #expect((panel.newestChat == initial) == true)
         panel.pressFromBottom(today)
+        // The previous height remains settled until SwiftUI delivers the new geometry.
+        await ChatTests().until { panel.frame.height < open.height }
         await panel.settle()
         #expect(panel.frame.height < 200)
         panel.pressFromBottom(NSPoint(x: 422, y: 22))
