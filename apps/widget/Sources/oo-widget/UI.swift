@@ -83,6 +83,7 @@ final class ListScroll {
 struct WidgetRoot: View {
     @EnvironmentObject var client: DaemonClient
     @EnvironmentObject var panelScreen: PanelScreen
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var nav: PanelNav
     @State private var foldedSessions: Set<SessionSection> = [.snoozed]
     @State private var foldedChats: Set<ChatGroupKind> = [.earlier]
@@ -93,7 +94,7 @@ struct WidgetRoot: View {
     init(nav: PanelNav = PanelNav()) { _nav = State(initialValue: nav) }
 
     private static let cornerRadius: CGFloat = 16
-    private static let barHeight: CGFloat = 44
+    static let barHeight: CGFloat = 44
     private var listHeight: CGFloat { panelScreen.visibleHeight * 0.7 }
     /// Every open chat and run makes the panel 760 tall, less on a short screen so the composer stays
     /// in view. The height never follows the content, so the composer stays put.
@@ -126,6 +127,8 @@ struct WidgetRoot: View {
             Divider()
             Button("Quit oo-widget") { NSApp.terminate(nil) }
         }
+        // The ticker too: unanimated, its loop ends where it began, so the line stays still.
+        .transaction { if reduceMotion { $0.animation = nil } }
     }
 
     private func newChat() { nav.openChat(client.newChat()) }
@@ -468,6 +471,7 @@ struct FreshTicker: View {
                 tickerText(items).font(.system(size: 13, weight: .medium)).lineLimit(1).fixedSize()
             }
             .offset(x: lead + offset)
+            .id(gen) // SwiftUI adds an unfinished scroll to the next offset, which would push the text out of view
             .frame(width: geo.size.width, height: 18, alignment: .leading)
             .clipped()
             .mask {
@@ -478,7 +482,7 @@ struct FreshTicker: View {
                 }
             }
             .onAppear { containerWidth = geo.size.width; restart() }
-            .onChange(of: geo.size.width) { _, width in containerWidth = width; restart() }
+            .onChange(of: geo.size.width) { _, width in containerWidth = width }
         }
         .frame(height: 18)
         .shadow(color: .black.opacity(0.45), radius: 1, y: 0.5)
@@ -536,7 +540,7 @@ struct SectionHeader: View {
     @Binding var open: Bool
 
     var body: some View {
-        Button { withAnimation(.easeInOut(duration: 0.2)) { open.toggle() } } label: {
+        Button { open.toggle() } label: {
             HStack(spacing: SectionInset.gap) {
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold))
                     .rotationEffect(.degrees(open ? 90 : 0))
@@ -587,15 +591,14 @@ struct SectionView: View {
                     RowView(
                         row: row,
                         onOpen: { client.open(row) },
-                        onSnooze: { wake in withAnimation(.easeInOut(duration: 0.28)) { client.snooze(row.id, until: wake) } },
-                        onWake: { withAnimation(.easeInOut(duration: 0.28)) { client.wake(row.id) } },
-                        onDone: { withAnimation(.easeInOut(duration: 0.28)) { client.markDone(row.id) } },
+                        onSnooze: { client.snooze(row.id, until: $0) },
+                        onWake: { client.wake(row.id) },
+                        onDone: { client.markDone(row.id) },
                         onRename: { client.rename(row.id, to: $0) }
                     )
                     .overlay(alignment: .top) {
                         if index > 0 && row.depth == 0 { Divider().padding(.leading, RowView.titleInset) }
                     }
-                    .transition(.opacity)
                 }
             }
         }

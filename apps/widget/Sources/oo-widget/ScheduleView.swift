@@ -65,7 +65,7 @@ private struct ScheduleItem: View {
     }
 
     private var disclosure: some View {
-        Button { withAnimation(.easeInOut(duration: 0.2)) { unfolded.toggle() } } label: {
+        Button { unfolded.toggle() } label: {
             Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(.tertiary)
                 .rotationEffect(.degrees(unfolded ? 90 : 0))
                 .frame(width: SectionInset.text, height: 34)

@@ -59,6 +59,7 @@ More: `oo search --help`, [sessions.md](sessions.md).
 - The installed widget starts at login and restarts after a crash. Choose **Quit oo-widget** to keep it closed until you [start it again](widget.md#reopen-the-widget) or log back in. The daemon keeps running.
 - Floats above your other windows as a small bar that counts what is waiting on you. *Limit: it needs macOS 15 or later.*
 - Opens into three tabs: your agent sessions, your chats with oo, and your schedules. Each tab reopens where you left it, down to the caret or selection in an unsent message and your place in a scheduled run's output.
+- Follows the macOS Reduce Motion setting. *Limit: the bar's ticker then shows only the start of a long line.*
 - Groups sessions into Needs you, Working, Idle and Snoozed.
 - Shows each session's title, repo, lines changed and a one-line status written by a model.
 - Marks a session Needs you when it stopped with its task unfinished. *Limits:*
