@@ -21,6 +21,7 @@ jobs:
   swift:
     name: build · test
     runs-on: macos-15 # Swift Testing needs the Swift 6 toolchain (Xcode 16)
+    timeout-minutes: 12
     defaults:
       run:
         working-directory: apps/widget
@@ -29,4 +30,9 @@ jobs:
         with:
           persist-credentials: false
       - run: swift build
-      - run: swift test
+      # These serialized suites measure individual AppKit frames. Run each in its own process.
+      - name: Test panel motion
+        timeout-minutes: 5
+        run: swift test --filter MotionTests
+      - run: swift test --filter ChatContinuityTests
+      - run: swift test --skip 'ChatContinuityTests|MotionTests'

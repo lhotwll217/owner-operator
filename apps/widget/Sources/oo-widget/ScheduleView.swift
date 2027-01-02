@@ -6,8 +6,8 @@ import SwiftUI
 struct ScheduleList: View {
     @EnvironmentObject var client: DaemonClient
     let onOpen: (String) -> Void
-    /// The schedule whose other runs show.
-    @Binding var unfolded: String?
+    /// The schedules whose other runs show.
+    @Binding var unfolded: Set<String>
 
     var body: some View {
         if client.schedules.isEmpty {
@@ -17,8 +17,11 @@ struct ScheduleList: View {
         VStack(spacing: 0) {
             ForEach(client.schedules) { schedule in
                 ScheduleItem(schedule: schedule, onOpen: onOpen, unfolded: Binding(
-                    get: { unfolded == schedule.id },
-                    set: { unfolded = $0 ? schedule.id : nil }
+                    get: { unfolded.contains(schedule.id) },
+                    set: { open in
+                        if open { unfolded.insert(schedule.id) }
+                        else { unfolded.remove(schedule.id) }
+                    }
                 ))
                 .overlay(alignment: .top) {
                     if schedule.id != client.schedules.first?.id {
@@ -32,6 +35,7 @@ struct ScheduleList: View {
 }
 
 private struct ScheduleItem: View {
+    @Environment(\.panelAbove) private var above
     let schedule: ScheduleRow
     let onOpen: (String) -> Void
     @Binding var unfolded: Bool
@@ -41,6 +45,7 @@ private struct ScheduleItem: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if above { otherRuns }
             TimelineView(.periodic(from: .now, by: running ? 1 : 60)) { context in
                 ItemRow(icon: "calendar", title: schedule.name, age: headline.map(age) ?? "",
                         mark: schedule.waiting ? .waiting : running ? .working : .none,
@@ -53,21 +58,25 @@ private struct ScheduleItem: View {
             .overlay(alignment: .topLeading) {
                 if schedule.runs.count > 1 { disclosure }
             }
-            if unfolded {
-                VStack(spacing: 0) {
-                    ForEach(schedule.runs.filter { $0.id != headline?.id }) { run in
-                        PastRunRow(run: run, age: age(run)) { onOpen(run.id) }
-                    }
+            if !above { otherRuns }
+        }
+    }
+
+    @ViewBuilder private var otherRuns: some View {
+        if unfolded {
+            VStack(spacing: 0) {
+                ForEach(schedule.runs.filter { $0.id != headline?.id }) { run in
+                    PastRunRow(run: run, age: age(run)) { onOpen(run.id) }
                 }
-                .padding(.bottom, 6)
             }
+            .padding(.bottom, 6)
         }
     }
 
     private var disclosure: some View {
         Button { unfolded.toggle() } label: {
             Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(.tertiary)
-                .rotationEffect(.degrees(unfolded ? 90 : 0))
+                .rotationEffect(.degrees(unfolded ? (above ? -90 : 90) : 0))
                 .frame(width: SectionInset.text, height: 34)
                 .contentShape(Rectangle())
         }
@@ -105,6 +114,7 @@ private struct PastRunRow: View {
 
 /// One run: when it runs and how it went, everything it printed, and a question about it.
 struct RunPanel: View {
+    @Environment(\.detailVisible) private var detailVisible
     @EnvironmentObject var client: DaemonClient
     let visit: PanelVisit
     let schedule: ScheduleRow
@@ -125,9 +135,15 @@ struct RunPanel: View {
         _position = State(initialValue: ScrollPosition(y: visit.runOffset))
     }
 
+    @Environment(\.panelAbove) private var above
+
+    private var navigation: some View {
+        PanelNavBar(title: schedule.name, backHelp: "All schedules", onBack: onBack) { EmptyView() }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            PanelNavBar(title: schedule.name, backHelp: "All schedules", onBack: onBack) { EmptyView() }
+            if !above { navigation }
             HStack(spacing: 6) {
                 Text(cadenceLabel(schedule)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 outcome
@@ -141,12 +157,15 @@ struct RunPanel: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14).padding(.vertical, 10)
             }
+            .frame(minHeight: 40)
+            .defaultScrollAnchor(above ? .bottom : .top, for: .alignment)
             .scrollPosition($position)
             .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, offset in visit.runOffset = offset }
             Composer(visit: visit, draft: DaemonClient.runDraft(run.id), placeholder: "Ask about this run in a new chat", focused: $composerFocused,
                      canSend: client.online) {
                 if let chat = client.askAboutRun(run.id) { onAsked(chat) }
             }
+            if above { navigation }
         }
         // A run opened while it was going is read again once it ends.
         .task(id: run.status) {
@@ -190,7 +209,7 @@ struct RunPanel: View {
             }
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
-            .overlay(alignment: .topLeading) { seenMark }
+            .overlay(alignment: .topLeading) { if detailVisible { seenMark } }
         } else {
             Text(loadFailed ? "Couldn't load this run. Retrying…" : "Loading run…").font(.system(size: 14)).foregroundStyle(.secondary)
         }

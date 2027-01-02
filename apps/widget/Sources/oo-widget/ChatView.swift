@@ -18,6 +18,7 @@ enum ChatPalette {
 /// New chat, today's chats, then the earlier ones folded behind their unread count. Unfolding
 /// Earlier brings its search.
 struct ChatList: View {
+    @Environment(\.panelAbove) private var above
     @EnvironmentObject var client: DaemonClient
     let onOpen: (String) -> Void
     let onNew: () -> Void
@@ -26,14 +27,17 @@ struct ChatList: View {
 
     var body: some View {
         let running = client.runningChats
-        NewChatRow(action: onNew).padding(.top, 6)
-        ForEach(groupChats(client.chatRows, running: running)) { group in
+        let groups = groupChats(client.chatRows, running: running)
+        if !above { NewChatRow(action: onNew).padding(.top, 6) }
+        ForEach(above ? Array(groups.reversed()) : groups) { group in
             let open = isOpen(group.kind)
-            SectionHeader(title: group.kind.title, count: group.rows.count,
+            let header = SectionHeader(title: group.kind.title, count: group.rows.count,
                           unread: group.rows.count { chatWaiting($0, running: running.contains($0.id)) }, open: open)
+            if !above { header }
             if open.wrappedValue {
-                let rows = group.kind == .earlier ? group.rows.filter { chatMatches($0, query: query) } : group.rows
-                if group.kind == .earlier { search }
+                let matches = group.kind == .earlier ? group.rows.filter { chatMatches($0, query: query) } : group.rows
+                let rows = above ? Array(matches.reversed()) : matches
+                if !above && group.kind == .earlier { search }
                 LazyVStack(spacing: 0) {
                     ForEach(rows) { row in
                         let replying = running.contains(row.id)
@@ -49,8 +53,11 @@ struct ChatList: View {
                     Text("No matching chats").font(.system(size: 12)).foregroundStyle(.secondary)
                         .padding(.leading, SectionInset.text).padding(.vertical, 6)
                 }
+                if above && group.kind == .earlier { search }
             }
+            if above { header }
         }
+        if above { NewChatRow(action: onNew).padding(.bottom, 6) }
     }
 
     private var search: some View {
@@ -97,17 +104,24 @@ struct ChatPanel: View {
     private var turns: [ChatTurn]? { client.chatTurns[chatId] }
     private var isNew: Bool { turns?.isEmpty == true && client.chatRow(chatId) == nil }
 
+    @Environment(\.panelAbove) private var above
+
+    private var navigation: some View {
+        PanelNavBar(title: title, backHelp: "All chats", onBack: onBack) {
+            if !isNew { NavButton(systemName: "plus", help: "New chat", action: onNew) }
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            PanelNavBar(title: title, backHelp: "All chats", onBack: onBack) {
-                if !isNew { NavButton(systemName: "plus", help: "New chat", action: onNew) }
-            }
+            if !above { navigation }
             if !client.online { reconnecting }
             ThreadView(chatId: chatId, reading: visit.reading, loadFailed: loadFailed)
                 .opacity(client.online ? 1 : 0.55)
             Composer(visit: visit, draft: chatId, placeholder: "Message", focused: $composerFocused,
                      canSend: client.canSend(in: chatId), send: { client.sendDraft(chatId) },
                      stop: client.runningChats.contains(chatId) ? { client.stop(chatId) } : nil)
+            if above { navigation }
         }
         .task {
             while !Task.isCancelled {
@@ -138,7 +152,7 @@ struct ChatPanel: View {
     }
 }
 
-/// The line over an open chat or run: back to its list, its title, and room for one action.
+/// Navigation stays beside the tabs when a chat or run opens.
 struct PanelNavBar<Action: View>: View {
     let title: String
     let backHelp: String
@@ -199,6 +213,8 @@ final class ChatReading {
     /// The turn the owner sent while watching, given a viewport of room so it reads from its start.
     var anchored: String?
     @ObservationIgnored var passage: Passage?
+    // Reserve room for a streaming turn before scroll geometry arrives on return.
+    @ObservationIgnored var viewportHeight: CGFloat = 0
     /// The turns watched while running. Each keeps the status line's space once it ends, so its reply does not move.
     @ObservationIgnored var watched: Set<String> = []
 }
@@ -227,6 +243,7 @@ struct ThreadView: View {
         self.chatId = chatId
         self.reading = reading
         self.loadFailed = loadFailed
+        _viewport = State(initialValue: reading.viewportHeight)
         let resumed = reading.follow.following ? nil : reading.passage
         _position = State(initialValue: resumed.map { ScrollPosition(y: $0.offset) } ?? ScrollPosition(edge: .bottom))
     }
@@ -268,6 +285,7 @@ struct ThreadView: View {
             }
             .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { old, new in
                 viewport = new.containerSize.height
+                if viewport > 0 { reading.viewportHeight = viewport }
                 atLiveEdge = ScrollFollow.atLiveEdge(offset: new.visibleRect.minY, viewport: new.visibleRect.height, content: new.contentSize.height)
                 reading.follow.observe(atLiveEdge: atLiveEdge, readerScrolling: readerScrolling && old.visibleRect.minY != new.visibleRect.minY)
                 if new.contentSize.height > old.contentSize.height, reading.follow.following, !readerScrolling {
@@ -356,6 +374,7 @@ private final class ThreadLayout {
 
 /// One question as the owner's bubble, then its reply or how the turn ended.
 struct TurnView: View {
+    @Environment(\.detailVisible) private var detailVisible
     @EnvironmentObject var client: DaemonClient
     let chatId: String
     let reading: ChatReading
@@ -412,7 +431,7 @@ struct TurnView: View {
 
     /// Marks the chat seen once the end of the reply, or the line saying it failed, is in view.
     @ViewBuilder private var seenMark: some View {
-        if let replyAt = turn.replyAt {
+        if detailVisible, let replyAt = turn.replyAt {
             Color.clear.frame(width: 1, height: 1)
                 .onScrollVisibilityChange(threshold: 1) { visible in
                     if visible { client.markChatSeen(chatId, through: replyAt) }
@@ -572,8 +591,14 @@ private struct MessageEditor: NSViewRepresentable {
         context.coordinator.view = self
         guard let editor = scroll.documentView as? Editor else { return }
         if editor.string != text { editor.string = text }
-        editor.send = send
-        editor.wantsFocus = focused.wrappedValue
+        // An existing editor keeps accepting input while its draft changes the panel height.
+        let editing = editor.window?.firstResponder === editor
+        let active = context.environment.detailVisible || (context.environment.panelOpen && editing)
+        editor.send = active ? send : nil
+        editor.wantsFocus = active && focused.wrappedValue
+        if !active && editing {
+            editor.window?.makeFirstResponder(nil)
+        }
         editor.updateFocus()
     }
 
@@ -630,7 +655,12 @@ private struct MessageEditor: NSViewRepresentable {
         }
 
         func textDidBeginEditing(_ notification: Notification) { view.focused.wrappedValue = true }
-        func textDidEndEditing(_ notification: Notification) { view.focused.wrappedValue = false }
+        func textDidEndEditing(_ notification: Notification) {
+            // Resigning for a clipped detail must not cancel focus on immediate reopen.
+            if let editor = notification.object as? Editor, editor.wantsFocus {
+                view.focused.wrappedValue = false
+            }
+        }
     }
 }
 

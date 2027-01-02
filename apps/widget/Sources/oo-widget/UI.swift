@@ -3,7 +3,37 @@
 // order, the chats with the Operator (ChatView.swift), and the schedules (ScheduleView.swift).
 // Nothing here computes state or order — it renders the daemon's snapshot.
 
+import Combine
 import SwiftUI
+
+private enum DetailVisible: EnvironmentKey {
+    static let defaultValue = true
+}
+
+private enum PanelAbove: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private enum PanelOpen: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    var panelOpen: Bool {
+        get { self[PanelOpen.self] }
+        set { self[PanelOpen.self] = newValue }
+    }
+
+    var detailVisible: Bool {
+        get { self[DetailVisible.self] }
+        set { self[DetailVisible.self] = newValue }
+    }
+
+    var panelAbove: Bool {
+        get { self[PanelAbove.self] }
+        set { self[PanelAbove.self] = newValue }
+    }
+}
 
 enum PanelTab: String, CaseIterable, Identifiable {
     case sessions, chats, scheduled
@@ -76,7 +106,21 @@ struct PanelNav: Equatable {
 
 /// How far each tab's list is scrolled. Not observed: scrolling redraws nothing.
 final class ListScroll {
-    var offsets: [PanelTab: CGFloat] = [:]
+    struct Reading: Equatable {
+        let offset: CGFloat
+        let content: CGFloat
+        let viewport: CGFloat
+        let fromBottom: Bool
+
+        func position(fromBottom: Bool, height: CGFloat) -> CGFloat {
+            guard self.fromBottom != fromBottom else { return offset }
+            // Chats reverse order around the bar. Mirror the middle of the visible passage.
+            let middle = content - offset - viewport / 2
+            return max(0, min(content - height, middle - height / 2))
+        }
+    }
+
+    var offsets: [PanelTab: Reading] = [:]
 }
 
 /// The whole widget: the compact bar, plus the tabs when open. The floating panel auto-sizes to
@@ -89,57 +133,134 @@ struct WidgetRoot: View {
     @State private var foldedSessions: Set<SessionSection> = [.snoozed]
     @State private var foldedChats: Set<ChatGroupKind> = [.earlier]
     @State private var chatQuery = ""
-    @State private var unfoldedSchedule: String?
+    @State private var unfoldedSchedule: Set<String> = []
     @State private var scroll = ListScroll()
+    @State private var listUpdates: AnyCancellable?
+    @State private var destinationRun: PanelVisit?
 
     init(nav: PanelNav = PanelNav()) { _nav = State(initialValue: nav) }
 
     private static let cornerRadius: CGFloat = 16
     static let barHeight: CGFloat = 44
-    private var listHeight: CGFloat { panelScreen.visibleHeight * 0.7 }
-    /// Every open chat and run makes the panel 760 tall, less on a short screen so the composer stays
-    /// in view. The height never follows the content, so the composer stays put.
-    private var openHeight: CGFloat { min(760, panelScreen.visibleHeight - 92) - Self.barHeight - PanelTabs.height }
+    private var listHeight: CGFloat { max(0, min((panelScreen.visibleHeight * 0.7).rounded(.down), panelScreen.room - PanelTabs.height)) }
+    /// A reply growing inside a detail view must not move its composer.
+    private var openHeight: CGFloat { max(0, min(760 - Self.barHeight, panelScreen.room) - PanelTabs.height) }
+
+    private struct Destination: Equatable {
+        let height: CGFloat
+        let navigation: PanelNav
+        let chats: Set<ChatGroupKind>
+        let sessions: Set<SessionSection>
+        let schedule: Set<String>
+    }
+
+    private var navigation: Binding<PanelNav> {
+        Binding(get: { nav }, set: { next in
+            if next != nav {
+                panelScreen.panel?.interrupt()
+                if next.open && (nav.open || next.tab != nav.tab) && !reduceMotion {
+                    let detail = (nav.tab == .chats && nav.chat != nil) || (nav.tab == .scheduled && nav.run != nil)
+                    panelScreen.panel?.captureOutgoing(leavingDetail: detail)
+                }
+                nav = next
+            }
+        })
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            CompactBar(nav: $nav)
-            if nav.open {
-                if client.setupRequired {
-                    setupRequired
-                } else {
-                    PanelTabs(nav: $nav)
-                    switch nav.tab {
-                    case .sessions: sessions
-                    case .chats: chats
-                    case .scheduled: scheduled
+        ZStack(alignment: panelScreen.above ? .bottom : .top) {
+            if nav.open || panelScreen.settledHeight != Self.barHeight {
+                VStack(spacing: 0) {
+                    if client.setupRequired {
+                        setupRequired
+                    } else {
+                        if !panelScreen.above { PanelTabs(nav: navigation) }
+                        switch nav.tab {
+                        case .sessions: sessions
+                        case .chats: chats
+                        case .scheduled: scheduled
+                        }
+                        if panelScreen.above { PanelTabs(nav: navigation) }
                     }
                 }
+                .padding(panelScreen.above ? .bottom : .top, Self.barHeight)
+            }
+            CompactBar(nav: navigation)
+        }
+        .environment(\.panelAbove, panelScreen.above)
+        .environment(\.panelOpen, nav.open)
+        .environment(\.detailVisible, nav.open && (panelScreen.panel == nil ||
+            (nav.tab == .scheduled
+                ? destinationRun == nav.runVisit && panelScreen.settledHeight != nil
+                : panelScreen.settledHeight == (openHeight + PanelTabs.height + Self.barHeight).rounded(.up))))
+        .frame(width: 440)
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: Destination.self) {
+            Destination(height: nav.open ? $0.size.height : Self.barHeight, navigation: nav,
+                        chats: foldedChats, sessions: foldedSessions, schedule: unfoldedSchedule)
+        } action: { destination in
+            let height = destination.height
+            let reduced = reduceMotion
+            panelScreen.panel?.clipOutgoing(at: height)
+            DispatchQueue.main.async {
+                panelScreen.panel?.resize(to: height, reduced: reduced)
+                destinationRun = destination.navigation.open && destination.navigation.tab == .scheduled
+                    ? destination.navigation.runVisit : nil
             }
         }
-        .frame(width: 440)
+        .frame(minHeight: panelScreen.panel == nil ? nil : 0,
+               maxHeight: panelScreen.panel == nil ? nil : .infinity,
+               alignment: panelScreen.above ? .bottom : .top)
         // The scrim keeps text legible when a bright wallpaper shows through the material.
         .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous).strokeBorder(.white.opacity(0.08)))
         .contextMenu {
             Button("New chat", action: newChat)
-            Button(nav.open ? "Collapse" : "Expand") { nav.open.toggle() }
+            Button(nav.open ? "Collapse" : "Expand") { navigation.wrappedValue.open.toggle() }
             Divider()
             Button("Quit oo-widget") { NSApp.terminate(nil) }
         }
         // The ticker too: unanimated, its loop ends where it began, so the line stays still.
         .transaction { if reduceMotion { $0.animation = nil } }
+        .onChange(of: nav, initial: true) { _, _ in observeList() }
+        .onChange(of: reduceMotion) { _, _ in observeList() }
         .onChange(of: nav.run, initial: true) { _, run in client.setOpenRun(run) }
     }
 
-    private func newChat() { nav.openChat(client.newChat()) }
+    // Subscribe synchronously to willSet so a refresh cannot clear the rows before capture.
+    private func observeList() {
+        listUpdates = nil
+        guard nav.open, !reduceMotion, let panel = panelScreen.panel else { return }
+        let rows: AnyPublisher<Void, Never>
+        switch nav.tab {
+        case .sessions:
+            rows = client.$snapshot.removeDuplicates { old, new in
+                old.rows.elementsEqual(new.rows) {
+                    $0.id == $1.id && $0.section == $1.section && $0.displayStatusSummary == $1.displayStatusSummary
+                }
+            }.dropFirst().map { _ in () }.eraseToAnyPublisher()
+        case .scheduled where nav.run == nil:
+            rows = client.$schedules.dropFirst().map { _ in () }.eraseToAnyPublisher()
+        case .chats where nav.chat == nil:
+            rows = client.$chatRows.dropFirst().map { _ in () }.eraseToAnyPublisher()
+        default:
+            return
+        }
+        let availability = client.$online.removeDuplicates().dropFirst().map { _ in () }
+        let setup = client.$setupRequired.removeDuplicates().dropFirst().map { _ in () }
+        listUpdates = rows.merge(with: availability, setup).sink { [weak panel] in
+            panel?.captureOutgoing()
+        }
+    }
+
+    private func newChat() { navigation.wrappedValue.openChat(client.newChat()) }
 
     @ViewBuilder private var sessions: some View {
         if !client.online {
             offline
         } else {
-            PanelList(tab: .sessions, scroll: scroll, maxHeight: listHeight) {
+            PanelList(tab: .sessions, scroll: scroll, maxHeight: listHeight, fromBottom: panelScreen.above) {
                 ForEach(client.snapshot.sections) { section in
                     // Needs you always shows, so an empty panel still answers the question.
                     if section.kind == .needsYou || !section.rows.isEmpty {
@@ -152,24 +273,36 @@ struct WidgetRoot: View {
 
     @ViewBuilder private var chats: some View {
         if let visit = nav.chatVisit {
-            ChatPanel(visit: visit, onBack: { nav.back() }, onNew: newChat).frame(height: openHeight).id(visit)
+            ChatPanel(visit: visit, onBack: { navigation.wrappedValue.back() }, onNew: newChat).frame(height: openHeight).id(visit)
         } else if !client.online {
             offline
         } else {
-            PanelList(tab: .chats, scroll: scroll, maxHeight: listHeight) {
-                ChatList(onOpen: { nav.openChat($0) }, onNew: newChat, isOpen: { isOpen($0, in: $foldedChats) }, query: $chatQuery)
+            PanelList(tab: .chats, scroll: scroll, maxHeight: listHeight, fromBottom: panelScreen.above) {
+                ChatList(onOpen: { navigation.wrappedValue.openChat($0) }, onNew: newChat,
+                         isOpen: { isOpen($0, in: $foldedChats) },
+                         query: Binding(get: { chatQuery }, set: { query in
+                             if !reduceMotion { panelScreen.panel?.captureOutgoing() }
+                             chatQuery = query
+                         }))
             }
+            .id(panelScreen.above)
         }
     }
 
     @ViewBuilder private var scheduled: some View {
         if let visit = nav.runVisit, let (schedule, row) = client.scheduleRun(visit.id) {
-            RunPanel(visit: visit, schedule: schedule, run: row, onBack: { nav.back() }, onAsked: { nav.openChat($0) }).frame(height: openHeight).id(visit)
+            RunPanel(visit: visit, schedule: schedule, run: row, onBack: { navigation.wrappedValue.back() }, onAsked: { navigation.wrappedValue.openChat($0) }).frame(maxHeight: openHeight).id(visit)
         } else if !client.online {
             offline
         } else {
-            PanelList(tab: .scheduled, scroll: scroll, maxHeight: listHeight) {
-                ScheduleList(onOpen: { nav.openRun($0) }, unfolded: $unfoldedSchedule)
+            PanelList(tab: .scheduled, scroll: scroll, maxHeight: listHeight, fromBottom: panelScreen.above) {
+                ScheduleList(onOpen: { navigation.wrappedValue.openRun($0) }, unfolded: Binding(
+                    get: { unfoldedSchedule },
+                    set: { next in
+                        if next.count < unfoldedSchedule.count && !reduceMotion { panelScreen.panel?.captureOutgoing() }
+                        unfoldedSchedule = next
+                    }
+                ))
             }
         }
     }
@@ -177,7 +310,14 @@ struct WidgetRoot: View {
     private func isOpen<Kind: Hashable>(_ kind: Kind, in folded: Binding<Set<Kind>>) -> Binding<Bool> {
         Binding(
             get: { !folded.wrappedValue.contains(kind) },
-            set: { if $0 { folded.wrappedValue.remove(kind) } else { folded.wrappedValue.insert(kind) } }
+            set: { open in
+                if open {
+                    folded.wrappedValue.remove(kind)
+                } else {
+                    if !reduceMotion { panelScreen.panel?.captureOutgoing() }
+                    folded.wrappedValue.insert(kind)
+                }
+            }
         )
     }
 
@@ -206,14 +346,17 @@ struct PanelList<Content: View>: View {
     private let scroll: ListScroll
     private let maxHeight: CGFloat
     private let content: Content
+    private let fromBottom: Bool
     @State private var position: ScrollPosition
 
-    init(tab: PanelTab, scroll: ListScroll, maxHeight: CGFloat, @ViewBuilder content: () -> Content) {
+    init(tab: PanelTab, scroll: ListScroll, maxHeight: CGFloat, fromBottom: Bool = false, @ViewBuilder content: () -> Content) {
         self.tab = tab
         self.scroll = scroll
         self.maxHeight = maxHeight
         self.content = content()
-        _position = State(initialValue: ScrollPosition(y: scroll.offsets[tab] ?? 0))
+        self.fromBottom = fromBottom
+        let initial = fromBottom ? ScrollPosition(edge: .bottom) : ScrollPosition(y: 0)
+        _position = State(initialValue: scroll.offsets[tab].map { ScrollPosition(y: tab == .chats ? $0.position(fromBottom: fromBottom, height: maxHeight) : $0.offset) } ?? initial)
     }
 
     var body: some View {
@@ -221,8 +364,22 @@ struct PanelList<Content: View>: View {
             VStack(alignment: .leading, spacing: 0) { content }
                 .padding(.horizontal, 6).padding(.bottom, 10)
         }
+        .defaultScrollAnchor(fromBottom ? .bottom : .top, for: .sizeChanges)
         .scrollPosition($position)
-        .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, offset in scroll.offsets[tab] = offset }
+        .onScrollGeometryChange(for: ListScroll.Reading.self) {
+            ListScroll.Reading(offset: $0.contentOffset.y, content: $0.contentSize.height,
+                               viewport: $0.containerSize.height, fromBottom: fromBottom)
+        } action: { previous, reading in
+            guard reading.viewport > 0 else { return }
+            scroll.offsets[tab] = reading
+            // Above the bar, disclosure rows are inserted before their heading.
+            // Once the viewport is full the remaining growth belongs in its offset.
+            if fromBottom, previous.viewport > 0, previous.content != reading.content {
+                let distance = max(0, previous.content - previous.viewport - previous.offset)
+                let offset = max(0, reading.content - reading.viewport - distance)
+                if offset != reading.offset { position.scrollTo(y: offset) }
+            }
+        }
         .frame(maxHeight: maxHeight)
     }
 }
@@ -239,7 +396,7 @@ struct PanelTabs: View {
         HStack(spacing: 0) {
             ForEach(PanelTab.allCases) { tab in
                 let selected = nav.tab == tab
-                Button { nav.select(tab) } label: {
+                Button { nav.open = true; nav.select(tab) } label: {
                     HStack(spacing: 6) {
                         Text(tab.title)
                         if waiting(tab) { Circle().fill(HeaderPalette.yellow).frame(width: 6, height: 6) }
@@ -275,6 +432,7 @@ struct PanelTabs: View {
 /// open, the tabs say that and the ticker takes the room. The rest of the bar stays draggable so
 /// the panel can be repositioned.
 struct CompactBar: View {
+    @Environment(\.panelAbove) private var above
     @EnvironmentObject var client: DaemonClient
     @Binding var nav: PanelNav
 
@@ -303,7 +461,7 @@ struct CompactBar: View {
                 BarIcon(systemName: "calendar", name: "Scheduled", count: client.waitingSchedules) { nav.show(.scheduled) }
             }
             Button { nav.open.toggle() } label: {
-                Image(systemName: nav.open ? "chevron.up" : "chevron.down")
+                Image(systemName: nav.open != above ? "chevron.up" : "chevron.down")
                     .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
                     .frame(width: 24, height: 32)
                     .contentShape(Rectangle())
@@ -393,12 +551,12 @@ private struct PanelDrag: ViewModifier {
         content.gesture(
             DragGesture(minimumDistance: 2)
                 .onChanged { _ in
-                    guard let panel = NSApp.windows.first(where: { $0 is FloatingPanel }) else { return }
+                    guard let panel = NSApp.windows.first(where: { $0 is FloatingPanel }) as? FloatingPanel else { return }
                     let mouse = NSEvent.mouseLocation
-                    let from = start ?? (NSPoint(x: panel.frame.minX, y: panel.frame.maxY), mouse)
+                    let from = start ?? (panel.barTopLeft, mouse)
                     start = from
                     // Track the top-left: the list height changes when the panel crosses to a screen of another size.
-                    panel.setFrameTopLeftPoint(NSPoint(x: from.panel.x + mouse.x - from.mouse.x, y: from.panel.y + mouse.y - from.mouse.y))
+                    panel.placeBar(at: NSPoint(x: from.panel.x + mouse.x - from.mouse.x, y: from.panel.y + mouse.y - from.mouse.y))
                 }
                 .onEnded { _ in start = nil }
         )
@@ -573,16 +731,17 @@ struct SectionHeader: View {
     }
 }
 
-/// One session section: its header with its root count, then its rows in daemon order. Every
-/// section folds from its header; Snoozed starts folded.
+/// Session rows keep daemon order on either side of the disclosure.
 struct SectionView: View {
+    @Environment(\.panelAbove) private var above
     @EnvironmentObject var client: DaemonClient
     let section: SectionRows
     @Binding var open: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(title: section.kind.title, count: section.count, open: $open)
+            let header = SectionHeader(title: section.kind.title, count: section.count, open: $open)
+            if !above { header }
 
             if open {
                 if section.rows.isEmpty {
@@ -603,6 +762,7 @@ struct SectionView: View {
                     }
                 }
             }
+            if above { header }
         }
     }
 }
@@ -611,6 +771,9 @@ struct SectionView: View {
 /// status summary, and diff on line 2. Hovering a root swaps the right column for snooze (or
 /// wake) and done buttons. A delegated child is one indented line with no actions.
 struct RowView: View {
+    @Environment(\.panelAbove) private var above
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @EnvironmentObject private var screen: PanelScreen
     let row: SessionStateRow
     let onOpen: () -> Void
     let onSnooze: (Date?) -> Void
@@ -638,15 +801,15 @@ struct RowView: View {
                 .frame(width: Self.badgeSize, height: Self.badgeSize, alignment: .leading)
                 .padding(.top, 1)
             VStack(alignment: .leading, spacing: 3) {
+                if above && isChild { childSummary }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     title
                     statusSummaryDisclosure
                 }
                 if !isChild {
                     line2
-                } else if let statusSummary = shownChildStatusSummary {
-                    Text(statusSummary).font(.system(size: 12)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                } else if !above {
+                    childSummary
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -775,14 +938,20 @@ struct RowView: View {
     }
 
     /// A delegated child keeps its status summary folded until the owner opens it.
-    private var shownChildStatusSummary: String? {
-        statusSummaryExpanded ? row.displayStatusSummary : nil
+    @ViewBuilder private var childSummary: some View {
+        if statusSummaryExpanded, let summary = row.displayStatusSummary {
+            Text(summary).font(.system(size: 12)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     @ViewBuilder private var statusSummaryDisclosure: some View {
         if row.statusSummaryStartsCollapsed, row.displayStatusSummary != nil {
-            Button { statusSummaryExpanded.toggle() } label: {
-                Image(systemName: statusSummaryExpanded ? "chevron.down" : "chevron.right")
+            Button {
+                if statusSummaryExpanded && !reduceMotion { screen.panel?.captureOutgoing() }
+                statusSummaryExpanded.toggle()
+            } label: {
+                Image(systemName: statusSummaryExpanded ? (above ? "chevron.up" : "chevron.down") : "chevron.right")
                     .font(.system(size: 9)).foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)

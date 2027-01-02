@@ -23,13 +23,13 @@ says what about. Three tabs hold the three kinds of work, each grouped its own w
   returns to the passage that was showing, or to its newest text if it was following a reply. Opening
   one from the list shows its latest message. Choosing the tab already showing, or the back button,
   returns to its list. An open run stays open until then, even after newer runs push it off the list.
-- While the panel is open, the bar and tabs move only when a list or chat is too tall for the room
-  below them. The panel then moves up to fit and stays there for shorter content. Collapsing returns
-  the bar to its own place, where the owner put it, so after such a move the chevron moves away from the
-  pointer. A bar placed past the edge of the usable screen, such as beside the Dock, comes back inside
-  that edge once the panel opens or collapses.
-- A list changes in one step with the panel's height, without animation. Only the ticker and Jump to
-  latest move. With Reduce Motion on, the ticker stays at its start and the jump is immediate.
+- Drag the bar to choose its position. The panel opens on the side with more room and keeps
+  the tabs beside the bar. When it opens above the bar, Back sits just above the tabs.
+  In that layout, New chat and Today sit next to the tabs. The newest chats are closest to
+  Today, with older chats above them. Long lists and conversations scroll inside the available space.
+- As the panel changes height, the edge opposite the bar reveals or covers content. Changing
+  direction partway through starts from the current height. Reduce Motion changes the height
+  immediately, leaves the ticker at its start and makes Jump to latest immediate.
 - **New chat** is the first row of Chats, the plus in an open chat, and the right-click menu. It reuses
   an empty chat.
 
