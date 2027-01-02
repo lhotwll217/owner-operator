@@ -22,10 +22,12 @@ says what about. Three tabs hold the three kinds of work, each grouped its own w
   open run keeps its reading position, and opening one from the list starts at its top. An open chat
   returns to the passage that was showing, or to its newest text if it was following a reply. Opening
   one from the list shows its latest message. Choosing the tab already showing, or the back button,
-  returns to its list. The chevron collapses and reopens in place.
+  returns to its list. An open run stays open until then, even after newer runs push it off the list.
 - While the panel is open, the bar and tabs move only when a list or chat is too tall for the room
   below them. The panel then moves up to fit and stays there for shorter content. Collapsing returns
-  the bar to where the owner put it.
+  the bar to its own place, where the owner put it, so after such a move the chevron moves away from the
+  pointer. A bar placed past the edge of the usable screen, such as beside the Dock, comes back inside
+  that edge once the panel opens or collapses.
 - A list changes in one step with the panel's height, without animation. Only the ticker and Jump to
   latest move. With Reduce Motion on, the ticker stays at its start and the jump is immediate.
 - **New chat** is the first row of Chats, the plus in an open chat, and the right-click menu. It reuses
