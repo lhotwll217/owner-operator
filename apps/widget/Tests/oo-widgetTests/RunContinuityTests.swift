@@ -198,6 +198,30 @@ struct RunContinuityTests {
         #expect(frames.first == left, "the first frame shows what was left")
     }
 
+    @Test func scrollingOnAfterAReturnHoldsItsPlaceAndIsWhatTheNextReturnShows() async throws {
+        let (_, client, window) = await open()
+        defer { window.close() }
+        await openRow(0, in: window)
+        try await scrollOutput(to: 500, in: window)
+        leave(.tab, window)
+        await window.settle()
+        await comeBack(from: .tab, window)
+
+        window.scrollUp()
+        await window.settle()
+        let reached = try #require(window.threadScrollView).contentView.bounds.minY
+        #expect(reached < 500, "the wheel moved the output")
+        client.drafts[DaemonClient.runDraft("a1")] = "a question\non\nfour\nlines"
+        await client.refresh()
+        await window.settle()
+        #expect(window.threadScrollView?.contentView.bounds.minY == reached, "a taller composer moves nothing")
+
+        leave(.tab, window)
+        await window.settle()
+        await comeBack(from: .tab, window)
+        #expect(window.threadScrollView?.contentView.bounds.minY == reached)
+    }
+
     @Test func aRunOpenedFreshFromTheListStartsAtItsTop() async throws {
         let (_, _, window) = await open()
         defer { window.close() }

@@ -19,7 +19,8 @@ says what about. Three tabs hold the three kinds of work, each grouped its own w
 - **Open**, the tabs carry a yellow dot while something in them waits, so the two icons leave and the
   ticker takes their room.
 - Each tab reopens as it was left: the same chat or run, or its list at the same scroll position. An
-  open chat reopens at its latest message. Choosing the tab
+  open run keeps its reading position, and opening one from the list starts at its top. An open chat
+  reopens at its latest message. Choosing the tab
   already showing, or the back button, returns to its list. The chevron collapses and reopens in place.
 - **New chat** is the first row of Chats, the plus in an open chat, and the right-click menu. It reuses
   an empty chat.
@@ -28,7 +29,7 @@ says what about. Three tabs hold the three kinds of work, each grouped its own w
 | --- | --- | --- |
 | Sessions | coding-agent and terminal `oo` sessions | the needs-you section |
 | Chats | chats that began in the widget | the latest reply, or a failure to reply, is unread |
-| Scheduled | one per schedule | a result the owner has not opened |
+| Scheduled | one per schedule | a result the owner has not seen |
 
 ## Sessions
 
@@ -141,7 +142,12 @@ shows the end of what it printed (the daemon keeps the last 32 KB), and its erro
 
 A failed or cut-off run waits on the owner, and so does one that printed something. A run that
 succeeded and printed nothing does not. The row shows and opens the newest result that waits, even behind newer runs that
-printed nothing. Opening a run clears it and every run before it.
+printed nothing.
+
+A run is marked seen when the start of its output, or the line saying it failed or printed nothing,
+is visible in the open run; reading to the end is not required. That clears it and every run before
+it. A run left before its output shows stays unread, and a run opened while it is going clears
+nothing until its result shows.
 
 A scheduled run's own conversation cannot be continued, because its thread began outside the widget.
 The composer under a run asks about it in a new chat instead: the question carries the run's

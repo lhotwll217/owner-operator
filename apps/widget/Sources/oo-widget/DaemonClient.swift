@@ -455,7 +455,7 @@ final class DaemonClient: ObservableObject {
     /// Runs the owner opened, which stay open after newer runs push them off the list.
     private var openedRuns: [String: (schedule: ScheduleRow, run: ScheduleRunRow)] = [:]
     private var serverSchedules: [ScheduleRow] = []
-    /// By schedule: the run the owner opened and the instant that covers, until the daemon records it.
+    /// By schedule: the run whose output showed and the instant that covers, until the daemon records it.
     private var pendingRunSeen: [String: (runId: String, through: String)] = [:]
 
     private var runSeenInFlight: Set<String> = []
@@ -480,26 +480,25 @@ final class DaemonClient: ObservableObject {
         return true
     }
 
-    /// The owner opened a run, which covers it and every run before it.
+    /// A finished run's output showed, which covers it and every run before it.
     func markRunSeen(_ id: String) {
-        guard let (schedule, run) = scheduleRun(id), schedule.waiting, let through = run.finishedAt ?? run.startedAt,
+        guard let (schedule, run) = scheduleRun(id), schedule.waiting, let through = run.finishedAt,
               through > pendingRunSeen[schedule.id]?.through ?? "" else { return }
         pendingRunSeen[schedule.id] = (id, through)
         rebuildSchedules()
         postRunSeen(id, schedule: schedule.id)
     }
 
-    /// A failed write stays pending for the next refresh, as does a mark that moved on during the
-    /// write: a run opened while going can finish before its first mark is recorded.
+    /// A failed write stays pending for the next refresh, as does a mark that moved to a later run
+    /// during the write.
     private func postRunSeen(_ id: String, schedule: String) {
         guard runSeenInFlight.insert(id).inserted else { return }
-        let through = pendingRunSeen[schedule]?.through
         Task {
             defer { runSeenInFlight.remove(id) }
             guard let discovery = discover(),
                   (try? await postData("/schedule-runs/\(id)/seen", Data("{}".utf8), discovery)) != nil else { return }
             await refetch()
-            if let seen = pendingRunSeen[schedule], seen.runId == id, seen.through == through { pendingRunSeen.removeValue(forKey: schedule) }
+            if pendingRunSeen[schedule]?.runId == id { pendingRunSeen.removeValue(forKey: schedule) }
             rebuildSchedules()
         }
     }

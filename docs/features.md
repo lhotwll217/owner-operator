@@ -58,7 +58,7 @@ More: `oo search --help`, [sessions.md](sessions.md).
 
 - The installed widget starts at login and restarts after a crash. Choose **Quit oo-widget** to keep it closed until you [start it again](widget.md#reopen-the-widget) or log back in. The daemon keeps running.
 - Floats above your other windows as a small bar that counts what is waiting on you. *Limit: it needs macOS 15 or later.*
-- Opens into three tabs: your agent sessions, your chats with oo, and your schedules. Each tab reopens where you left it, down to the caret or selection in an unsent message.
+- Opens into three tabs: your agent sessions, your chats with oo, and your schedules. Each tab reopens where you left it, down to the caret or selection in an unsent message and your place in a scheduled run's output.
 - Groups sessions into Needs you, Working, Idle and Snoozed.
 - Shows each session's title, repo, lines changed and a one-line status written by a model.
 - Marks a session Needs you when it stopped with its task unfinished. *Limits:*
@@ -69,7 +69,7 @@ More: `oo search --help`, [sessions.md](sessions.md).
 - Lets you rename, snooze or mark a session done. *Limit: a done session returns when any new message lands ([#215](https://github.com/lhotwll217/owner-operator/issues/215)).*
 - Opens Codex and Claude desktop sessions when you click them, except Codex sessions inside Conductor or Superset. Clicking any Antigravity row opens the desktop app without selecting a conversation. *Limit: The app may not show conversations started in the terminal with `agy`.*
 - Keeps your widget chats with today's in view and older ones folded, marks unread and failed replies, and lets you stop or retry an answer. *Limit: only earlier chats can be searched.*
-- Shows each schedule's latest result and next run, marks results you have not opened, and lets you ask about a run in a new chat. *Limits:*
+- Shows each schedule's latest result and next run, marks results you have not seen, and lets you ask about a run in a new chat. *Limits:*
   - *It lists the last ten runs of each schedule, and the last 32 KB each run printed.*
   - *You cannot create, edit or start a schedule from the widget.*
 
