@@ -29,4 +29,9 @@ jobs:
         with:
           persist-credentials: false
       - run: swift build
-      - run: swift test
+      - run: swift test --filter followingAReplyResumesAtItsLiveEdge # DIAG
+      - if: always() # DIAG
+        uses: actions/upload-artifact@v4
+        with:
+          name: diag
+          path: /tmp/diag

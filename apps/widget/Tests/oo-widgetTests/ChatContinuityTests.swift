@@ -167,6 +167,8 @@ struct ChatContinuityTests {
         var description: String { "the thread" }
         private static let scale = 2
         private let rows: [Int]
+        let image: CGImage // DIAG
+        static func == (a: Shot, b: Shot) -> Bool { a.rows == b.rows } // DIAG
 
         @MainActor init(_ view: NSView) {
             let width = 420 * Self.scale, height = Int(view.bounds.height) * Self.scale
@@ -181,6 +183,14 @@ struct ChatContinuityTests {
                 hasher.combine(bytes: UnsafeRawBufferPointer(rebasing: bytes[row * width * 4..<(row + 1) * width * 4]))
                 return hasher.finalize()
             }
+            image = context.makeImage()! // DIAG
+        }
+
+        /// DIAG: where each 20 pt slice of `strip` is now.
+        func slices(_ strip: [Int]) -> [Double?] { stride(from: 0, to: strip.count - 39, by: 40).map { place(of: Array(strip[$0..<$0 + 40])) } }
+        func save(_ name: String) { // DIAG
+            try? FileManager.default.createDirectory(atPath: "/tmp/diag", withIntermediateDirectories: true)
+            try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "/tmp/diag/\(name).png"))
         }
 
         func strip(_ points: Range<Int>) -> [Int] {
@@ -273,8 +283,21 @@ struct ChatContinuityTests {
         let edge = try #require(scene.thread).strip(400..<540)
         #expect(places(of: edge, in: frames) == [400])
 
-        await scene.say("\n" + Scene.lines("Epsilon", 3))
+        func diag(_ step: String) { // DIAG
+            guard let shot = scene.thread, let scroll = scene.window.threadScrollView else { return print("DIAG \(absence) \(step) no thread") }
+            let doc = scroll.documentView!
+            print("DIAG \(absence) \(step) offset=\(scroll.contentView.bounds.minY) viewport=\(scroll.contentView.bounds.height) content=\(doc.frame.height) backing=\(scene.window.backingScaleFactor) place=\(String(describing: shot.place(of: edge))) slices=\(shot.slices(edge).map { $0.map { "\($0)" } ?? "nil" })")
+            shot.save("\(absence)-\(step)")
+        }
+        diag("0-returned")
         await scene.settle()
+        diag("1-idle")
+        await scene.say("\n" + Scene.lines("Epsilon", 3))
+        diag("2-said")
+        await scene.settle()
+        diag("3-settled")
+        await scene.window.settle()
+        diag("4-later")
         #expect(scene.thread?.place(of: edge) == 340, "three more lines push the last ones up")
     }
 
