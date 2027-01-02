@@ -466,7 +466,7 @@ struct ChatTests {
 struct NativeChatTests {
     private let replyAt = "2026-12-01T10:02:00.000Z"
 
-    private func panel(_ chat: String) -> ChatPanel { ChatPanel(chatId: chat, onBack: {}, onNew: {}) }
+    private func panel(_ chat: String) -> ChatPanel { ChatPanel(visit: PanelVisit(chat), onBack: {}, onNew: {}) }
 
     @Test func aReplyHoldsItsPositionWhenWorkingCompletes() async throws {
         let (events, stream) = AsyncThrowingStream<(seq: Int, event: ChatTurnEvent), Error>.makeStream()
@@ -607,43 +607,47 @@ struct NativeChatTests {
         #expect(client.drafts[chat] == "")
     }
 
-    @Test func theComposerPastesAndCopiesWithCommandKeysAndShowsNoCaretBadge() async throws {
+    /// The composer of an open empty chat in the panel that ships.
+    private func composer() async throws -> (client: DaemonClient, chat: String, panel: FloatingPanel, editor: NSTextView) {
         let client = ChatTests().client(StubChatGateway())
         await client.refresh()
         let chat = client.newChat()
-        NSApplication.shared.setActivationPolicy(.accessory)
-        NSApp.mainMenu = makeMainMenu()
         let host = NSHostingController(rootView: panel(chat).environmentObject(client).frame(width: 440, height: 716, alignment: .top))
         let panel = FloatingPanel(contentViewController: host, panelScreen: PanelScreen())
+        panel.isReleasedWhenClosed = false
+        panel.hideFromOwner()
         panel.showTopRight()
+        try await Task.sleep(for: .milliseconds(250))
+        return (client, chat, panel, try #require(panel.firstResponder as? NSTextView))
+    }
+
+    @Test func theComposerPastesAndCopiesWithCommandKeys() async throws {
+        let (client, chat, panel, composer) = try await composer()
+        NSApp.mainMenu = makeMainMenu()
         defer {
             panel.close()
             NSApp.mainMenu = nil
         }
-        let pasteboard = NSPasteboard.general
-        let saved: [NSPasteboardItem] = pasteboard.pasteboardItems?.map { item in
-            let copy = NSPasteboardItem()
-            for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
-            return copy
-        } ?? []
-        defer {
-            pasteboard.clearContents()
-            pasteboard.writeObjects(saved)
+        withPrivateClipboard { clipboard in
+            clipboard.clearContents()
+            clipboard.setString("Pasted question", forType: .string)
+            command("v", on: composer)
+            #expect(client.drafts[chat] == "Pasted question")
+
+            command("a", on: composer)
+            clipboard.clearContents()
+            command("c", on: composer)
+            #expect(clipboard.string(forType: .string) == "Pasted question")
         }
-        try await Task.sleep(for: .milliseconds(250))
-        let composer = try #require(panel.firstResponder as? NSTextView)
+    }
+
+    @Test func theEmptyComposerShowsNoWritingToolsBadge() async throws {
+        let (_, _, panel, _) = try await composer()
+        defer { panel.close() }
+        // The badge is a window of its own, so a failure would show one. Off every screen, it cannot.
+        panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         try await Task.sleep(for: .milliseconds(2000))
         #expect((panel.childWindows ?? []).isEmpty, "no Writing Tools badge window beside the empty composer")
-
-        pasteboard.clearContents()
-        pasteboard.setString("Pasted question", forType: .string)
-        command("v", on: composer)
-        #expect(client.drafts[chat] == "Pasted question")
-
-        command("a", on: composer)
-        pasteboard.clearContents()
-        command("c", on: composer)
-        #expect(pasteboard.string(forType: .string) == "Pasted question")
     }
 
     /// Performs the main menu item bound to Command-<key> on the composer, as AppKit does for that keystroke.
@@ -665,7 +669,7 @@ struct NativeChatTests {
     }
 }
 
-/// The widget in a real window, driven by real events.
+/// The widget in a real window the owner never sees, driven by real events.
 @MainActor
 final class NativeChatWindow: NSWindow {
     override var canBecomeKey: Bool { true }
@@ -679,8 +683,7 @@ final class NativeChatWindow: NSWindow {
     }
 
     init<Content: View>(_ root: Content, fit: Bool = false) {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.prohibited)
+        _ = NSApplication.shared
         let host = NSHostingView(rootView: fit ? AnyView(root) : AnyView(root.frame(width: 440, height: 716, alignment: .top)))
         let size = fit ? host.fittingSize : NSSize(width: 440, height: 716)
         super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -688,8 +691,8 @@ final class NativeChatWindow: NSWindow {
         appearance = NSAppearance(named: .darkAqua)
         contentView = host
         setFrameOrigin(.zero)
+        hideFromOwner()
         orderFrontRegardless()
-        makeKey()
     }
 
     /// Resize to the content, as the floating panel does.

@@ -65,7 +65,7 @@ private struct ScheduleItem: View {
     }
 
     private var disclosure: some View {
-        Button { withAnimation(.easeInOut(duration: 0.2)) { unfolded.toggle() } } label: {
+        Button { unfolded.toggle() } label: {
             Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(.tertiary)
                 .rotationEffect(.degrees(unfolded ? 90 : 0))
                 .frame(width: SectionInset.text, height: 34)
@@ -106,6 +106,7 @@ private struct PastRunRow: View {
 /// One run: when it runs and how it went, everything it printed, and a question about it.
 struct RunPanel: View {
     @EnvironmentObject var client: DaemonClient
+    let visit: PanelVisit
     let schedule: ScheduleRow
     let run: ScheduleRunRow
     let onBack: () -> Void
@@ -113,6 +114,16 @@ struct RunPanel: View {
     let onAsked: (String) -> Void
     @State private var loadFailed = false
     @State private var composerFocused = true
+    @State private var position: ScrollPosition
+
+    init(visit: PanelVisit, schedule: ScheduleRow, run: ScheduleRunRow, onBack: @escaping () -> Void, onAsked: @escaping (String) -> Void) {
+        self.visit = visit
+        self.schedule = schedule
+        self.run = run
+        self.onBack = onBack
+        self.onAsked = onAsked
+        _position = State(initialValue: ScrollPosition(y: visit.runOffset))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -130,16 +141,18 @@ struct RunPanel: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14).padding(.vertical, 10)
             }
-            Composer(draft: DaemonClient.runDraft(run.id), placeholder: "Ask about this run in a new chat", focused: $composerFocused,
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, offset in visit.runOffset = offset }
+            Composer(visit: visit, draft: DaemonClient.runDraft(run.id), placeholder: "Ask about this run in a new chat", focused: $composerFocused,
                      canSend: client.online) {
                 if let chat = client.askAboutRun(run.id) { onAsked(chat) }
             }
         }
         // A run opened while it was going is read again once it ends.
         .task(id: run.status) {
-            guard run.status != .running else { return client.markRunSeen(run.id) }
+            guard run.status != .running else { return }
             while !Task.isCancelled {
-                if await client.loadRun(run.id) { return client.markRunSeen(run.id) }
+                if await client.loadRun(run.id) { return }
                 guard !Task.isCancelled else { return }
                 loadFailed = true
                 try? await Task.sleep(for: .seconds(1))
@@ -177,8 +190,18 @@ struct RunPanel: View {
             }
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
+            .overlay(alignment: .topLeading) { seenMark }
         } else {
             Text(loadFailed ? "Couldn't load this run. Retrying…" : "Loading run…").font(.system(size: 14)).foregroundStyle(.secondary)
         }
+    }
+
+    /// Marks the run seen once the start of its output is in view.
+    private var seenMark: some View {
+        Color.clear.frame(width: 1, height: 1)
+            .onScrollVisibilityChange(threshold: 1) { visible in
+                if visible { client.markRunSeen(run.id) }
+            }
+            .allowsHitTesting(false)
     }
 }

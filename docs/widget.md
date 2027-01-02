@@ -19,8 +19,17 @@ says what about. Three tabs hold the three kinds of work, each grouped its own w
 - **Open**, the tabs carry a yellow dot while something in them waits, so the two icons leave and the
   ticker takes their room.
 - Each tab reopens as it was left: the same chat or run, or its list at the same scroll position. An
-  open chat reopens at its latest message. Choosing the tab
-  already showing, or the back button, returns to its list. The chevron collapses and reopens in place.
+  open run keeps its reading position, and opening one from the list starts at its top. An open chat
+  returns to the passage that was showing, or to its newest text if it was following a reply. Opening
+  one from the list shows its latest message. Choosing the tab already showing, or the back button,
+  returns to its list. An open run stays open until then, even after newer runs push it off the list.
+- While the panel is open, the bar and tabs move only when a list or chat is too tall for the room
+  below them. The panel then moves up to fit and stays there for shorter content. Collapsing returns
+  the bar to its own place, where the owner put it, so after such a move the chevron moves away from the
+  pointer. A bar placed past the edge of the usable screen, such as beside the Dock, comes back inside
+  that edge once the panel opens or collapses.
+- A list changes in one step with the panel's height, without animation. Only the ticker and Jump to
+  latest move. With Reduce Motion on, the ticker stays at its start and the jump is immediate.
 - **New chat** is the first row of Chats, the plus in an open chat, and the right-click menu. It reuses
   an empty chat.
 
@@ -28,7 +37,7 @@ says what about. Three tabs hold the three kinds of work, each grouped its own w
 | --- | --- | --- |
 | Sessions | coding-agent and terminal `oo` sessions | the needs-you section |
 | Chats | chats that began in the widget | the latest reply, or a failure to reply, is unread |
-| Scheduled | one per schedule | a result the owner has not opened |
+| Scheduled | one per schedule | a result the owner has not seen |
 
 ## Sessions
 
@@ -101,8 +110,9 @@ owner opens it. A chat marked done outside the widget never counts as waiting.
 An open chat is a thread over a composer. An open chat or run always
 makes the panel 760 tall, or less on a short screen so the composer stays in view. The height never
 follows the content, so the composer stays put. Lists are as tall as their rows.
-Unsent text survives collapsing and switching. Return sends and Shift-Return inserts a newline. The
-composer takes the standard Edit commands and opts out of Writing Tools, whose badge otherwise sits
+Unsent text survives collapsing and switching, and the next keystroke lands where the caret or
+selection was left. Opening a chat or run from its list puts the caret at the end of its unsent
+text. Text too tall for the composer opens scrolled to that place. Return sends and Shift-Return inserts a newline. The composer takes the standard Edit commands and opts out of Writing Tools, whose badge otherwise sits
 at its caret. During onboarding the panel shows setup instructions instead of the tabs. The chat
 answers in plain text; tool and skill activity stays out of it.
 
@@ -119,6 +129,10 @@ message settles near the top with a sliver of the previous turn above it, and th
 into the room below. The view follows the reply only while the owner is at the live edge;
 scrolling away or dragging to select releases it, and Jump to latest returns to the edge. These
 rules read scroll phase and geometry, which is why the widget needs macOS 15.
+
+A return resumes those rules where they were. A sent message keeps its place and the room below it. A
+released view shows the same passage at the same height, even when earlier text changed height, and
+offers Jump to latest. A reply that arrived meanwhile stays unread until its end is visible.
 
 A turn reads Sending until the daemon acknowledges it, then Working with its elapsed time. Each turn
 reserves one line for status, including after completion, so a status change keeps the reply in place. Stop
@@ -140,7 +154,12 @@ shows the end of what it printed (the daemon keeps the last 32 KB), and its erro
 
 A failed or cut-off run waits on the owner, and so does one that printed something. A run that
 succeeded and printed nothing does not. The row shows and opens the newest result that waits, even behind newer runs that
-printed nothing. Opening a run clears it and every run before it.
+printed nothing.
+
+A run is marked seen when the start of its output, or the line saying it failed or printed nothing,
+is visible in the open run; reading to the end is not required. That clears it and every run before
+it. A run left before its output shows stays unread, and a run opened while it is going clears
+nothing until its result shows.
 
 A scheduled run's own conversation cannot be continued, because its thread began outside the widget.
 The composer under a run asks about it in a new chat instead: the question carries the run's

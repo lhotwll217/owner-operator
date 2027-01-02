@@ -87,12 +87,13 @@ private struct NewChatRow: View {
 /// height the panel gives it.
 struct ChatPanel: View {
     @EnvironmentObject var client: DaemonClient
-    let chatId: String
+    let visit: PanelVisit
     let onBack: () -> Void
     let onNew: () -> Void
     @State private var loadFailed = false
     @State private var composerFocused = true
 
+    private var chatId: String { visit.id }
     private var turns: [ChatTurn]? { client.chatTurns[chatId] }
     private var isNew: Bool { turns?.isEmpty == true && client.chatRow(chatId) == nil }
 
@@ -102,9 +103,9 @@ struct ChatPanel: View {
                 if !isNew { NavButton(systemName: "plus", help: "New chat", action: onNew) }
             }
             if !client.online { reconnecting }
-            ThreadView(chatId: chatId, loadFailed: loadFailed)
+            ThreadView(chatId: chatId, reading: visit.reading, loadFailed: loadFailed)
                 .opacity(client.online ? 1 : 0.55)
-            Composer(draft: chatId, placeholder: "Message", focused: $composerFocused,
+            Composer(visit: visit, draft: chatId, placeholder: "Message", focused: $composerFocused,
                      canSend: client.canSend(in: chatId), send: { client.sendDraft(chatId) },
                      stop: client.runningChats.contains(chatId) ? { client.stop(chatId) } : nil)
         }
@@ -183,24 +184,52 @@ struct NavButton: View {
     }
 }
 
+/// How an open chat is being read. It lives on the visit, so a return resumes it.
+@Observable
+final class ChatReading {
+    /// What is at the top of the viewport: a turn, and how far below its start.
+    struct Passage {
+        let turn: String
+        let depth: CGFloat
+        /// Where that is in the thread, so the first frame of a return can start there.
+        var offset: CGFloat
+    }
+
+    var follow = ScrollFollow()
+    /// The turn the owner sent while watching, given a viewport of room so it reads from its start.
+    var anchored: String?
+    @ObservationIgnored var passage: Passage?
+    /// The turns watched while running. Each keeps the status line's space once it ends, so its reply does not move.
+    @ObservationIgnored var watched: Set<String> = []
+}
+
 /// The thread, scrolled by the Message Scroller rules: the owner's new message settles near the
 /// top with a sliver of the previous turn above it, the reply streams into the room below, the view
 /// follows only at the live edge, and any scroll or selection away from it holds the view still.
 struct ThreadView: View {
     @EnvironmentObject var client: DaemonClient
     let chatId: String
+    let reading: ChatReading
     let loadFailed: Bool
 
     /// How much of the previous turn stays in view above a new message.
     static let peek: CGFloat = 36
 
-    @State private var position = ScrollPosition(edge: .bottom)
-    @State private var follow = ScrollFollow()
+    private static let content = "thread"
+
+    @State private var position: ScrollPosition
+    @State private var layout = ThreadLayout()
     @State private var readerScrolling = false
     @State private var atLiveEdge = true
     @State private var viewport: CGFloat = 0
-    /// The turn the owner sent while watching, given a viewport of room so it reads from its start.
-    @State private var anchored: String?
+
+    init(chatId: String, reading: ChatReading, loadFailed: Bool) {
+        self.chatId = chatId
+        self.reading = reading
+        self.loadFailed = loadFailed
+        let resumed = reading.follow.following ? nil : reading.passage
+        _position = State(initialValue: resumed.map { ScrollPosition(y: $0.offset) } ?? ScrollPosition(edge: .bottom))
+    }
 
     private var turns: [ChatTurn] { client.chatTurns[chatId] ?? [] }
 
@@ -218,12 +247,17 @@ struct ThreadView: View {
                     Text(stamp).font(.system(size: 11)).foregroundStyle(ChatPalette.tertiary)
                         .frame(maxWidth: .infinity).padding(.top, 6)
                     ForEach(turns) { turn in
-                        TurnView(chatId: chatId, turn: turn)
-                            .frame(minHeight: turn.id == anchored ? max(0, viewport - Self.peek - 18) : nil, alignment: .top)
+                        TurnView(chatId: chatId, reading: reading, turn: turn)
+                            .frame(minHeight: turn.id == reading.anchored ? max(0, viewport - Self.peek - 18) : nil, alignment: .top)
+                            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(Self.content)).minY }) { top in
+                                layout.tops[turn.id] = top
+                                hold(turn.id, at: top)
+                            }
                     }
                 }
                 .padding(.horizontal, 14).padding(.bottom, 8)
-                .simultaneousGesture(DragGesture(minimumDistance: 3).onChanged { _ in follow.release() })
+                .coordinateSpace(.named(Self.content))
+                .simultaneousGesture(DragGesture(minimumDistance: 3).onChanged { _ in release() })
             }
             .scrollPosition($position)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -235,21 +269,26 @@ struct ThreadView: View {
             .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { old, new in
                 viewport = new.containerSize.height
                 atLiveEdge = ScrollFollow.atLiveEdge(offset: new.visibleRect.minY, viewport: new.visibleRect.height, content: new.contentSize.height)
-                follow.observe(atLiveEdge: atLiveEdge, readerScrolling: readerScrolling && old.visibleRect.minY != new.visibleRect.minY)
-                if new.contentSize.height > old.contentSize.height, follow.following, !readerScrolling {
+                reading.follow.observe(atLiveEdge: atLiveEdge, readerScrolling: readerScrolling && old.visibleRect.minY != new.visibleRect.minY)
+                if new.contentSize.height > old.contentSize.height, reading.follow.following, !readerScrolling {
                     position.scrollTo(edge: .bottom)
+                }
+                layout.offset = new.visibleRect.minY
+                // When the text above the passage changes height, `hold` puts the passage back.
+                if old.visibleRect.minY != new.visibleRect.minY, readerScrolling || old.contentSize == new.contentSize {
+                    reading.passage = layout.passage(in: turns)
                 }
             }
             .onChange(of: turns.last?.id) {
                 guard let last = turns.last, last.phase == .sending else { return }
-                anchored = last.id
-                follow.engage()
+                reading.anchored = last.id
+                reading.follow.engage()
                 position.scrollTo(edge: .bottom)
             }
             .overlay(alignment: .bottom) {
-                if !atLiveEdge || !follow.following {
+                if !atLiveEdge || !reading.follow.following {
                     Button {
-                        follow.engage()
+                        reading.follow.engage()
                         withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(edge: .bottom) }
                     } label: {
                         Image(systemName: "arrow.down")
@@ -266,6 +305,20 @@ struct ThreadView: View {
                 }
             }
         }
+    }
+
+    /// Selecting text holds what shows.
+    private func release() {
+        reading.follow.release()
+        reading.passage = layout.passage(in: turns)
+    }
+
+    /// Keeps the passage being read where it is when the turns above it change height.
+    private func hold(_ turn: String, at top: CGFloat) {
+        guard !reading.follow.following, var passage = reading.passage, passage.turn == turn else { return }
+        passage.offset = top + passage.depth
+        reading.passage = passage
+        position.scrollTo(y: passage.offset)
     }
 
     private var hello: some View {
@@ -289,13 +342,24 @@ struct ThreadView: View {
     }
 }
 
+/// How far the thread is scrolled and where each turn starts in it. Not observed: a layout redraws nothing.
+private final class ThreadLayout {
+    var offset: CGFloat = 0
+    var tops: [String: CGFloat] = [:]
+
+    func passage(in turns: [ChatTurn]) -> ChatReading.Passage? {
+        let starts = turns.compactMap { turn in tops[turn.id].map { (turn: turn.id, top: $0) } }
+        return (starts.last { $0.top <= offset } ?? starts.first)
+            .map { ChatReading.Passage(turn: $0.turn, depth: offset - $0.top, offset: offset) }
+    }
+}
+
 /// One question as the owner's bubble, then its reply or how the turn ended.
 struct TurnView: View {
     @EnvironmentObject var client: DaemonClient
     let chatId: String
+    let reading: ChatReading
     let turn: ChatTurn
-    /// A turn watched to its end keeps the status line's space, so its reply does not move.
-    @State private var watched = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -327,7 +391,7 @@ struct TurnView: View {
                     .padding(.trailing, 8)
                     .overlay(alignment: .bottomLeading) { if !failed { seenMark } }
             }
-            if !completed || watched {
+            if !completed || reading.watched.contains(turn.id) {
                 outcome
                     .lineLimit(1)
                     .frame(height: 18)
@@ -335,7 +399,7 @@ struct TurnView: View {
             }
         }
         .onChange(of: turn.isRunning, initial: true) { _, running in
-            if running { watched = true }
+            if running { reading.watched.insert(turn.id) }
         }
     }
 
@@ -422,6 +486,7 @@ struct WorkingLine: View {
 /// while a turn runs. Without the connection both wait, and typing still works.
 struct Composer: View {
     @EnvironmentObject var client: DaemonClient
+    let visit: PanelVisit
     /// The unsent text's key in `DaemonClient.drafts`.
     let draft: String
     let placeholder: String
@@ -444,7 +509,7 @@ struct Composer: View {
                 .hidden()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay {
-                    MessageEditor(text: text, focused: focused, send: send)
+                    MessageEditor(visit: visit, text: text, focused: focused, send: send)
                 }
                 .overlay(alignment: .topLeading) {
                     if text.wrappedValue.isEmpty {
@@ -471,6 +536,7 @@ struct Composer: View {
 
 // SwiftUI submits modified Return from a vertical TextField before its key handlers run.
 private struct MessageEditor: NSViewRepresentable {
+    let visit: PanelVisit
     @Binding var text: String
     var focused: Binding<Bool>
     let send: () -> Void
@@ -481,7 +547,6 @@ private struct MessageEditor: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         let editor = Editor(frame: .zero)
-        editor.delegate = context.coordinator
         editor.drawsBackground = false
         editor.isRichText = false
         editor.allowsUndo = true
@@ -493,6 +558,12 @@ private struct MessageEditor: NSViewRepresentable {
         editor.font = .systemFont(ofSize: 14)
         editor.textColor = .labelColor
         editor.setAccessibilityLabel("Message")
+        editor.string = text
+        if let selection = visit.selection, NSMaxRange(selection) <= (text as NSString).length {
+            editor.setSelectedRange(selection)
+        }
+        // Setting the text moves the caret, which a delegate would record over the visit's selection.
+        editor.delegate = context.coordinator
         scroll.documentView = editor
         return scroll
     }
@@ -509,6 +580,15 @@ private struct MessageEditor: NSViewRepresentable {
     final class Editor: NSTextView {
         var send: (() -> Void)?
         var wantsFocus = false
+        private var placed = false
+
+        /// A draft taller than the composer opens at its selection, which has no place before this first layout.
+        override func layout() {
+            super.layout()
+            guard !placed, visibleRect.height > 0 else { return }
+            placed = true
+            scrollRangeToVisible(selectedRange())
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -542,6 +622,11 @@ private struct MessageEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let editor = notification.object as? Editor else { return }
             view.text = editor.string
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let editor = notification.object as? Editor else { return }
+            view.visit.selection = editor.selectedRange()
         }
 
         func textDidBeginEditing(_ notification: Notification) { view.focused.wrappedValue = true }

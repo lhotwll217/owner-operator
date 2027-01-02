@@ -131,15 +131,16 @@ struct ScheduleTests {
     @Test @MainActor func anOpenRunStaysOpenWhenItLeavesTheList() async throws {
         let stub = StubChatGateway()
         await stub.set(schedules: schedulesJSON, runs: runsJSON)
-        await stub.set(runDetail: #"{"id":"ci1","stdoutTail":"x","stderrTail":null}"#)
         let client = ChatTests().client(stub)
         #expect(!client.schedulesLoaded)
         await client.refresh()
         #expect(client.schedulesLoaded)
-        #expect(await client.loadRun("ci1"))
+        client.setOpenRun("ci1")
         await stub.set(schedules: schedulesJSON, runs: "[]")
         await client.refresh()
         #expect(client.scheduleRun("ci1")?.schedule.name == "Check CI on main" && client.scheduleRun("am1") == nil)
+        client.setOpenRun(nil)
+        #expect(client.scheduleRun("ci1") == nil)
     }
 
     @Test @MainActor func schedulesListLastRunFirstAndOpeningTheLatestClearsTheOlder() async throws {
@@ -301,7 +302,7 @@ struct NativePanelTests {
         let client = ChatTests().client(stub)
         await client.refresh()
         let run = try #require(client.scheduleRun("ci1"))
-        let window = NativeChatWindow(RunPanel(schedule: run.schedule, run: run.run, onBack: {}, onAsked: { _ in }).environmentObject(client))
+        let window = NativeChatWindow(RunPanel(visit: PanelVisit(run.run.id), schedule: run.schedule, run: run.run, onBack: {}, onAsked: { _ in }).environmentObject(client))
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(300))
         #expect(await stub.posts.isEmpty, "a run that has not loaded stays unread")
@@ -317,11 +318,11 @@ struct NativePanelTests {
         let client = ChatTests().client(stub)
         await client.refresh()
         let run = try #require(client.scheduleRun("ci1"))
-        let window = NativeChatWindow(RunPanel(schedule: run.schedule, run: run.run, onBack: {}, onAsked: { _ in }).environmentObject(client))
+        let window = NativeChatWindow(RunPanel(visit: PanelVisit(run.run.id), schedule: run.schedule, run: run.run, onBack: {}, onAsked: { _ in }).environmentObject(client))
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(200))
         let composer = try #require(window.firstResponder as? NSTextView, "a run opens ready to ask about, as a chat does")
-        // Focus it as a click does. A test window that is not key swallows the click itself.
+        // Focus it as a click does.
         window.makeFirstResponder(nil)
         window.makeFirstResponder(composer)
         await stub.set(schedules: "[]", runs: "[]")
