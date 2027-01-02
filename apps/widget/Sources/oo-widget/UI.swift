@@ -120,6 +120,24 @@ struct WidgetRoot: View {
     /// A reply growing inside a detail view must not move its composer.
     private var openHeight: CGFloat { max(0, min(760 - Self.barHeight, panelScreen.room) - PanelTabs.height) }
 
+    private struct Destination: Equatable {
+        let height: CGFloat
+        let navigation: PanelNav
+        let chats: Set<ChatGroupKind>
+        let sessions: Set<SessionSection>
+        let schedule: String?
+    }
+
+    private var navigation: Binding<PanelNav> {
+        Binding(get: { nav }, set: { next in
+            if next != nav {
+                panelScreen.panel?.interrupt()
+                if nav.open && next.open && !reduceMotion { panelScreen.panel?.captureOutgoing() }
+                nav = next
+            }
+        })
+    }
+
     var body: some View {
         ZStack(alignment: panelScreen.above ? .bottom : .top) {
             if nav.open || panelScreen.settledHeight != Self.barHeight {
@@ -127,27 +145,31 @@ struct WidgetRoot: View {
                     if client.setupRequired {
                         setupRequired
                     } else {
-                        if !panelScreen.above { PanelTabs(nav: $nav) }
+                        if !panelScreen.above { PanelTabs(nav: navigation) }
                         switch nav.tab {
                         case .sessions: sessions
                         case .chats: chats
                         case .scheduled: scheduled
                         }
-                        if panelScreen.above { PanelTabs(nav: $nav) }
+                        if panelScreen.above { PanelTabs(nav: navigation) }
                     }
                 }
                 .padding(panelScreen.above ? .bottom : .top, Self.barHeight)
             }
-            CompactBar(nav: $nav)
+            CompactBar(nav: navigation)
         }
         .environment(\.panelAbove, panelScreen.above)
         .environment(\.detailVisible, nav.open && (panelScreen.panel == nil ||
             panelScreen.settledHeight == (openHeight + PanelTabs.height + Self.barHeight).rounded(.up)))
         .frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGFloat.self) { nav.open ? $0.size.height : Self.barHeight } action: { height in
+        .onGeometryChange(for: Destination.self) {
+            Destination(height: nav.open ? $0.size.height : Self.barHeight, navigation: nav,
+                        chats: foldedChats, sessions: foldedSessions, schedule: unfoldedSchedule)
+        } action: { destination in
+            let height = destination.height
             let reduced = reduceMotion
-            panelScreen.panel?.clipFold(at: height)
+            panelScreen.panel?.clipOutgoing(at: height)
             DispatchQueue.main.async {
                 panelScreen.panel?.resize(to: height, reduced: reduced)
             }
@@ -161,7 +183,7 @@ struct WidgetRoot: View {
         .overlay(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous).strokeBorder(.white.opacity(0.08)))
         .contextMenu {
             Button("New chat", action: newChat)
-            Button(nav.open ? "Collapse" : "Expand") { nav.open.toggle() }
+            Button(nav.open ? "Collapse" : "Expand") { navigation.wrappedValue.open.toggle() }
             Divider()
             Button("Quit oo-widget") { NSApp.terminate(nil) }
         }
@@ -189,19 +211,26 @@ struct WidgetRoot: View {
 
     @ViewBuilder private var chats: some View {
         if let visit = nav.chatVisit {
-            ChatPanel(visit: visit, onBack: { nav.back() }, onNew: newChat).frame(height: openHeight).id(visit)
+            ChatPanel(visit: visit, onBack: { navigation.wrappedValue.back() }, onNew: newChat).frame(height: openHeight).id(visit)
         } else if !client.online {
             offline
         } else {
             PanelList(tab: .chats, scroll: scroll, maxHeight: listHeight, fromBottom: panelScreen.above) {
-                ChatList(onOpen: { nav.openChat($0) }, onNew: newChat, isOpen: { isOpen($0, in: $foldedChats) }, query: $chatQuery)
+                ChatList(onOpen: { nav.openChat($0) }, onNew: newChat, isOpen: { kind in
+                    let binding = isOpen(kind, in: $foldedChats)
+                    return Binding(get: { binding.wrappedValue }, set: { open in
+                        if panelScreen.above && kind == .today { scroll.offsets[.chats] = nil }
+                        binding.wrappedValue = open
+                    })
+                }, query: $chatQuery)
             }
+            .id(panelScreen.above && foldedChats.contains(.today))
         }
     }
 
     @ViewBuilder private var scheduled: some View {
         if let visit = nav.runVisit, let (schedule, row) = client.scheduleRun(visit.id) {
-            RunPanel(visit: visit, schedule: schedule, run: row, onBack: { nav.back() }, onAsked: { nav.openChat($0) }).frame(height: openHeight).id(visit)
+            RunPanel(visit: visit, schedule: schedule, run: row, onBack: { navigation.wrappedValue.back() }, onAsked: { nav.openChat($0) }).frame(height: openHeight).id(visit)
         } else if !client.online {
             offline
         } else {
@@ -218,7 +247,7 @@ struct WidgetRoot: View {
                 if open {
                     folded.wrappedValue.remove(kind)
                 } else {
-                    if !reduceMotion { panelScreen.panel?.captureFold() }
+                    if !reduceMotion { panelScreen.panel?.captureOutgoing() }
                     folded.wrappedValue.insert(kind)
                 }
             }

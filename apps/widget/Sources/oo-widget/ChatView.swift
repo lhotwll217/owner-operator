@@ -586,8 +586,11 @@ private struct MessageEditor: NSViewRepresentable {
         context.coordinator.view = self
         guard let editor = scroll.documentView as? Editor else { return }
         if editor.string != text { editor.string = text }
-        editor.send = send
+        editor.send = context.environment.detailVisible ? send : nil
         editor.wantsFocus = context.environment.detailVisible && focused.wrappedValue
+        if !context.environment.detailVisible, editor.window?.firstResponder === editor {
+            editor.window?.makeFirstResponder(nil)
+        }
         editor.updateFocus()
     }
 

@@ -63,13 +63,15 @@ struct MotionTests {
         #expect(panel.frame.minX == moved.x && panel.frame.maxY == moved.y)
     }
 
-    @Test func aBottomFoldReversesAtTheSameScreenPoint() async throws {
-        let panel = try await HiddenPanel()
+    @Test(arguments: [false, true])
+    func aBottomFoldReversesAtTheSameScreenPoint(reduced: Bool) async throws {
+        let panel = try await HiddenPanel(reduceMotion: reduced)
         defer { panel.close() }
         panel.placeAtBottom()
         await panel.settle()
         await panel.click(NSPoint(x: 371, y: 22))
         let open = panel.frame
+        let initial = panel.newestChat
         let today = NSPoint(x: 100, y: 153)
         panel.pressFromBottom(today)
         for _ in 0..<100 where panel.frame.height >= open.height - 10 {
@@ -80,7 +82,12 @@ struct MotionTests {
         panel.pressFromBottom(today)
         await panel.settle()
         #expect(panel.frame == open)
-        await panel.click(NSPoint(x: 422, y: open.height - 22))
+        #expect((panel.newestChat == initial) == true)
+        panel.pressFromBottom(today)
+        await panel.settle()
+        #expect(panel.frame.height < 200)
+        panel.pressFromBottom(NSPoint(x: 422, y: 22))
+        await panel.settle()
         #expect(panel.frame.height == 44)
     }
 
@@ -101,12 +108,37 @@ struct MotionTests {
         for _ in 0..<100 where panel.frame.height == list.height { try await Task.sleep(for: .milliseconds(5)) }
         #expect(panel.frame.height > list.height)
         #expect(!(panel.window.firstResponder is NSTextView))
-        await panel.click(NSPoint(x: 22, y: 100))
+        let interrupted = panel.frame.height
+        panel.press(NSPoint(x: 22, y: 100))
+        for _ in 0..<38 {
+            try await Task.sleep(for: .milliseconds(10))
+            #expect(panel.frame.height <= interrupted)
+        }
         #expect(panel.frame == list)
         #expect(await panel.stub.posts.isEmpty)
         await panel.click(run)
         await ChatTests().until { await panel.stub.posts.contains { $0.path.hasSuffix("/seen") } }
         #expect(await panel.stub.posts.map(\.path) == ["/schedule-runs/r1/seen"])
+    }
+
+    @Test func shorterTabKeepsOutgoingRowsUntilTheEdgePasses() async throws {
+        let panel = try await HiddenPanel()
+        defer { panel.close() }
+        await panel.click(NSPoint(x: 371, y: 22))
+        let rows = panel.outgoingRows
+        panel.press(sessionsTab)
+        var samples = 0
+        for _ in 0..<30 where panel.frame.height > 450 {
+            let pixels = zip(panel.outgoingRows.joined(), rows.joined())
+            let ink = pixels.filter { $0.0 > 100 || $0.1 > 100 }
+            let matching = ink.filter { $0.0 > 100 && $0.1 > 100 }
+            #expect(ink.count > 30 && matching.count * 2 > ink.count, "The same letters remain under the clip")
+            samples += 1
+            try await Task.sleep(for: .milliseconds(8))
+        }
+        #expect(samples > 1)
+        await panel.settle()
+        #expect(panel.frame.height < 300)
     }
 
     @Test func aSectionRevealsItsRowsAsThePanelGrows() async throws {
@@ -260,6 +292,14 @@ private final class HiddenPanel {
             with: .mouseMoved, location: location, modifierFlags: [], timestamp: time, windowNumber: window.windowNumber,
             context: nil, eventNumber: 1, clickCount: 0, pressure: 0)!)
         await settle()
+    }
+
+    var outgoingRows: Picture {
+        picture(NSRect(x: 40, y: 310, width: 145, height: 95))
+    }
+
+    var newestChat: Picture {
+        picture(NSRect(x: 38, y: frame.height - 207, width: 140, height: 100))
     }
 
     var hasChatControls: Bool {
