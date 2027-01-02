@@ -37,6 +37,11 @@ private actor RunGateway {
         for index in runs.indices where runs[index].id == id { (runs[index].running, runs[index].unread) = (false, true) }
     }
 
+    /// A newer result of the same schedule takes this run's place in the list, as the daemon's limit does.
+    func pushOffTheList(_ id: String) {
+        for index in runs.indices where runs[index].id == id { runs[index] = Run(id: "a2", schedule: runs[index].schedule, hour: 13, unread: true) }
+    }
+
     func unread(_ id: String) -> Bool { runs.contains { $0.id == id && $0.unread } }
 
     func hold(_ run: String) { held.insert(run) }
@@ -63,9 +68,9 @@ private actor RunGateway {
 
     /// As the daemon does: a seen run covers every result of its schedule that finished by then.
     func post(_ path: String) {
-        guard path.hasPrefix("/schedule-runs/"), path.hasSuffix("/seen"),
-              let run = runs.first(where: { $0.id == path.components(separatedBy: "/")[2] }) else { return }
-        seen.append(run.id)
+        guard path.hasPrefix("/schedule-runs/"), path.hasSuffix("/seen") else { return }
+        seen.append(path.components(separatedBy: "/")[2])
+        guard let run = runs.first(where: { $0.id == seen.last }) else { return }
         for index in runs.indices where runs[index].schedule == run.schedule && runs[index].hour <= run.hour { runs[index].unread = false }
     }
 }
@@ -281,6 +286,49 @@ struct RunContinuityTests {
         await window.settle()
         await comeBack(from: .tab, window)
         await expectSeen(["a1"], gateway)
+    }
+
+    @Test(arguments: [Exit.tab, .collapse], [true, false])
+    func aRunThatLeavesTheListBeforeItLoadsStaysOpenUntilBack(exit: Exit, loadsWhileAway: Bool) async throws {
+        let (gateway, client, window) = await open(holding: "a1")
+        defer { window.close() }
+        await openRow(0, in: window)
+        #expect(await gateway.isLoading("a1"))
+        for (character, code) in [("a", 0), ("b", 11), ("c", 8), ("d", 2)] as [(String, UInt16)] { window.press(character, code: code) }
+        try #require(window.firstResponder as? NSTextView).setSelectedRange(NSRange(location: 1, length: 2))
+
+        leave(exit, window)
+        await window.settle()
+        await gateway.pushOffTheList("a1")
+        await client.refresh()
+        #expect(client.schedules.flatMap(\.runs).map(\.id).contains("a1") == false)
+        if loadsWhileAway {
+            await gateway.finishLoading("a1")
+            await ChatTests().until { client.runDetails["a1"] != nil }
+            await window.settle()
+        }
+        await expectSeen([], gateway)
+
+        await comeBack(from: exit, window)
+        let composer = try #require(window.firstResponder as? NSTextView, "the run is open")
+        #expect(composer.selectedRange() == NSRange(location: 1, length: 2))
+        window.press("X", code: 7)
+        #expect(client.drafts[DaemonClient.runDraft("a1")] == "aXd")
+        if !loadsWhileAway {
+            await expectSeen([], gateway)
+            await gateway.finishLoading("a1")
+        }
+        await ChatTests().until { await !gateway.seen.isEmpty }
+        await window.settle()
+        leave(exit, window)
+        await window.settle()
+        await comeBack(from: exit, window)
+        await expectSeen(["a1"], gateway)
+        #expect(await gateway.unread("a2"), "the newer result has not been shown")
+
+        leave(.back, window)
+        await window.settle()
+        #expect(!(window.firstResponder is NSTextView), "the list is showing")
     }
 
     /// Open the run that is going. Its schedule's row opens the older result that waits, so this
