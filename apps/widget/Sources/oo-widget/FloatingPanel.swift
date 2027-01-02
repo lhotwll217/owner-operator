@@ -83,7 +83,6 @@ final class FloatingPanel: NSPanel {
         present(min(frame.height, bar.height + panelScreen.room))
     }
 
-    // The destination is live immediately. Only pixels outside it can survive until the edge passes.
     func interrupt() {
         timer?.invalidate()
     }
@@ -97,8 +96,10 @@ final class FloatingPanel: NSPanel {
         pendingImage = image
     }
 
+    // A collapse clips the current composition, including a shrink already in progress.
     func clipOutgoing(at height: CGFloat) {
         interrupt()
+        if height == bar.height { return }
         outgoing.image = nil
         outgoing.frame = .zero
         defer { pendingImage = nil }

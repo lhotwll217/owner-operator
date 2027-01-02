@@ -47,7 +47,14 @@ struct MotionTests {
         #expect(middle.height > 44 && middle.height < 500)
         panel.press(chevron)
         #expect(panel.frame == middle)
-        await panel.settle()
+        var previous = middle.height
+        let deadline = ContinuousClock.now + .seconds(2)
+        while panel.frame.height > bar.height && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(8))
+            #expect(panel.frame.height <= previous)
+            #expect(panel.frame.maxY == bar.maxY)
+            previous = panel.frame.height
+        }
         #expect(panel.frame == bar)
     }
 
@@ -151,6 +158,53 @@ struct MotionTests {
         #expect(await panel.resizesInSteps { panel.press(today) })
     }
 
+    @Test(arguments: [false, true])
+    func aScheduleFoldsFromTheSamePointAboveTheBar(reduced: Bool) async throws {
+        let panel = try await HiddenPanel(reduceMotion: reduced)
+        defer { panel.close() }
+        panel.placeAtBottom()
+        await panel.settle()
+        panel.pressFromBottom(chevron)
+        await panel.settle()
+        panel.pressFromBottom(scheduledTab)
+        await panel.settle()
+        let list = panel.frame
+        let disclosure = NSPoint(x: 18, y: list.height - 23)
+        panel.pressFromBottom(disclosure)
+        for _ in 0..<100 where panel.frame.height <= list.height + 5 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(panel.frame.height > list.height + 5)
+        panel.pressFromBottom(disclosure)
+        await panel.settle()
+        #expect(panel.frame == list)
+        panel.pressFromBottom(disclosure)
+        await panel.settle()
+        #expect(panel.frame.height > list.height + 60)
+        panel.pressFromBottom(disclosure)
+        await panel.settle()
+        #expect(panel.frame == list)
+    }
+
+    @Test func collapseDuringShrinkKeepsTheVisibleRows() async throws {
+        let panel = try await HiddenPanel()
+        defer { panel.close() }
+        await panel.click(NSPoint(x: 371, y: 22))
+        let full = panel.frame
+        panel.press(sessionsTab)
+        for _ in 0..<100 where panel.frame == full { try await Task.sleep(for: .milliseconds(5)) }
+        let rows = panel.outgoingRows
+        panel.press(chevron)
+        for _ in 0..<20 where panel.frame.height > 450 {
+            #expect((panel.outgoingRows == rows) == true)
+            try await Task.sleep(for: .milliseconds(8))
+        }
+        await panel.settle()
+        #expect(panel.frame.height == 44)
+        await panel.click(chevron)
+        #expect(panel.frame.height > 100 && panel.frame.height < full.height)
+    }
+
     @Test func aScheduleRevealsItsOtherRuns() async throws {
         let panel = try await HiddenPanel()
         defer { panel.close() }
@@ -224,6 +278,7 @@ private final class HiddenPanel {
     let stub = StubChatGateway()
     let client: DaemonClient
     let window: FloatingPanel
+    let screen = PanelScreen()
     private let host: NSViewController
 
     var frame: NSRect { window.frame }
@@ -245,7 +300,6 @@ private final class HiddenPanel {
             runs: "[" + (0..<4).map { #"{"id":"r\#($0)","scheduleId":"ci","status":"completed","startedAt":"\#(now)","finishedAt":"\#(now)","error":null,"preview":"Run \#($0)","unread":false}"# }.joined(separator: ",") + "]")
         client = ChatTests().client(stub)
         await client.refresh()
-        let screen = PanelScreen()
         let root = WidgetRoot().environmentObject(client).environmentObject(screen)
         // `accessibilityReduceMotion` is read-only, and the system setting belongs to the owner.
         let host = NSHostingController(rootView: root.environment(\._accessibilityReduceMotion, reduceMotion))
@@ -260,7 +314,15 @@ private final class HiddenPanel {
 
     func close() { window.orderOut(nil); window.close() }
 
-    func settle() async { try? await Task.sleep(for: .milliseconds(400)) }
+    func settle() async {
+        try? await Task.sleep(for: .milliseconds(150))
+        let deadline = ContinuousClock.now + .seconds(3)
+        while screen.settledHeight == nil && ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(screen.settledHeight == frame.height)
+        try? await Task.sleep(for: .milliseconds(50))
+    }
 
     @discardableResult func placeAtBottom() -> NSRect {
         window.placeBar(at: NSPoint(x: 300, y: NSScreen.main!.visibleFrame.minY + 16 + frame.height))

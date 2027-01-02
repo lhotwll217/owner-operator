@@ -32,6 +32,7 @@ struct ScheduleList: View {
 }
 
 private struct ScheduleItem: View {
+    @Environment(\.panelAbove) private var above
     let schedule: ScheduleRow
     let onOpen: (String) -> Void
     @Binding var unfolded: Bool
@@ -41,6 +42,7 @@ private struct ScheduleItem: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if above { otherRuns }
             TimelineView(.periodic(from: .now, by: running ? 1 : 60)) { context in
                 ItemRow(icon: "calendar", title: schedule.name, age: headline.map(age) ?? "",
                         mark: schedule.waiting ? .waiting : running ? .working : .none,
@@ -53,21 +55,25 @@ private struct ScheduleItem: View {
             .overlay(alignment: .topLeading) {
                 if schedule.runs.count > 1 { disclosure }
             }
-            if unfolded {
-                VStack(spacing: 0) {
-                    ForEach(schedule.runs.filter { $0.id != headline?.id }) { run in
-                        PastRunRow(run: run, age: age(run)) { onOpen(run.id) }
-                    }
+            if !above { otherRuns }
+        }
+    }
+
+    @ViewBuilder private var otherRuns: some View {
+        if unfolded {
+            VStack(spacing: 0) {
+                ForEach(schedule.runs.filter { $0.id != headline?.id }) { run in
+                    PastRunRow(run: run, age: age(run)) { onOpen(run.id) }
                 }
-                .padding(.bottom, 6)
             }
+            .padding(.bottom, 6)
         }
     }
 
     private var disclosure: some View {
         Button { unfolded.toggle() } label: {
             Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(.tertiary)
-                .rotationEffect(.degrees(unfolded ? 90 : 0))
+                .rotationEffect(.degrees(unfolded ? (above ? -90 : 90) : 0))
                 .frame(width: SectionInset.text, height: 34)
                 .contentShape(Rectangle())
         }

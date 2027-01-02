@@ -212,6 +212,8 @@ final class ChatReading {
     /// The turn the owner sent while watching, given a viewport of room so it reads from its start.
     var anchored: String?
     @ObservationIgnored var passage: Passage?
+    // Reserve room for a streaming turn before scroll geometry arrives on return.
+    @ObservationIgnored var viewportHeight: CGFloat = 0
     /// The turns watched while running. Each keeps the status line's space once it ends, so its reply does not move.
     @ObservationIgnored var watched: Set<String> = []
 }
@@ -240,6 +242,7 @@ struct ThreadView: View {
         self.chatId = chatId
         self.reading = reading
         self.loadFailed = loadFailed
+        _viewport = State(initialValue: reading.viewportHeight)
         let resumed = reading.follow.following ? nil : reading.passage
         _position = State(initialValue: resumed.map { ScrollPosition(y: $0.offset) } ?? ScrollPosition(edge: .bottom))
     }
@@ -281,6 +284,7 @@ struct ThreadView: View {
             }
             .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { old, new in
                 viewport = new.containerSize.height
+                if viewport > 0 { reading.viewportHeight = viewport }
                 atLiveEdge = ScrollFollow.atLiveEdge(offset: new.visibleRect.minY, viewport: new.visibleRect.height, content: new.contentSize.height)
                 reading.follow.observe(atLiveEdge: atLiveEdge, readerScrolling: readerScrolling && old.visibleRect.minY != new.visibleRect.minY)
                 if new.contentSize.height > old.contentSize.height, reading.follow.following, !readerScrolling {

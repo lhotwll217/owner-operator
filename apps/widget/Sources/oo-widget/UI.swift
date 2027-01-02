@@ -235,7 +235,13 @@ struct WidgetRoot: View {
             offline
         } else {
             PanelList(tab: .scheduled, scroll: scroll, maxHeight: listHeight) {
-                ScheduleList(onOpen: { nav.openRun($0) }, unfolded: $unfoldedSchedule)
+                ScheduleList(onOpen: { nav.openRun($0) }, unfolded: Binding(
+                    get: { unfoldedSchedule },
+                    set: { next in
+                        if unfoldedSchedule != nil && !reduceMotion { panelScreen.panel?.captureOutgoing() }
+                        unfoldedSchedule = next
+                    }
+                ))
             }
         }
     }
@@ -651,16 +657,17 @@ struct SectionHeader: View {
     }
 }
 
-/// One session section: its header with its root count, then its rows in daemon order. Every
-/// section folds from its header; Snoozed starts folded.
+/// Session rows keep daemon order on either side of the disclosure.
 struct SectionView: View {
+    @Environment(\.panelAbove) private var above
     @EnvironmentObject var client: DaemonClient
     let section: SectionRows
     @Binding var open: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(title: section.kind.title, count: section.count, open: $open)
+            let header = SectionHeader(title: section.kind.title, count: section.count, open: $open)
+            if !above { header }
 
             if open {
                 if section.rows.isEmpty {
@@ -681,6 +688,7 @@ struct SectionView: View {
                     }
                 }
             }
+            if above { header }
         }
     }
 }
