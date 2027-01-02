@@ -105,6 +105,7 @@ private struct PastRunRow: View {
 
 /// One run: when it runs and how it went, everything it printed, and a question about it.
 struct RunPanel: View {
+    @Environment(\.detailVisible) private var detailVisible
     @EnvironmentObject var client: DaemonClient
     let visit: PanelVisit
     let schedule: ScheduleRow
@@ -147,6 +148,7 @@ struct RunPanel: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14).padding(.vertical, 10)
             }
+            .defaultScrollAnchor(above ? .bottom : .top, for: .alignment)
             .scrollPosition($position)
             .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, offset in visit.runOffset = offset }
             Composer(visit: visit, draft: DaemonClient.runDraft(run.id), placeholder: "Ask about this run in a new chat", focused: $composerFocused,
@@ -197,7 +199,7 @@ struct RunPanel: View {
             }
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
-            .overlay(alignment: .topLeading) { seenMark }
+            .overlay(alignment: .topLeading) { if detailVisible { seenMark } }
         } else {
             Text(loadFailed ? "Couldn't load this run. Retrying…" : "Loading run…").font(.system(size: 14)).foregroundStyle(.secondary)
         }

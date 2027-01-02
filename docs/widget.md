@@ -25,7 +25,8 @@ says what about. Three tabs hold the three kinds of work, each grouped its own w
   returns to its list. An open run stays open until then, even after newer runs push it off the list.
 - Drag the bar to choose its position. The panel opens on the side with more room and keeps
   the tabs beside the bar. When it opens above the bar, Back sits just above the tabs.
-  Long lists and conversations scroll inside the available space.
+  In that layout, New chat and Today sit next to the tabs. The newest chats are closest to
+  Today, with older chats above them. Long lists and conversations scroll inside the available space.
 - As the panel changes height, the edge opposite the bar reveals or covers content. Changing
   direction partway through starts from the current height. Reduce Motion changes the height
   immediately, leaves the ticker at its start and makes Jump to latest immediate.

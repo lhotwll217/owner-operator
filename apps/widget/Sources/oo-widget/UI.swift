@@ -5,11 +5,20 @@
 
 import SwiftUI
 
+private enum DetailVisible: EnvironmentKey {
+    static let defaultValue = true
+}
+
 private enum PanelAbove: EnvironmentKey {
     static let defaultValue = false
 }
 
 extension EnvironmentValues {
+    var detailVisible: Bool {
+        get { self[DetailVisible.self] }
+        set { self[DetailVisible.self] = newValue }
+    }
+
     var panelAbove: Bool {
         get { self[PanelAbove.self] }
         set { self[PanelAbove.self] = newValue }
@@ -113,7 +122,7 @@ struct WidgetRoot: View {
 
     var body: some View {
         ZStack(alignment: panelScreen.above ? .bottom : .top) {
-            if nav.open {
+            if nav.open || panelScreen.settledHeight != Self.barHeight {
                 VStack(spacing: 0) {
                     if client.setupRequired {
                         setupRequired
@@ -132,21 +141,24 @@ struct WidgetRoot: View {
             CompactBar(nav: $nav)
         }
         .environment(\.panelAbove, panelScreen.above)
+        .environment(\.detailVisible, nav.open && (panelScreen.panel == nil ||
+            panelScreen.settledHeight == (openHeight + PanelTabs.height + Self.barHeight).rounded(.up)))
         .frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+        .onGeometryChange(for: CGFloat.self) { nav.open ? $0.size.height : Self.barHeight } action: { height in
             let reduced = reduceMotion
+            panelScreen.panel?.clipFold(at: height)
             DispatchQueue.main.async {
                 panelScreen.panel?.resize(to: height, reduced: reduced)
             }
         }
+        .frame(minHeight: panelScreen.panel == nil ? nil : 0,
+               maxHeight: panelScreen.panel == nil ? nil : .infinity,
+               alignment: panelScreen.above ? .bottom : .top)
         // The scrim keeps text legible when a bright wallpaper shows through the material.
         .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous).strokeBorder(.white.opacity(0.08)))
-        .frame(minHeight: panelScreen.panel == nil ? nil : 0,
-               maxHeight: panelScreen.panel == nil ? nil : .infinity,
-               alignment: panelScreen.above ? .bottom : .top)
         .contextMenu {
             Button("New chat", action: newChat)
             Button(nav.open ? "Collapse" : "Expand") { nav.open.toggle() }
@@ -181,7 +193,7 @@ struct WidgetRoot: View {
         } else if !client.online {
             offline
         } else {
-            PanelList(tab: .chats, scroll: scroll, maxHeight: listHeight) {
+            PanelList(tab: .chats, scroll: scroll, maxHeight: listHeight, fromBottom: panelScreen.above) {
                 ChatList(onOpen: { nav.openChat($0) }, onNew: newChat, isOpen: { isOpen($0, in: $foldedChats) }, query: $chatQuery)
             }
         }
@@ -202,7 +214,14 @@ struct WidgetRoot: View {
     private func isOpen<Kind: Hashable>(_ kind: Kind, in folded: Binding<Set<Kind>>) -> Binding<Bool> {
         Binding(
             get: { !folded.wrappedValue.contains(kind) },
-            set: { if $0 { folded.wrappedValue.remove(kind) } else { folded.wrappedValue.insert(kind) } }
+            set: { open in
+                if open {
+                    folded.wrappedValue.remove(kind)
+                } else {
+                    if !reduceMotion { panelScreen.panel?.captureFold() }
+                    folded.wrappedValue.insert(kind)
+                }
+            }
         )
     }
 
@@ -231,14 +250,17 @@ struct PanelList<Content: View>: View {
     private let scroll: ListScroll
     private let maxHeight: CGFloat
     private let content: Content
+    private let fromBottom: Bool
     @State private var position: ScrollPosition
 
-    init(tab: PanelTab, scroll: ListScroll, maxHeight: CGFloat, @ViewBuilder content: () -> Content) {
+    init(tab: PanelTab, scroll: ListScroll, maxHeight: CGFloat, fromBottom: Bool = false, @ViewBuilder content: () -> Content) {
         self.tab = tab
         self.scroll = scroll
         self.maxHeight = maxHeight
         self.content = content()
-        _position = State(initialValue: ScrollPosition(y: scroll.offsets[tab] ?? 0))
+        self.fromBottom = fromBottom
+        let initial = fromBottom ? ScrollPosition(edge: .bottom) : ScrollPosition(y: 0)
+        _position = State(initialValue: scroll.offsets[tab].map { ScrollPosition(y: $0) } ?? initial)
     }
 
     var body: some View {
@@ -246,6 +268,7 @@ struct PanelList<Content: View>: View {
             VStack(alignment: .leading, spacing: 0) { content }
                 .padding(.horizontal, 6).padding(.bottom, 10)
         }
+        .defaultScrollAnchor(fromBottom ? .bottom : .top, for: .sizeChanges)
         .scrollPosition($position)
         .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, offset in scroll.offsets[tab] = offset }
         .frame(maxHeight: maxHeight)
@@ -264,7 +287,7 @@ struct PanelTabs: View {
         HStack(spacing: 0) {
             ForEach(PanelTab.allCases) { tab in
                 let selected = nav.tab == tab
-                Button { nav.select(tab) } label: {
+                Button { nav.open = true; nav.select(tab) } label: {
                     HStack(spacing: 6) {
                         Text(tab.title)
                         if waiting(tab) { Circle().fill(HeaderPalette.yellow).frame(width: 6, height: 6) }

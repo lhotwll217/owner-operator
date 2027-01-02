@@ -18,6 +18,7 @@ enum ChatPalette {
 /// New chat, today's chats, then the earlier ones folded behind their unread count. Unfolding
 /// Earlier brings its search.
 struct ChatList: View {
+    @Environment(\.panelAbove) private var above
     @EnvironmentObject var client: DaemonClient
     let onOpen: (String) -> Void
     let onNew: () -> Void
@@ -26,13 +27,16 @@ struct ChatList: View {
 
     var body: some View {
         let running = client.runningChats
-        NewChatRow(action: onNew).padding(.top, 6)
-        ForEach(groupChats(client.chatRows, running: running)) { group in
+        let groups = groupChats(client.chatRows, running: running)
+        if !above { NewChatRow(action: onNew).padding(.top, 6) }
+        ForEach(above ? Array(groups.reversed()) : groups) { group in
             let open = isOpen(group.kind)
-            SectionHeader(title: group.kind.title, count: group.rows.count,
+            let header = SectionHeader(title: group.kind.title, count: group.rows.count,
                           unread: group.rows.count { chatWaiting($0, running: running.contains($0.id)) }, open: open)
+            if !above { header }
             if open.wrappedValue {
-                let rows = group.kind == .earlier ? group.rows.filter { chatMatches($0, query: query) } : group.rows
+                let matches = group.kind == .earlier ? group.rows.filter { chatMatches($0, query: query) } : group.rows
+                let rows = above ? Array(matches.reversed()) : matches
                 if group.kind == .earlier { search }
                 LazyVStack(spacing: 0) {
                     ForEach(rows) { row in
@@ -50,7 +54,9 @@ struct ChatList: View {
                         .padding(.leading, SectionInset.text).padding(.vertical, 6)
                 }
             }
+            if above { header }
         }
+        if above { NewChatRow(action: onNew).padding(.bottom, 6) }
     }
 
     private var search: some View {
@@ -363,6 +369,7 @@ private final class ThreadLayout {
 
 /// One question as the owner's bubble, then its reply or how the turn ended.
 struct TurnView: View {
+    @Environment(\.detailVisible) private var detailVisible
     @EnvironmentObject var client: DaemonClient
     let chatId: String
     let reading: ChatReading
@@ -419,7 +426,7 @@ struct TurnView: View {
 
     /// Marks the chat seen once the end of the reply, or the line saying it failed, is in view.
     @ViewBuilder private var seenMark: some View {
-        if let replyAt = turn.replyAt {
+        if detailVisible, let replyAt = turn.replyAt {
             Color.clear.frame(width: 1, height: 1)
                 .onScrollVisibilityChange(threshold: 1) { visible in
                     if visible { client.markChatSeen(chatId, through: replyAt) }
@@ -580,7 +587,7 @@ private struct MessageEditor: NSViewRepresentable {
         guard let editor = scroll.documentView as? Editor else { return }
         if editor.string != text { editor.string = text }
         editor.send = send
-        editor.wantsFocus = focused.wrappedValue
+        editor.wantsFocus = context.environment.detailVisible && focused.wrappedValue
         editor.updateFocus()
     }
 

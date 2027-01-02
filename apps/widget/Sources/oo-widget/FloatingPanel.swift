@@ -6,6 +6,7 @@ final class PanelScreen: ObservableObject {
     @Published var visibleHeight: CGFloat = NSScreen.main?.visibleFrame.height ?? 900
     @Published var above = false
     @Published var room: CGFloat = .infinity
+    @Published var settledHeight: CGFloat? = WidgetRoot.barHeight
     weak var panel: FloatingPanel?
 }
 
@@ -14,9 +15,8 @@ final class FloatingPanel: NSPanel {
     private let host: NSViewController
     private var bar = NSRect(x: 0, y: 0, width: 440, height: 44)
     private var timer: Timer?
-    private var previous: NSImage?
-    private let strip = NSView()
-    private let tail = NSImageView()
+    private let foldingRows = NSImageView()
+    private var pendingFold: NSImage?
 
     init(contentViewController vc: NSViewController, panelScreen: PanelScreen) {
         self.panelScreen = panelScreen
@@ -33,12 +33,11 @@ final class FloatingPanel: NSPanel {
         viewport.layer?.cornerRadius = 16
         viewport.layer?.masksToBounds = true
         contentView = viewport
-        tail.imageScaling = .scaleNone
-        strip.clipsToBounds = true
-        strip.addSubview(tail)
-        viewport.addSubview(strip)
         vc.view.frame = bar
         viewport.addSubview(vc.view)
+        foldingRows.imageScaling = .scaleNone
+        foldingRows.clipsToBounds = true
+        viewport.addSubview(foldingRows)
         isFloatingPanel = true
         level = .floating                  // above normal windows
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
@@ -60,7 +59,6 @@ final class FloatingPanel: NSPanel {
     // accepts the first mouse, so a row or button took two clicks. Focus first, then dispatch.
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown, !isKeyWindow { makeKey() }
-        if event.type == .leftMouseDown, frame.height > bar.height { previous = snapshot() }
         super.sendEvent(event)
     }
 
@@ -85,22 +83,37 @@ final class FloatingPanel: NSPanel {
         present(min(frame.height, bar.height + panelScreen.room))
     }
 
-    private func snapshot() -> NSImage? {
-        guard let view = contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+    // A folded section leaves the SwiftUI hierarchy before its rows have passed the free edge.
+    func captureFold() {
+        guard let view = contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         let image = NSImage(size: view.bounds.size)
         image.addRepresentation(rep)
-        return image
+        pendingFold = image
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self, weak image] in
+            if self?.pendingFold === image { self?.pendingFold = nil }
+        }
+    }
+
+    func clipFold(at height: CGFloat) {
+        foldingRows.image = nil
+        foldingRows.frame = .zero
+        defer { pendingFold = nil }
+        guard let image = pendingFold, height < image.size.height, height > bar.height else { return }
+        let size = image.size
+        foldingRows.image = image
+        let above = panelScreen.above
+        foldingRows.imageAlignment = above ? .alignTop : .alignBottom
+        foldingRows.frame = NSRect(x: 0, y: above ? height : 0, width: size.width, height: size.height - height)
     }
 
     func resize(to height: CGFloat, reduced: Bool) {
         let start = frame.height
         let end = min(height.rounded(.up), bar.height + panelScreen.room)
         timer?.invalidate()
-        tail.image = end < start ? previous : nil
-        previous = nil
-        host.view.setFrameSize(NSSize(width: bar.width, height: end))
-        guard !reduced, start != end else { present(end); return }
+        guard !reduced, start != end else { finish(end); return }
+        panelScreen.settledHeight = nil
+        host.view.setFrameSize(NSSize(width: bar.width, height: max(start, end)))
         present(start)
         var last = CACurrentMediaTime()
         var elapsed: TimeInterval = 0
@@ -113,12 +126,24 @@ final class FloatingPanel: NSPanel {
                 last = now
                 let t = min(1, elapsed / 0.24)
                 let progress = t * t * (3 - 2 * t)
-                self.present((start + (end - start) * progress).rounded())
-                if t == 1 { clock.invalidate() }
+                if t == 1 {
+                    clock.invalidate()
+                    self.finish(end)
+                } else {
+                    self.present((start + (end - start) * progress).rounded())
+                }
             }
         }
         timer = clock
         RunLoop.main.add(clock, forMode: .common)
+    }
+
+    private func finish(_ height: CGFloat) {
+        foldingRows.image = nil
+        foldingRows.frame = .zero
+        host.view.setFrameSize(NSSize(width: bar.width, height: height))
+        present(height)
+        panelScreen.settledHeight = height
     }
 
     private func present(_ height: CGFloat) {
@@ -128,13 +153,9 @@ final class FloatingPanel: NSPanel {
         setFrame(rect, display: false)
         let target = host.view.frame.height
         host.view.setFrameOrigin(NSPoint(x: 0, y: above ? 0 : height - target))
-        // Only the outgoing strip beyond the live destination survives a contraction.
-        let extra = max(0, height - target)
-        strip.frame = NSRect(x: 0, y: above ? target : 0, width: bar.width, height: extra)
-        if let size = tail.image?.size {
-            tail.frame = NSRect(origin: NSPoint(x: 0, y: above ? -target : height - size.height), size: size)
+        if let size = foldingRows.image?.size, !above {
+            foldingRows.setFrameOrigin(NSPoint(x: 0, y: height - size.height))
         }
-        if extra == 0 { tail.image = nil }
         contentView?.displayIfNeeded()
     }
 }
