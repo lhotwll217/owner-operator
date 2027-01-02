@@ -270,7 +270,8 @@ struct ChatContinuityTests {
         await scene.settle()
 
         let frames = try await scene.leaveAndReturn(absence, showing: { scene.thread }) { await scene.say("\n" + Scene.lines("Delta", 20)) }
-        let edge = try #require(scene.thread).strip(400..<540)
+        // Ends above the last line: macOS 15 redraws that line's end once more text follows it.
+        let edge = try #require(scene.thread).strip(400..<525)
         #expect(places(of: edge, in: frames) == [400])
 
         await scene.say("\n" + Scene.lines("Epsilon", 3))
