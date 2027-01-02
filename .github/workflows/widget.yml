@@ -30,7 +30,7 @@ jobs:
         with:
           persist-credentials: false
       - run: swift build
-      # The hidden windows share AppKit's main loop and frame observers across suites.
-      # Give the motion fixtures a fresh AppKit process and report each group separately.
-      - run: swift test --no-parallel --filter MotionTests
-      - run: swift test --no-parallel --skip MotionTests
+      # These serialized suites measure individual AppKit frames. Run each in its own process.
+      - run: swift test --filter ChatContinuityTests
+      - run: swift test --filter MotionTests
+      - run: swift test --skip 'ChatContinuityTests|MotionTests'
