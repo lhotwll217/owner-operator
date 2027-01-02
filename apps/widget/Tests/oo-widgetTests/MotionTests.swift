@@ -100,6 +100,71 @@ struct MotionTests {
         #expect(panel.frame.height == 44)
     }
 
+    @Test(arguments: [false, true])
+    func childSummaryOpensAwayFromItsTitle(reduced: Bool) async throws {
+        let panel = try await HiddenPanel(reduceMotion: reduced)
+        defer { panel.close() }
+        let summary = String(repeating: "A multiline status summary. ", count: 6)
+        let child = HiddenPanel.sessions(1...1, summary: summary)
+            .replacingOccurrences(of: "{", with: #"{"depth":1,"#)
+        await panel.stub.set(sessions: child)
+        await panel.client.refresh()
+        panel.placeAtBottom()
+        await panel.settle()
+        panel.pressFromBottom(chevron)
+        await panel.settle()
+        let list = panel.frame
+        let title = ("Session 1" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)])
+        let x = 6 + RowView.titleInset + 26 + title.width + 11
+        let point = NSPoint(x: x, y: list.height - 13)
+        panel.pressFromBottom(point)
+        await panel.settle()
+        #expect(panel.frame.height > list.height + 30)
+        panel.pressFromBottom(point)
+        await panel.settle()
+        #expect(panel.frame == list)
+    }
+
+    @Test func interruptedCollapseRestoresTheSelection() async throws {
+        let panel = try await HiddenPanel()
+        defer { panel.close() }
+        await panel.click(NSPoint(x: 371, y: 22))
+        await panel.click(NSPoint(x: 200, y: 171))
+        let editor = try #require(panel.window.firstResponder as? NSTextView)
+        editor.insertText("one two three", replacementRange: NSRange(location: 0, length: 0))
+        editor.setSelectedRange(NSRange(location: 4, length: 3))
+        let full = panel.frame
+        panel.press(chevron)
+        for _ in 0..<100 where panel.frame == full { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(panel.frame.height > 100 && panel.frame.height < full.height)
+        panel.press(chevron)
+        await panel.settle()
+        let returned = try #require(panel.window.firstResponder as? NSTextView)
+        returned.insertText("new", replacementRange: returned.selectedRange())
+        #expect(returned.string == "one new three")
+    }
+
+    @Test func interruptedChatLeavesTheReplyUnread() async throws {
+        let panel = try await HiddenPanel()
+        defer { panel.close() }
+        let now = isoString(Date())
+        await panel.stub.set(chats: #"[{"id":"c0","title":"Chat","lastMessageAt":"\#(now)","unread":true,"lastReplyAt":"\#(now)"}]"#)
+        await panel.stub.set(transcript: #"{"chatId":"c0","activeTurnId":null,"turns":[{"turnId":"t0","question":"Q","answer":"A","replyAt":"\#(now)","state":"completed"}]}"#)
+        await panel.client.refresh()
+        await panel.click(NSPoint(x: 371, y: 22))
+        let list = panel.frame
+        let first = NSPoint(x: 200, y: 171)
+        panel.press(first)
+        for _ in 0..<100 where panel.frame == list { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(panel.frame.height > list.height)
+        await panel.click(NSPoint(x: 22, y: 100))
+        #expect(panel.frame == list)
+        #expect(await panel.stub.posts.isEmpty)
+        await panel.click(first)
+        await ChatTests().until { await panel.stub.posts.contains { $0.path.hasSuffix("/seen") } }
+        #expect(await panel.stub.posts.count == 1)
+    }
+
     @Test func interruptedRunDoesNotFocusOrAcknowledgeHiddenOutput() async throws {
         let panel = try await HiddenPanel()
         defer { panel.close() }
@@ -126,6 +191,7 @@ struct MotionTests {
         #expect(panel.frame == list)
         #expect(await panel.stub.posts.isEmpty)
         await panel.click(run)
+        #expect(panel.frame.height < list.height + 160)
         await ChatTests().until { await panel.stub.posts.contains { $0.path.hasSuffix("/seen") } }
         #expect(await panel.stub.posts.map(\.path) == ["/schedule-runs/r1/seen"])
     }

@@ -157,6 +157,7 @@ struct RunPanel: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14).padding(.vertical, 10)
             }
+            .frame(minHeight: 40)
             .defaultScrollAnchor(above ? .bottom : .top, for: .alignment)
             .scrollPosition($position)
             .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, offset in visit.runOffset = offset }

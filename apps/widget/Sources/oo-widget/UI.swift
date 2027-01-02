@@ -125,6 +125,7 @@ struct WidgetRoot: View {
     @State private var chatQuery = ""
     @State private var unfoldedSchedule: Set<String> = []
     @State private var scroll = ListScroll()
+    @State private var destinationRun: PanelVisit?
 
     init(nav: PanelNav = PanelNav()) { _nav = State(initialValue: nav) }
 
@@ -177,7 +178,9 @@ struct WidgetRoot: View {
         }
         .environment(\.panelAbove, panelScreen.above)
         .environment(\.detailVisible, nav.open && (panelScreen.panel == nil ||
-            panelScreen.settledHeight == (openHeight + PanelTabs.height + Self.barHeight).rounded(.up)))
+            (nav.tab == .scheduled
+                ? destinationRun == nav.runVisit && panelScreen.settledHeight != nil
+                : panelScreen.settledHeight == (openHeight + PanelTabs.height + Self.barHeight).rounded(.up))))
         .frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: Destination.self) {
@@ -189,6 +192,8 @@ struct WidgetRoot: View {
             panelScreen.panel?.clipOutgoing(at: height)
             DispatchQueue.main.async {
                 panelScreen.panel?.resize(to: height, reduced: reduced)
+                destinationRun = destination.navigation.open && destination.navigation.tab == .scheduled
+                    ? destination.navigation.runVisit : nil
             }
         }
         .frame(minHeight: panelScreen.panel == nil ? nil : 0,
@@ -248,7 +253,7 @@ struct WidgetRoot: View {
 
     @ViewBuilder private var scheduled: some View {
         if let visit = nav.runVisit, let (schedule, row) = client.scheduleRun(visit.id) {
-            RunPanel(visit: visit, schedule: schedule, run: row, onBack: { navigation.wrappedValue.back() }, onAsked: { nav.openChat($0) }).frame(height: openHeight).id(visit)
+            RunPanel(visit: visit, schedule: schedule, run: row, onBack: { navigation.wrappedValue.back() }, onAsked: { nav.openChat($0) }).frame(maxHeight: openHeight).id(visit)
         } else if !client.online {
             offline
         } else {
@@ -313,7 +318,7 @@ struct PanelList<Content: View>: View {
         self.content = content()
         self.fromBottom = fromBottom
         let initial = fromBottom ? ScrollPosition(edge: .bottom) : ScrollPosition(y: 0)
-        _position = State(initialValue: scroll.offsets[tab].map { ScrollPosition(y: $0.position(fromBottom: fromBottom, height: maxHeight)) } ?? initial)
+        _position = State(initialValue: scroll.offsets[tab].map { ScrollPosition(y: tab == .chats ? $0.position(fromBottom: fromBottom, height: maxHeight) : $0.offset) } ?? initial)
     }
 
     var body: some View {
@@ -728,6 +733,9 @@ struct SectionView: View {
 /// status summary, and diff on line 2. Hovering a root swaps the right column for snooze (or
 /// wake) and done buttons. A delegated child is one indented line with no actions.
 struct RowView: View {
+    @Environment(\.panelAbove) private var above
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @EnvironmentObject private var screen: PanelScreen
     let row: SessionStateRow
     let onOpen: () -> Void
     let onSnooze: (Date?) -> Void
@@ -755,15 +763,15 @@ struct RowView: View {
                 .frame(width: Self.badgeSize, height: Self.badgeSize, alignment: .leading)
                 .padding(.top, 1)
             VStack(alignment: .leading, spacing: 3) {
+                if above && isChild { childSummary }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     title
                     statusSummaryDisclosure
                 }
                 if !isChild {
                     line2
-                } else if let statusSummary = shownChildStatusSummary {
-                    Text(statusSummary).font(.system(size: 12)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                } else if !above {
+                    childSummary
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -892,14 +900,20 @@ struct RowView: View {
     }
 
     /// A delegated child keeps its status summary folded until the owner opens it.
-    private var shownChildStatusSummary: String? {
-        statusSummaryExpanded ? row.displayStatusSummary : nil
+    @ViewBuilder private var childSummary: some View {
+        if statusSummaryExpanded, let summary = row.displayStatusSummary {
+            Text(summary).font(.system(size: 12)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     @ViewBuilder private var statusSummaryDisclosure: some View {
         if row.statusSummaryStartsCollapsed, row.displayStatusSummary != nil {
-            Button { statusSummaryExpanded.toggle() } label: {
-                Image(systemName: statusSummaryExpanded ? "chevron.down" : "chevron.right")
+            Button {
+                if statusSummaryExpanded && !reduceMotion { screen.panel?.captureOutgoing() }
+                statusSummaryExpanded.toggle()
+            } label: {
+                Image(systemName: statusSummaryExpanded ? (above ? "chevron.up" : "chevron.down") : "chevron.right")
                     .font(.system(size: 9)).foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)

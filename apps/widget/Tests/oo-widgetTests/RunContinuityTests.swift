@@ -339,7 +339,7 @@ struct RunContinuityTests {
         await window.settle()
         window.click(x: 200, top: 44 + 36 + 6 + row + 13)
         await window.settle()
-        try #require(window.frame.height == 760 && client.runDetails["a0"] == nil)
+        try #require(window.firstResponder is NSTextView && window.frame.height < 760 && client.runDetails["a0"] == nil)
     }
 
     @Test func aRunOpenedWhileItIsGoingIsSeenOnceItsResultShows() async throws {

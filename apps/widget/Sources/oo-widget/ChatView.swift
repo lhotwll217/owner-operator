@@ -651,7 +651,12 @@ private struct MessageEditor: NSViewRepresentable {
         }
 
         func textDidBeginEditing(_ notification: Notification) { view.focused.wrappedValue = true }
-        func textDidEndEditing(_ notification: Notification) { view.focused.wrappedValue = false }
+        func textDidEndEditing(_ notification: Notification) {
+            // Resigning for a clipped detail must not cancel focus on immediate reopen.
+            if let editor = notification.object as? Editor, editor.wantsFocus {
+                view.focused.wrappedValue = false
+            }
+        }
     }
 }
 

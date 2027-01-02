@@ -92,17 +92,14 @@ final class FloatingPanel: NSPanel {
     func captureOutgoing(leavingDetail: Bool = false) {
         interrupt()
         guard let view = contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        // Preserve the full composer in the departing pixels without a live insertion point.
+        let editor = leavingDetail ? firstResponder as? NSTextView : nil
+        let color = editor?.insertionPointColor
+        editor?.insertionPointColor = .clear
         view.cacheDisplay(in: view.bounds, to: rep)
+        if let color { editor?.insertionPointColor = color }
         let image = NSImage(size: view.bounds.size)
         image.addRepresentation(rep)
-        // The composer sits at the bottom, outside the incoming list when opening down.
-        // Never show an inert text field or caret after Back.
-        if leavingDetail && !panelScreen.above {
-            image.lockFocus()
-            NSColor(white: 0.1, alpha: 1).setFill()
-            NSRect(x: 0, y: 0, width: image.size.width, height: 64).fill()
-            image.unlockFocus()
-        }
         pendingImage = image
     }
 
