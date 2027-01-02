@@ -93,6 +93,8 @@ struct MotionTests {
         #expect(panel.frame == open)
         #expect((panel.newestChat == initial) == true)
         panel.pressFromBottom(today)
+        // The previous height remains settled until SwiftUI delivers the new geometry.
+        await ChatTests().until { panel.frame.height < open.height }
         await panel.settle()
         #expect(panel.frame.height < 200)
         panel.pressFromBottom(NSPoint(x: 422, y: 22))
@@ -520,10 +522,12 @@ struct MotionTests {
         await panel.click(chevron)
         let tall = panel.frame
         await panel.stub.set(sessions: offline ? "invalid" : "[]")
-        await panel.client.refresh()
+        // Session rows change before refresh finishes fetching chats and schedules.
+        let refresh = Task { await panel.client.refresh() }
         await ChatTests().until { panel.frame.height < tall.height }
         try #require(panel.frame.height > 410 && panel.frame.height < tall.height)
         #expect(panel.outgoingRows.joined().contains { $0 > 100 })
+        await refresh.value
         await panel.stub.set(sessions: rows)
         await panel.client.refresh()
         await panel.settle()
@@ -534,7 +538,9 @@ struct MotionTests {
         let panel = try await HiddenPanel()
         defer { panel.close() }
         let bounds = try #require(NSScreen.main).visibleFrame
-        panel.window.placeBar(at: NSPoint(x: 100, y: bounds.midY + 28))
+        // An odd visible height puts the midpoint between pixels on a 1x display.
+        let midpoint = bounds.midY.rounded()
+        panel.window.placeBar(at: NSPoint(x: 100, y: midpoint + 28))
         await panel.settle()
         await panel.click(NSPoint(x: 371, y: 22))
         let tall = panel.frame
@@ -542,11 +548,11 @@ struct MotionTests {
         await ChatTests().until { panel.frame.height < tall.height }
         let strip = try #require(panel.window.contentView?.subviews.compactMap { $0 as? NSImageView }.first)
         try #require(strip.frame.height > 0)
-        panel.window.placeBar(at: NSPoint(x: 100, y: bounds.midY + 16))
+        panel.window.placeBar(at: NSPoint(x: 100, y: midpoint + 16))
         #expect(strip.frame.minY >= 80)
         await panel.settle()
-        #expect(panel.frame.maxY > bounds.midY + 16)
-        #expect(panel.frame.minY == bounds.midY + 16 - 44)
+        #expect(panel.frame.maxY > midpoint + 16)
+        #expect(panel.frame.minY == midpoint + 16 - 44)
     }
 
     @Test func doneKeepsTheRemovedSubtreeUntilTheEdgePasses() async throws {
@@ -557,13 +563,11 @@ struct MotionTests {
         await panel.stub.set(sessions: HiddenPanel.sessions(1...1).dropLast() + "," + children + "]")
         await panel.client.refresh()
         await panel.click(chevron)
-        let done = NSPoint(x: 414, y: 135)
-        await panel.hover(done)
         await panel.stub.set(sessions: "[]")
         let tall = panel.frame
-        panel.press(done)
+        panel.client.markDone("s1")
         await ChatTests().until { panel.frame.height < tall.height }
-        try #require(panel.frame.height > 410)
+        try #require(panel.frame.height > 410 && panel.frame.height < tall.height)
         let brightest = panel.outgoingRows.joined().max() ?? 0
         #expect(brightest > 60)
         await panel.settle()
