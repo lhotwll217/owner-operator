@@ -479,11 +479,18 @@ struct MotionTests {
         await panel.stub.set(chats: "[" + rows.joined(separator: ",") + "]")
         await panel.client.refresh()
         if above { panel.placeAtBottom(); await panel.settle() }
-        for point in [NSPoint(x: 371, y: 22), NSPoint(x: 100, y: above ? 153 : 143),
-                      NSPoint(x: 100, y: above ? 181 : 171)] {
+        for point in [NSPoint(x: 371, y: 22), NSPoint(x: 100, y: above ? 153 : 143)] {
             if above { panel.pressFromBottom(point) } else { panel.press(point) }
             await panel.settle()
         }
+        // A text field can track the mouse synchronously, blocking the synthetic mouse-up.
+        func searchField(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            return view.subviews.lazy.compactMap { searchField(in: $0) }.first
+        }
+        let search = try #require(searchField(in: panel.window.contentView!))
+        try #require(panel.window.makeFirstResponder(search))
+        await panel.settle()
         let field = try #require(panel.window.firstResponder as? NSTextView)
         let tall = panel.frame
         let location = field.convert(field.bounds, to: nil).minY + tall.minY

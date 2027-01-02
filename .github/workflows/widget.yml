@@ -33,17 +33,6 @@ jobs:
       # These serialized suites measure individual AppKit frames. Run each in its own process.
       - name: Test panel motion
         timeout-minutes: 5
-        run: |
-          events="$RUNNER_TEMP/motion.jsonl"
-          (
-            sleep 230
-            tail -10 "$events"
-            pid=$(pgrep -nf 'swiftpm-testing-helper|swiftpm-testing-runner|oo-widgetPackageTests.xctest' | head -1)
-            sample "$pid" 1 -file "$RUNNER_TEMP/motion.sample"
-            head -260 "$RUNNER_TEMP/motion.sample"
-          ) &
-          monitor=$!
-          trap 'kill "$monitor" 2>/dev/null || true' EXIT
-          swift test --filter MotionTests --event-stream-output-path "$events"
+        run: swift test --filter MotionTests
       - run: swift test --filter ChatContinuityTests
       - run: swift test --skip 'ChatContinuityTests|MotionTests'
