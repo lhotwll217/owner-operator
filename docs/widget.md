@@ -20,8 +20,9 @@ says what about. Three tabs hold the three kinds of work, each grouped its own w
   ticker takes their room.
 - Each tab reopens as it was left: the same chat or run, or its list at the same scroll position. An
   open run keeps its reading position, and opening one from the list starts at its top. An open chat
-  reopens at its latest message. Choosing the tab
-  already showing, or the back button, returns to its list. The chevron collapses and reopens in place.
+  returns to the passage that was showing, or to its newest text if it was following a reply. Opening
+  one from the list shows its latest message. Choosing the tab already showing, or the back button,
+  returns to its list. The chevron collapses and reopens in place.
 - While the panel is open, the bar and tabs move only when a list or chat is too tall for the room
   below them. The panel then moves up to fit and stays there for shorter content. Collapsing returns
   the bar to where the owner put it.
@@ -126,6 +127,10 @@ message settles near the top with a sliver of the previous turn above it, and th
 into the room below. The view follows the reply only while the owner is at the live edge;
 scrolling away or dragging to select releases it, and Jump to latest returns to the edge. These
 rules read scroll phase and geometry, which is why the widget needs macOS 15.
+
+A return resumes those rules where they were. A sent message keeps its place and the room below it. A
+released view shows the same passage at the same height, even when earlier text changed height, and
+offers Jump to latest. A reply that arrived meanwhile stays unread until its end is visible.
 
 A turn reads Sending until the daemon acknowledges it, then Working with its elapsed time. Each turn
 reserves one line for status, including after completion, so a status change keeps the reply in place. Stop

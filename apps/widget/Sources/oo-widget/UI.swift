@@ -13,8 +13,8 @@ enum PanelTab: String, CaseIterable, Identifiable {
 }
 
 /// One stay in an open chat or run, from opening it until going back to its list. Leaving for
-/// another tab or collapsing keeps it, so coming back resumes. Not observed: moving the caret or
-/// scrolling redraws nothing.
+/// another tab or collapsing keeps it, so coming back resumes. Moving the caret or scrolling redraws
+/// nothing, so only the chat's follow and reserved room are observed.
 final class PanelVisit: Hashable {
     /// The open chat's or run's id.
     let id: String
@@ -23,6 +23,7 @@ final class PanelVisit: Hashable {
     /// How far a run's output is scrolled. A finished run's output never changes, so this keeps the
     /// same passage in the same place.
     var runOffset: CGFloat = 0
+    let reading = ChatReading()
 
     init(_ id: String) { self.id = id }
 
