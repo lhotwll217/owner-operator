@@ -21,6 +21,7 @@ jobs:
   swift:
     name: build · test
     runs-on: macos-15 # Swift Testing needs the Swift 6 toolchain (Xcode 16)
+    timeout-minutes: 12
     defaults:
       run:
         working-directory: apps/widget
@@ -30,4 +31,6 @@ jobs:
           persist-credentials: false
       - run: swift build
       # The hidden windows share AppKit's main loop and frame observers across suites.
-      - run: swift test --no-parallel
+      # Give the motion fixtures a fresh AppKit process and report each group separately.
+      - run: swift test --no-parallel --filter MotionTests
+      - run: swift test --no-parallel --skip MotionTests
