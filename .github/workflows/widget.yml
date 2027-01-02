@@ -29,4 +29,5 @@ jobs:
         with:
           persist-credentials: false
       - run: swift build
-      - run: swift test
+      # The hidden windows share AppKit's main loop and frame observers across suites.
+      - run: swift test --no-parallel

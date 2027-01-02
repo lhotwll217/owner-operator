@@ -248,16 +248,14 @@ struct WidgetRoot: View {
             offline
         } else {
             PanelList(tab: .chats, scroll: scroll, maxHeight: listHeight, fromBottom: panelScreen.above) {
-                ChatList(onOpen: { navigation.wrappedValue.openChat($0) }, onNew: newChat, isOpen: { kind in
-                    let binding = isOpen(kind, in: $foldedChats)
-                    return Binding(get: { binding.wrappedValue }, set: { open in
-                        if panelScreen.above && kind == .today { scroll.offsets[.chats] = nil }
-                        binding.wrappedValue = open
-                    })
-                }, query: $chatQuery)
+                ChatList(onOpen: { navigation.wrappedValue.openChat($0) }, onNew: newChat,
+                         isOpen: { isOpen($0, in: $foldedChats) },
+                         query: Binding(get: { chatQuery }, set: { query in
+                             if !reduceMotion { panelScreen.panel?.captureOutgoing() }
+                             chatQuery = query
+                         }))
             }
             .id(panelScreen.above)
-            .id(panelScreen.above && foldedChats.contains(.today))
         }
     }
 
@@ -705,10 +703,17 @@ struct SectionHeader: View {
 
 /// Session rows keep daemon order on either side of the disclosure.
 struct SectionView: View {
+    @EnvironmentObject private var screen: PanelScreen
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.panelAbove) private var above
     @EnvironmentObject var client: DaemonClient
     let section: SectionRows
     @Binding var open: Bool
+
+    private func remove(_ action: () -> Void) {
+        if !reduceMotion { screen.panel?.captureOutgoing() }
+        action()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -724,9 +729,9 @@ struct SectionView: View {
                     RowView(
                         row: row,
                         onOpen: { client.open(row) },
-                        onSnooze: { client.snooze(row.id, until: $0) },
-                        onWake: { client.wake(row.id) },
-                        onDone: { client.markDone(row.id) },
+                        onSnooze: { date in remove { client.snooze(row.id, until: date) } },
+                        onWake: { remove { client.wake(row.id) } },
+                        onDone: { remove { client.markDone(row.id) } },
                         onRename: { client.rename(row.id, to: $0) }
                     )
                     .overlay(alignment: .top) {

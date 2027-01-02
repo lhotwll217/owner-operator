@@ -106,11 +106,13 @@ final class FloatingPanel: NSPanel {
     // A collapse clips the current composition, including a shrink already in progress.
     func clipOutgoing(at height: CGFloat) {
         interrupt()
-        if height == bar.height || (pendingImage == nil && height < frame.height) { return }
+        defer { pendingImage = nil }
+        if height == bar.height { return }
+        // Async output can change the live boundary before the old list has finished leaving.
+        let source = pendingImage ?? outgoing.image
         outgoing.image = nil
         outgoing.frame = .zero
-        defer { pendingImage = nil }
-        guard let image = pendingImage, height < image.size.height, height > bar.height else { return }
+        guard let image = source, height < frame.height, height < image.size.height else { return }
         let size = image.size
         outgoing.image = image
         let above = panelScreen.above

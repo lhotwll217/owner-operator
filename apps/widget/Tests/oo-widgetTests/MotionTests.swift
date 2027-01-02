@@ -378,6 +378,27 @@ struct MotionTests {
         #expect(panel.frame == list)
     }
 
+    @Test func arrivingOutputReclipsTheDepartingList() async throws {
+        let panel = try await HiddenPanel(scheduleCount: 16)
+        defer { panel.close() }
+        await panel.click(chevron)
+        await panel.click(scheduledTab)
+        let list = panel.frame
+        panel.press(NSPoint(x: 200, y: 111))
+        await ChatTests().until { panel.frame.height < list.height }
+        let strip = try #require(panel.window.contentView?.subviews.compactMap { $0 as? NSImageView }.first)
+        let initial = strip.frame.height
+        try #require(initial > 200)
+        let lines = Array(repeating: "Output", count: 10).joined(separator: "\\n")
+        await panel.stub.set(runDetail: #"{"id":"r0","stdoutTail":"\#(lines)","stderrTail":null}"#)
+        let id = try #require(panel.client.schedules.first?.headline?.id)
+        #expect(await panel.client.loadRun(id))
+        await ChatTests().until { strip.frame.height < initial }
+        #expect(strip.frame.height > 0 && strip.frame.height < initial - 60)
+        await panel.click(NSPoint(x: 22, y: 100))
+        #expect(panel.frame == list)
+    }
+
     @Test func growingRunDraftKeepsTheEditorActive() async throws {
         let panel = try await HiddenPanel()
         defer { panel.close() }
@@ -410,6 +431,82 @@ struct MotionTests {
         await panel.click(chevron)
         await panel.click(scheduledTab)
         #expect(await panel.resizesInSteps { panel.press(NSPoint(x: 18, y: 103)) })
+    }
+
+    @Test(arguments: [false, true])
+    func scrolledTodayKeepsItsDisclosure(reduced: Bool) async throws {
+        let panel = try await HiddenPanel(reduceMotion: reduced)
+        defer { panel.close() }
+        let rows = (0..<48).map { i in
+            let time = isoString(i < 6 ? Date() : Date().addingTimeInterval(-172800))
+            return #"{"id":"c\#(i)","title":"Chat \#(i)","lastMessageAt":"\#(time)"}"#
+        }
+        await panel.stub.set(chats: "[" + rows.joined(separator: ",") + "]")
+        await panel.client.refresh()
+        panel.placeAtBottom()
+        await panel.settle()
+        for point in [NSPoint(x: 371, y: 22), NSPoint(x: 100, y: 153), NSPoint(x: 100, y: 185)] {
+            panel.pressFromBottom(point)
+            await panel.settle()
+        }
+        let scroll = try #require(panel.scrollView)
+        let document = try #require(scroll.documentView)
+        let folded = document.frame.height
+        let y = folded - scroll.contentView.bounds.height - 32
+        try #require(y > 0)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        await panel.settle()
+        for expanding in [true, false] {
+            panel.pressFromBottom(NSPoint(x: 100, y: 121))
+            await panel.settle()
+            #expect(expanding ? document.frame.height > folded : document.frame.height == folded)
+            #expect(document.frame.height - scroll.contentView.bounds.maxY == 32)
+        }
+    }
+
+    @Test func filteringEarlierRetainsTheRowsUntilTheEdgePasses() async throws {
+        let panel = try await HiddenPanel()
+        defer { panel.close() }
+        let time = isoString(Date().addingTimeInterval(-172800))
+        let rows = (0..<40).map { i in
+            #"{"id":"c\#(i)","title":"Chat \#(i)","lastMessageAt":"\#(time)"}"#
+        }
+        await panel.stub.set(chats: "[" + rows.joined(separator: ",") + "]")
+        await panel.client.refresh()
+        await panel.click(NSPoint(x: 371, y: 22))
+        await panel.click(NSPoint(x: 100, y: 143))
+        await panel.click(NSPoint(x: 100, y: 171))
+        let field = try #require(panel.window.firstResponder as? NSTextView)
+        let tall = panel.frame
+        field.insertText("no match", replacementRange: field.selectedRange())
+        await ChatTests().until { panel.frame.height < tall.height }
+        try #require(panel.frame.height > 410 && panel.frame.height < tall.height)
+        #expect(panel.outgoingRows.joined().contains { $0 > 100 })
+        field.insertText("", replacementRange: NSRange(location: 0, length: 8))
+        await panel.settle()
+        #expect(panel.frame == tall)
+    }
+
+    @Test func doneKeepsTheRemovedSubtreeUntilTheEdgePasses() async throws {
+        let panel = try await HiddenPanel()
+        defer { panel.close() }
+        let children = HiddenPanel.sessions(2...19).dropFirst().dropLast()
+            .replacingOccurrences(of: "{", with: #"{"depth":1,"#)
+        await panel.stub.set(sessions: HiddenPanel.sessions(1...1).dropLast() + "," + children + "]")
+        await panel.client.refresh()
+        await panel.click(chevron)
+        let done = NSPoint(x: 414, y: 135)
+        await panel.hover(done)
+        await panel.stub.set(sessions: "[]")
+        let tall = panel.frame
+        panel.press(done)
+        await ChatTests().until { panel.frame.height < tall.height }
+        try #require(panel.frame.height > 410)
+        let brightest = panel.outgoingRows.joined().max() ?? 0
+        #expect(brightest > 60)
+        await panel.settle()
+        #expect(panel.frame.height < 200)
     }
 
     @Test func markingASessionDoneClosesItsGapWithTheWindow() async throws {
