@@ -1,46 +1,54 @@
-// The omnipresent shell: a borderless floating panel that sits ABOVE other windows and rides
-// along to every Space / fullscreen app, so the widget is always on screen. Non-activating (it
-// never steals focus), draggable, and it keeps the top-right corner the owner placed it at as the
-// SwiftUI content grows/shrinks (collapse ⇄ expand).
-
 import AppKit
 import Combine
 
-/// The visible height of the screen the panel is anchored on. The expanded list sizes from it, so
-/// the panel always fits the screen it is on, whichever screen has focus.
+@MainActor
 final class PanelScreen: ObservableObject {
     @Published var visibleHeight: CGFloat = NSScreen.main?.visibleFrame.height ?? 900
+    @Published var above = false
+    @Published var room: CGFloat = .infinity
+    weak var panel: FloatingPanel?
 }
 
-final class FloatingPanel: NSPanel, NSWindowDelegate {
+final class FloatingPanel: NSPanel {
     private let panelScreen: PanelScreen
-    /// The top-right corner the owner placed. Expanding may shift the panel to stay on screen;
-    /// that shift never moves the anchor, so collapsing returns the bar to where it was put.
-    private var anchorTopRight: NSPoint?
-    /// The open panel's top edge. Once a tall tab has moved it up, a shorter one leaves it there, so
-    /// the bar and tabs stay under the pointer until the panel collapses.
-    private var openTop: CGFloat?
-    private var repositioning = false
+    private let host: NSViewController
+    private var bar = NSRect(x: 0, y: 0, width: 440, height: 44)
+    private var timer: Timer?
+    private var previous: NSImage?
+    private let strip = NSView()
+    private let tail = NSImageView()
 
     init(contentViewController vc: NSViewController, panelScreen: PanelScreen) {
         self.panelScreen = panelScreen
+        host = vc
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 300, height: 80),
+            contentRect: bar,
             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
             backing: .buffered, defer: false
         )
-        contentViewController = vc
+        panelScreen.panel = self
+        let viewport = NSView(frame: bar)
+        viewport.clipsToBounds = true
+        viewport.wantsLayer = true
+        viewport.layer?.cornerRadius = 16
+        viewport.layer?.masksToBounds = true
+        contentView = viewport
+        tail.imageScaling = .scaleNone
+        strip.clipsToBounds = true
+        strip.addSubview(tail)
+        viewport.addSubview(strip)
+        vc.view.frame = bar
+        viewport.addSubview(vc.view)
         isFloatingPanel = true
         level = .floating                  // above normal windows
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
-        isMovableByWindowBackground = true // drag the background to reposition
+        isMovableByWindowBackground = false
         appearance = NSAppearance(named: .darkAqua) // the header palette is drawn for dark only
         backgroundColor = .clear
         isOpaque = false
         hasShadow = true
         hidesOnDeactivate = false
         animationBehavior = .utilityWindow
-        delegate = self
     }
 
     // Borderless windows can't become key by default; allow it so SwiftUI buttons get clicks —
@@ -52,48 +60,81 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
     // accepts the first mouse, so a row or button took two clicks. Focus first, then dispatch.
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown, !isKeyWindow { makeKey() }
+        if event.type == .leftMouseDown, frame.height > bar.height { previous = snapshot() }
         super.sendEvent(event)
     }
 
     /// Park it in the top-right of the active screen and show it without activating the app.
     func showTopRight() {
         if let vf = NSScreen.main?.visibleFrame {
-            setFrameOrigin(NSPoint(x: vf.maxX - frame.width - 16, y: vf.maxY - frame.height - 16))
+            placeBar(at: NSPoint(x: vf.maxX - bar.width - 16, y: vf.maxY - 16))
         }
         orderFrontRegardless()
     }
 
-    func windowDidMove(_ notification: Notification) {
-        guard !repositioning else { return }
-        anchorTopRight = NSPoint(x: frame.maxX, y: frame.maxY)
-        openTop = nil
-        if let h = anchorScreen?.visibleFrame.height, h != panelScreen.visibleHeight {
-            panelScreen.visibleHeight = h
-        }
+    var barTopLeft: NSPoint { NSPoint(x: bar.minX, y: bar.maxY) }
+
+    func placeBar(at point: NSPoint) {
+        guard let bounds = (NSScreen.screens.first { $0.frame.contains(point) } ?? screen)?.visibleFrame else { return }
+        bar.origin.x = min(max(point.x, bounds.minX), bounds.maxX - bar.width)
+        bar.origin.y = min(max(point.y - bar.height, bounds.minY), bounds.maxY - bar.height)
+        let up = bounds.maxY - bar.maxY, down = bar.minY - bounds.minY
+        panelScreen.above = up > down
+        panelScreen.visibleHeight = bounds.height
+        panelScreen.room = max(up, down)
+        present(min(frame.height, bar.height + panelScreen.room))
     }
 
-    // Re-pin the anchor when the content resizes, so the panel grows down-and-left from it,
-    // clamped to the anchor's screen so it's never pushed off an edge.
-    func windowDidResize(_ notification: Notification) {
-        guard let a = anchorTopRight else { return }
-        let collapsed = frame.height <= WidgetRoot.barHeight
-        let top = collapsed ? a.y : max(a.y, openTop ?? a.y)
-        var origin = NSPoint(x: a.x - frame.width, y: top - frame.height)
-        if let vf = anchorScreen?.visibleFrame {
-            origin.x = min(max(origin.x, vf.minX), max(vf.minX, vf.maxX - frame.width))
-            origin.y = min(max(origin.y, vf.minY), max(vf.minY, vf.maxY - frame.height))
-        }
-        openTop = collapsed ? nil : origin.y + frame.height
-        if abs(frame.minX - origin.x) > 0.5 || abs(frame.minY - origin.y) > 0.5 {
-            repositioning = true
-            setFrameOrigin(origin)
-            repositioning = false
-        }
+    private func snapshot() -> NSImage? {
+        guard let view = contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let image = NSImage(size: view.bounds.size)
+        image.addRepresentation(rep)
+        return image
     }
 
-    private var anchorScreen: NSScreen? {
-        guard let a = anchorTopRight else { return screen }
-        let inside = NSPoint(x: a.x - 1, y: a.y - 1)
-        return NSScreen.screens.first { $0.frame.contains(inside) } ?? screen
+    func resize(to height: CGFloat, reduced: Bool) {
+        let start = frame.height
+        let end = min(height.rounded(.up), bar.height + panelScreen.room)
+        timer?.invalidate()
+        tail.image = end < start ? previous : nil
+        previous = nil
+        host.view.setFrameSize(NSSize(width: bar.width, height: end))
+        guard !reduced, start != end else { present(end); return }
+        present(start)
+        var last = CACurrentMediaTime()
+        var elapsed: TimeInterval = 0
+        let clock = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] clock in
+            MainActor.assumeIsolated {
+                guard let self else { clock.invalidate(); return }
+                let now = CACurrentMediaTime()
+                // A late draw must not spend the remaining transition in one frame.
+                elapsed += min(now - last, 1 / 30)
+                last = now
+                let t = min(1, elapsed / 0.24)
+                let progress = t * t * (3 - 2 * t)
+                self.present((start + (end - start) * progress).rounded())
+                if t == 1 { clock.invalidate() }
+            }
+        }
+        timer = clock
+        RunLoop.main.add(clock, forMode: .common)
+    }
+
+    private func present(_ height: CGFloat) {
+        let height = min(height, bar.height + panelScreen.room)
+        let above = panelScreen.above
+        let rect = NSRect(x: bar.minX, y: above ? bar.minY : bar.maxY - height, width: bar.width, height: height)
+        setFrame(rect, display: false)
+        let target = host.view.frame.height
+        host.view.setFrameOrigin(NSPoint(x: 0, y: above ? 0 : height - target))
+        // Only the outgoing strip beyond the live destination survives a contraction.
+        let extra = max(0, height - target)
+        strip.frame = NSRect(x: 0, y: above ? target : 0, width: bar.width, height: extra)
+        if let size = tail.image?.size {
+            tail.frame = NSRect(origin: NSPoint(x: 0, y: above ? -target : height - size.height), size: size)
+        }
+        if extra == 0 { tail.image = nil }
+        contentView?.displayIfNeeded()
     }
 }

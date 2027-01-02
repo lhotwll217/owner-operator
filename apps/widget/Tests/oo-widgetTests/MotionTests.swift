@@ -12,59 +12,72 @@ struct MotionTests {
     private let chevron = NSPoint(x: 422, y: 22)
     private let sessionsTab = NSPoint(x: 82, y: 61), chatsTab = NSPoint(x: 220, y: 61), scheduledTab = NSPoint(x: 358, y: 61)
 
-    @Test func theHeaderStaysPutNearTheBottomEdgeUntilThePanelCollapses() async throws {
-        let panel = try await HiddenPanel()
+    @Test(arguments: [false, true])
+    func firstExpansionAndReopenKeepTheBarAtTheBottom(reduced: Bool) async throws {
+        let panel = try await HiddenPanel(reduceMotion: reduced)
         defer { panel.close() }
         let bar = panel.placeAtBottom()
-        await panel.click(chevron)
-        await panel.click(chatsTab)
-        let top = panel.frame.maxY
-        #expect(top > bar.maxY + 300, "a tall list moves the panel up to fit")
-        await panel.click(sessionsTab)
-        #expect(panel.frame.maxY == top, "a short tab")
-        await panel.click(scheduledTab)
-        #expect(panel.frame.maxY == top, "another short tab")
-        await panel.click(chatsTab)
-        await panel.click(NSPoint(x: 100, y: 143))
-        #expect(panel.frame.height < 200 && panel.frame.maxY == top, "a folded section")
-        await panel.click(chevron)
-        #expect(panel.frame == bar, "collapsing returns the bar to where the owner put it")
-        await panel.click(chevron)
-        await panel.click(sessionsTab)
-        #expect(panel.frame.maxY < top, "a fresh open starts from the bar again")
+        await panel.settle()
+        let marker = panel.bottomMarker
+        for button in [NSPoint(x: 371, y: 22), chevron, chevron] {
+            let from = panel.frame.height
+            panel.press(NSPoint(x: button.x, y: from - button.y))
+            var heights = Set<CGFloat>()
+            for _ in 0..<38 {
+                try await Task.sleep(for: .milliseconds(10))
+                #expect(panel.frame.origin == bar.origin)
+                #expect((panel.bottomMarker == marker) == true)
+                heights.insert(panel.frame.height)
+            }
+            let to = panel.frame.height
+            #expect(abs(from - to) > 200)
+            let between = heights.subtracting([from, to])
+            #expect(reduced ? between.isEmpty : between.count > 2)
+        }
     }
 
-    @Test func movingTheOpenPanelSetsWhereItStays() async throws {
+    @Test func reversingAnOpeningKeepsItsCurrentSizeAndReturnsToTheBar() async throws {
         let panel = try await HiddenPanel()
         defer { panel.close() }
-        panel.placeAtBottom()
-        await panel.click(chevron)
-        await panel.click(chatsTab)
-        await panel.click(sessionsTab)
-        let moved = NSPoint(x: panel.frame.minX - 40, y: panel.frame.maxY - 30)
-        panel.window.setFrameTopLeftPoint(moved)
-        await panel.click(scheduledTab)
-        #expect(panel.frame.minX == moved.x && panel.frame.maxY == moved.y, "a tab that fits")
-        await panel.click(chevron)
-        #expect(panel.frame.minX == moved.x && panel.frame.maxY == moved.y, "the collapsed bar")
+        let bar = panel.frame
+        panel.press(NSPoint(x: 371, y: 22))
+        for _ in 0..<100 where panel.frame.height < 130 { try await Task.sleep(for: .milliseconds(5)) }
+        let middle = panel.frame
+        #expect(middle.height > 44 && middle.height < 500)
+        panel.press(chevron)
+        #expect(panel.frame == middle)
+        await panel.settle()
+        #expect(panel.frame == bar)
     }
 
-    @Test func aSectionUnfoldsWithItsRowsAlreadyInPlace() async throws {
+    @Test func draggingTheBarSetsANewAnchor() async throws {
+        let panel = try await HiddenPanel()
+        defer { panel.close() }
+        await panel.click(chevron)
+        let moved = NSPoint(x: panel.frame.minX - 40, y: panel.frame.maxY - 30)
+        panel.window.placeBar(at: moved)
+        await panel.click(scheduledTab)
+        #expect(panel.frame.minX == moved.x && panel.frame.maxY == moved.y)
+        await panel.click(chevron)
+        #expect(panel.frame.minX == moved.x && panel.frame.maxY == moved.y)
+    }
+
+    @Test func aSectionRevealsItsRowsAsThePanelGrows() async throws {
         let panel = try await HiddenPanel()
         defer { panel.close() }
         await panel.click(chevron)
         await panel.click(chatsTab)
         let today = NSPoint(x: 100, y: 143)
         await panel.click(today)
-        #expect(await panel.settlesInItsFirstFrame { panel.press(today) })
+        #expect(await panel.resizesInSteps { panel.press(today) })
     }
 
-    @Test func aSchedulesOtherRunsUnfoldAlreadyInPlace() async throws {
+    @Test func aScheduleRevealsItsOtherRuns() async throws {
         let panel = try await HiddenPanel()
         defer { panel.close() }
         await panel.click(chevron)
         await panel.click(scheduledTab)
-        #expect(await panel.settlesInItsFirstFrame { panel.press(NSPoint(x: 18, y: 103)) })
+        #expect(await panel.resizesInSteps { panel.press(NSPoint(x: 18, y: 103)) })
     }
 
     @Test func markingASessionDoneClosesItsGapWithTheWindow() async throws {
@@ -74,7 +87,7 @@ struct MotionTests {
         let done = NSPoint(x: 414, y: 135)
         await panel.hover(done)
         await panel.stub.set(sessions: HiddenPanel.sessions(2...3))
-        #expect(await panel.settlesInItsFirstFrame { panel.press(done) })
+        #expect(await panel.resizesInSteps { panel.press(done) })
         #expect(await panel.stub.posts.map(\.path) == ["/done"])
     }
 
@@ -168,10 +181,10 @@ private final class HiddenPanel {
 
     func close() { window.orderOut(nil); window.close() }
 
-    func settle() async { try? await Task.sleep(for: .milliseconds(150)) }
+    func settle() async { try? await Task.sleep(for: .milliseconds(400)) }
 
     @discardableResult func placeAtBottom() -> NSRect {
-        window.setFrameOrigin(NSPoint(x: 300, y: NSScreen.main!.visibleFrame.minY + 16))
+        window.placeBar(at: NSPoint(x: 300, y: NSScreen.main!.visibleFrame.minY + 16 + frame.height))
         return window.frame
     }
 
@@ -198,15 +211,20 @@ private final class HiddenPanel {
         await settle()
     }
 
-    /// Whether the first picture after the panel changes height is also the last.
-    func settlesInItsFirstFrame(after change: () -> Void) async -> Bool {
-        let height = frame.height
+    var bottomMarker: Picture {
+        picture(NSRect(x: 13, y: frame.height - 32, width: 20, height: 20))
+    }
+
+    func resizesInSteps(after change: () -> Void) async -> Bool {
+        let start = frame
         change()
-        for _ in 0..<500 where frame.height == height { try? await Task.sleep(for: .milliseconds(2)) }
-        guard frame.height != height else { return false }
-        let first = picture()
-        try? await Task.sleep(for: .milliseconds(500))
-        return first == picture()
+        var heights = Set<CGFloat>()
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(10))
+            guard frame.maxY == start.maxY else { return false }
+            heights.insert(frame.height)
+        }
+        return heights.subtracting([start.height, frame.height]).count > 2 && frame.height != start.height
     }
 
     var scrollView: NSScrollView? {
@@ -219,7 +237,7 @@ private final class HiddenPanel {
 
     /// What the panel draws, one pixel per point; `part` is from the top-left corner.
     private func picture(_ part: NSRect? = nil) -> Picture {
-        let view = host.view, bounds = view.bounds
+        let view = window.contentView!, bounds = view.bounds
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width), pixelsHigh: Int(bounds.height), bitsPerSample: 8,
                                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         view.cacheDisplay(in: bounds, to: rep)

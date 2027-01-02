@@ -97,17 +97,24 @@ struct ChatPanel: View {
     private var turns: [ChatTurn]? { client.chatTurns[chatId] }
     private var isNew: Bool { turns?.isEmpty == true && client.chatRow(chatId) == nil }
 
+    @Environment(\.panelAbove) private var above
+
+    private var navigation: some View {
+        PanelNavBar(title: title, backHelp: "All chats", onBack: onBack) {
+            if !isNew { NavButton(systemName: "plus", help: "New chat", action: onNew) }
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            PanelNavBar(title: title, backHelp: "All chats", onBack: onBack) {
-                if !isNew { NavButton(systemName: "plus", help: "New chat", action: onNew) }
-            }
+            if !above { navigation }
             if !client.online { reconnecting }
             ThreadView(chatId: chatId, reading: visit.reading, loadFailed: loadFailed)
                 .opacity(client.online ? 1 : 0.55)
             Composer(visit: visit, draft: chatId, placeholder: "Message", focused: $composerFocused,
                      canSend: client.canSend(in: chatId), send: { client.sendDraft(chatId) },
                      stop: client.runningChats.contains(chatId) ? { client.stop(chatId) } : nil)
+            if above { navigation }
         }
         .task {
             while !Task.isCancelled {
@@ -138,7 +145,7 @@ struct ChatPanel: View {
     }
 }
 
-/// The line over an open chat or run: back to its list, its title, and room for one action.
+/// Navigation stays beside the tabs when a chat or run opens.
 struct PanelNavBar<Action: View>: View {
     let title: String
     let backHelp: String

@@ -125,9 +125,15 @@ struct RunPanel: View {
         _position = State(initialValue: ScrollPosition(y: visit.runOffset))
     }
 
+    @Environment(\.panelAbove) private var above
+
+    private var navigation: some View {
+        PanelNavBar(title: schedule.name, backHelp: "All schedules", onBack: onBack) { EmptyView() }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            PanelNavBar(title: schedule.name, backHelp: "All schedules", onBack: onBack) { EmptyView() }
+            if !above { navigation }
             HStack(spacing: 6) {
                 Text(cadenceLabel(schedule)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 outcome
@@ -147,6 +153,7 @@ struct RunPanel: View {
                      canSend: client.online) {
                 if let chat = client.askAboutRun(run.id) { onAsked(chat) }
             }
+            if above { navigation }
         }
         // A run opened while it was going is read again once it ends.
         .task(id: run.status) {

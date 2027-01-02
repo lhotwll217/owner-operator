@@ -5,6 +5,17 @@
 
 import SwiftUI
 
+private enum PanelAbove: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var panelAbove: Bool {
+        get { self[PanelAbove.self] }
+        set { self[PanelAbove.self] = newValue }
+    }
+}
+
 enum PanelTab: String, CaseIterable, Identifiable {
     case sessions, chats, scheduled
 
@@ -96,32 +107,46 @@ struct WidgetRoot: View {
 
     private static let cornerRadius: CGFloat = 16
     static let barHeight: CGFloat = 44
-    private var listHeight: CGFloat { panelScreen.visibleHeight * 0.7 }
-    /// Every open chat and run makes the panel 760 tall, less on a short screen so the composer stays
-    /// in view. The height never follows the content, so the composer stays put.
-    private var openHeight: CGFloat { min(760, panelScreen.visibleHeight - 92) - Self.barHeight - PanelTabs.height }
+    private var listHeight: CGFloat { max(0, min((panelScreen.visibleHeight * 0.7).rounded(.down), panelScreen.room - PanelTabs.height)) }
+    /// A reply growing inside a detail view must not move its composer.
+    private var openHeight: CGFloat { max(0, min(760 - Self.barHeight, panelScreen.room) - PanelTabs.height) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            CompactBar(nav: $nav)
+        ZStack(alignment: panelScreen.above ? .bottom : .top) {
             if nav.open {
-                if client.setupRequired {
-                    setupRequired
-                } else {
-                    PanelTabs(nav: $nav)
-                    switch nav.tab {
-                    case .sessions: sessions
-                    case .chats: chats
-                    case .scheduled: scheduled
+                VStack(spacing: 0) {
+                    if client.setupRequired {
+                        setupRequired
+                    } else {
+                        if !panelScreen.above { PanelTabs(nav: $nav) }
+                        switch nav.tab {
+                        case .sessions: sessions
+                        case .chats: chats
+                        case .scheduled: scheduled
+                        }
+                        if panelScreen.above { PanelTabs(nav: $nav) }
                     }
                 }
+                .padding(panelScreen.above ? .bottom : .top, Self.barHeight)
+            }
+            CompactBar(nav: $nav)
+        }
+        .environment(\.panelAbove, panelScreen.above)
+        .frame(width: 440)
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            let reduced = reduceMotion
+            DispatchQueue.main.async {
+                panelScreen.panel?.resize(to: height, reduced: reduced)
             }
         }
-        .frame(width: 440)
         // The scrim keeps text legible when a bright wallpaper shows through the material.
         .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous).strokeBorder(.white.opacity(0.08)))
+        .frame(minHeight: panelScreen.panel == nil ? nil : 0,
+               maxHeight: panelScreen.panel == nil ? nil : .infinity,
+               alignment: panelScreen.above ? .bottom : .top)
         .contextMenu {
             Button("New chat", action: newChat)
             Button(nav.open ? "Collapse" : "Expand") { nav.open.toggle() }
@@ -275,6 +300,7 @@ struct PanelTabs: View {
 /// open, the tabs say that and the ticker takes the room. The rest of the bar stays draggable so
 /// the panel can be repositioned.
 struct CompactBar: View {
+    @Environment(\.panelAbove) private var above
     @EnvironmentObject var client: DaemonClient
     @Binding var nav: PanelNav
 
@@ -303,7 +329,7 @@ struct CompactBar: View {
                 BarIcon(systemName: "calendar", name: "Scheduled", count: client.waitingSchedules) { nav.show(.scheduled) }
             }
             Button { nav.open.toggle() } label: {
-                Image(systemName: nav.open ? "chevron.up" : "chevron.down")
+                Image(systemName: nav.open != above ? "chevron.up" : "chevron.down")
                     .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
                     .frame(width: 24, height: 32)
                     .contentShape(Rectangle())
@@ -393,12 +419,12 @@ private struct PanelDrag: ViewModifier {
         content.gesture(
             DragGesture(minimumDistance: 2)
                 .onChanged { _ in
-                    guard let panel = NSApp.windows.first(where: { $0 is FloatingPanel }) else { return }
+                    guard let panel = NSApp.windows.first(where: { $0 is FloatingPanel }) as? FloatingPanel else { return }
                     let mouse = NSEvent.mouseLocation
-                    let from = start ?? (NSPoint(x: panel.frame.minX, y: panel.frame.maxY), mouse)
+                    let from = start ?? (panel.barTopLeft, mouse)
                     start = from
                     // Track the top-left: the list height changes when the panel crosses to a screen of another size.
-                    panel.setFrameTopLeftPoint(NSPoint(x: from.panel.x + mouse.x - from.mouse.x, y: from.panel.y + mouse.y - from.mouse.y))
+                    panel.placeBar(at: NSPoint(x: from.panel.x + mouse.x - from.mouse.x, y: from.panel.y + mouse.y - from.mouse.y))
                 }
                 .onEnded { _ in start = nil }
         )
