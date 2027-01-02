@@ -452,8 +452,8 @@ final class DaemonClient: ObservableObject {
     /// Runs opened in full, by run id.
     @Published private(set) var runDetails: [String: ScheduleRunDetail] = [:]
 
-    /// Runs the owner opened, which stay open after newer runs push them off the list.
-    private var openedRuns: [String: (schedule: ScheduleRow, run: ScheduleRunRow)] = [:]
+    /// The open run and its schedule as last listed, which keep it open after newer runs push it off the list.
+    private var openRun: (id: String, schedule: ScheduleRow)?
     private var serverSchedules: [ScheduleRow] = []
     /// By schedule: the run whose output showed and the instant that covers, until the daemon records it.
     private var pendingRunSeen: [String: (runId: String, through: String)] = [:]
@@ -464,10 +464,15 @@ final class DaemonClient: ObservableObject {
     var waitingSchedules: Int { schedules.count(where: \.waiting) }
 
     func scheduleRun(_ id: String) -> (schedule: ScheduleRow, run: ScheduleRunRow)? {
-        for schedule in schedules {
+        for schedule in schedules + (openRun.map { [$0.schedule] } ?? []) {
             if let run = schedule.runs.first(where: { $0.id == id }) { return (schedule, run) }
         }
-        return openedRuns[id]
+        return nil
+    }
+
+    /// The run the owner has open, until going back to the list; nil once they have.
+    func setOpenRun(_ id: String?) {
+        openRun = id.flatMap { id in scheduleRun(id).map { (id, $0.schedule) } }
     }
 
     /// Load a finished run's output.
@@ -475,7 +480,6 @@ final class DaemonClient: ObservableObject {
         if runDetails[id] != nil { return true }
         guard let discovery = discover(),
               let detail = try? decode(ScheduleRunDetail.self, from: await fetchData("/schedule-runs/\(id)", discovery)) else { return false }
-        openedRuns[id] = scheduleRun(id)
         runDetails[id] = detail
         return true
     }
@@ -504,14 +508,20 @@ final class DaemonClient: ObservableObject {
     }
 
     private func rebuildSchedules() {
-        var rows = serverSchedules
-        for index in rows.indices {
-            guard let seen = pendingRunSeen[rows[index].id] else { continue }
-            for run in rows[index].runs.indices where (rows[index].runs[run].finishedAt ?? "~") <= seen.through {
-                rows[index].runs[run].unread = false
-            }
+        let rows = serverSchedules.map(withPendingSeen)
+        if let (id, schedule) = openRun {
+            openRun?.schedule = rows.first { $0.runs.contains { $0.id == id } } ?? withPendingSeen(schedule)
         }
         if schedules != rows { schedules = rows }
+    }
+
+    private func withPendingSeen(_ schedule: ScheduleRow) -> ScheduleRow {
+        guard let seen = pendingRunSeen[schedule.id] else { return schedule }
+        var schedule = schedule
+        for run in schedule.runs.indices where (schedule.runs[run].finishedAt ?? "~") <= seen.through {
+            schedule.runs[run].unread = false
+        }
+        return schedule
     }
 
     /// Ask the run's draft as the first question of a new chat; nil when it cannot be sent.

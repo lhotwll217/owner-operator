@@ -130,6 +130,7 @@ struct WidgetRoot: View {
         }
         // The ticker too: unanimated, its loop ends where it began, so the line stays still.
         .transaction { if reduceMotion { $0.animation = nil } }
+        .onChange(of: nav.run, initial: true) { _, run in client.setOpenRun(run) }
     }
 
     private func newChat() { nav.openChat(client.newChat()) }
