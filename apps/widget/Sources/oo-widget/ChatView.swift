@@ -580,6 +580,15 @@ private struct MessageEditor: NSViewRepresentable {
     final class Editor: NSTextView {
         var send: (() -> Void)?
         var wantsFocus = false
+        private var placed = false
+
+        /// A draft taller than the composer opens at its selection, which has no place before this first layout.
+        override func layout() {
+            super.layout()
+            guard !placed, visibleRect.height > 0 else { return }
+            placed = true
+            scrollRangeToVisible(selectedRange())
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()

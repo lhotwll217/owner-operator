@@ -110,7 +110,7 @@ makes the panel 760 tall, or less on a short screen so the composer stays in vie
 follows the content, so the composer stays put. Lists are as tall as their rows.
 Unsent text survives collapsing and switching, and the next keystroke lands where the caret or
 selection was left. Opening a chat or run from its list puts the caret at the end of its unsent
-text. Return sends and Shift-Return inserts a newline. The composer takes the standard Edit commands and opts out of Writing Tools, whose badge otherwise sits
+text. Text too tall for the composer opens scrolled to that place. Return sends and Shift-Return inserts a newline. The composer takes the standard Edit commands and opts out of Writing Tools, whose badge otherwise sits
 at its caret. During onboarding the panel shows setup instructions instead of the tabs. The chat
 answers in plain text; tool and skill activity stays out of it.
 
